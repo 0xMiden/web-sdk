@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.3 (TBD)
+
+### Fixes
+
+* [FIX][react] An accepted call of `useBridge`, `useClaimAggLayerDeposit`, `useConsume`, `useCreateNetworkNote`, `useMint`, `usePswapCancel`, `usePswapCancelByOrder`, `usePswapConsume`, `usePswapCreate`, `useSwap` and `useWithdrawUsdcx` clears the previous `result` when it starts, and only that call later publishes `result`, `stage`, `error` or `isLoading`. Overlap stays allowed: a call that is no longer the latest still submits and syncs, and its promise still returns its own result or throws its own error. `reset` clears the displayed state even if a prior call completes later. `useBatch` and `useExecuteProgram` clear `result` on an accepted start while still rejecting overlap. ([web-sdk#664](https://github.com/0xMiden/web-sdk/pull/664))
+
 ## 0.18.2 (2026-11-27)
 
 ### Enhancements

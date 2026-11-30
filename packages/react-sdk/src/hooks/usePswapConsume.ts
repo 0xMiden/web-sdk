@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 import type {
   PswapConsumeOptions,
   TransactionStage,
@@ -59,6 +60,7 @@ export function usePswapConsume(): UsePswapConsumeResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const pswapConsume = useCallback(
     async (options: PswapConsumeOptions): Promise<TransactionResult> => {
@@ -78,9 +80,11 @@ export function usePswapConsume(): UsePswapConsumeResult {
         throw new Error("noteFillAmount must not be negative");
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         const accountIdObj = parseAccountId(options.accountId);
@@ -107,31 +111,32 @@ export function usePswapConsume(): UsePswapConsumeResult {
           return { transactionId: txId.toHex() };
         });
 
-        setStage("complete");
-        setResult(txResult);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(txResult);
 
         await sync();
 
         return txResult;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
         /* v8 ignore next 1 — V8 counts } finally { as a branch for the exception-entry path */
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     pswapConsume,

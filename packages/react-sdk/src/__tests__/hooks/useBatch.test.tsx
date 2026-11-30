@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act } from "@testing-library/react";
 import { useBatch } from "../../hooks/useBatch";
 import { useMiden } from "../../context/MidenProvider";
@@ -299,4 +300,14 @@ describe("useBatch", () => {
       expect(result.current.error).toBeNull();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useBatch,
+  invoke: (hook) =>
+    hook.batch({ items: [{ account: "0xa", request: fakeRequest("r") }] }),
+  invalid: [[(hook) => hook.batch({ items: [] }), "non-empty array"]],
+  submission: "submitNewTransactionBatch",
+  success: 100,
+  overlap: false,
 });
