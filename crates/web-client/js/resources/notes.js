@@ -4,6 +4,7 @@ import {
   resolveAccountRef,
   resolveAddress,
   resolveNoteIdHex,
+  resolveOwnedAccountId,
 } from "../utils.js";
 
 export class NotesResource {
@@ -43,8 +44,9 @@ export class NotesResource {
   async listAvailable(opts) {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
-    const accountId = resolveAccountRef(opts.account, wasm);
-    // getConsumableNotes takes AccountId by value, so read the hex first.
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
+    const accountId = resolveOwnedAccountId(opts.account, wasm);
     const accountIdHex = accountId.toString();
     const consumable = await this.#inner.getConsumableNotes(accountId);
     return consumable
@@ -58,8 +60,12 @@ export class NotesResource {
   async listConsumable(opts) {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
     const accountId =
-      opts?.account == null ? undefined : resolveAccountRef(opts.account, wasm);
+      opts?.account == null
+        ? undefined
+        : resolveOwnedAccountId(opts.account, wasm);
     return await this.#inner.getConsumableNotes(accountId);
   }
 

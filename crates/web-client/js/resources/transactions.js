@@ -3,6 +3,7 @@ import {
   isQueryLimit,
   isStandardPaymentNote,
   resolveAccountRef,
+  resolveOwnedAccountId,
   resolveNoteType,
   resolveTransactionIdHex,
   toAmount,
@@ -491,9 +492,9 @@ export class TransactionsResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
 
-    // getConsumableNotes takes AccountId by value (consumed by WASM).
-    // Save hex so we can reconstruct for submitNewTransaction.
-    const accountId = resolveAccountRef(opts.account, wasm);
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
+    const accountId = resolveOwnedAccountId(opts.account, wasm);
     const accountIdHex = accountId.toString();
     // The set notes.listAvailable returns. A block-locked note would fail the
     // whole transaction. Any script but P2ID or P2IDE can spend from the
@@ -519,8 +520,7 @@ export class TransactionsResource {
 
     const notes = toConsume.map((c) => c.inputNoteRecord().toNote());
 
-    // `accountId` is gone — getConsumableNotes took it by value. Both calls
-    // below take `&AccountId`, which borrows, so one replacement serves both.
+    // Both calls below take `&AccountId`, which borrows, so one copy serves both.
     const consumingAccountId = wasm.AccountId.fromHex(accountIdHex);
     const request = await this.#inner.newConsumeTransactionRequest(
       notes,
