@@ -3,6 +3,7 @@ import {
   isQueryLimit,
   isStandardPaymentNote,
   resolveAccountRef,
+  resolveOwnedAccountId,
   resolveNoteType,
   resolveTransactionIdHex,
   toAmount,
@@ -492,17 +493,15 @@ export class TransactionsResource {
     const wasm = await this.#getWasm();
 
     // getConsumableNotes takes AccountId by value and frees the handle it is
-    // given, so pass a copy and leave the caller's AccountId usable.
-    const accountId = resolveAccountRef(opts.account, wasm);
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
+    const accountId = resolveOwnedAccountId(opts.account, wasm);
     const accountIdHex = accountId.toString();
     // The set notes.listAvailable returns. A block-locked note would fail the
     // whole transaction. Any script but P2ID or P2IDE can spend from the
     // account: consuming another trader's public PSWAP order fills it from this
     // vault, so such a note is consumed only when the caller names it.
     const consumable = (
-      (await this.#inner.getConsumableNotes(
-        wasm.AccountId.fromHex(accountIdHex)
-      )) ?? []
+      (await this.#inner.getConsumableNotes(accountId)) ?? []
     ).filter(
       (c) => isConsumableNow(c, accountIdHex) && isStandardPaymentNote(c, wasm)
     );

@@ -1,5 +1,6 @@
 import {
   resolveAccountRef,
+  resolveOwnedAccountId,
   resolveStorageMode,
   resolveAuthScheme,
   hashSeed,
@@ -330,12 +331,10 @@ export class AccountsResource {
   async export(ref) {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
-    const id = resolveAccountRef(ref, wasm);
     // exportAccountFile takes AccountId by value and frees the handle it is
-    // given, so pass a copy and leave the caller's AccountId usable.
-    return await this.#inner.exportAccountFile(
-      wasm.AccountId.fromHex(id.toString())
-    );
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
+    const id = resolveOwnedAccountId(ref, wasm);
+    return await this.#inner.exportAccountFile(id);
   }
 
   async addAddress(ref, addr) {

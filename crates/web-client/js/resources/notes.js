@@ -4,6 +4,7 @@ import {
   resolveAccountRef,
   resolveAddress,
   resolveNoteIdHex,
+  resolveOwnedAccountId,
 } from "../utils.js";
 
 export class NotesResource {
@@ -43,13 +44,11 @@ export class NotesResource {
   async listAvailable(opts) {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
-    const accountId = resolveAccountRef(opts.account, wasm);
     // getConsumableNotes takes AccountId by value and frees the handle it is
-    // given, so pass a copy and leave the caller's AccountId usable.
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
+    const accountId = resolveOwnedAccountId(opts.account, wasm);
     const accountIdHex = accountId.toString();
-    const consumable = await this.#inner.getConsumableNotes(
-      wasm.AccountId.fromHex(accountIdHex)
-    );
+    const consumable = await this.#inner.getConsumableNotes(accountId);
     return consumable
       .filter(
         (c) =>
@@ -62,13 +61,11 @@ export class NotesResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
     // getConsumableNotes takes AccountId by value and frees the handle it is
-    // given, so pass a copy and leave the caller's AccountId usable.
+    // given, so hand it one the SDK owns and leave the caller's AccountId usable.
     const accountId =
       opts?.account == null
         ? undefined
-        : wasm.AccountId.fromHex(
-            resolveAccountRef(opts.account, wasm).toString()
-          );
+        : resolveOwnedAccountId(opts.account, wasm);
     return await this.#inner.getConsumableNotes(accountId);
   }
 
