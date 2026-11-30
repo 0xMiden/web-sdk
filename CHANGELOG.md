@@ -4,7 +4,7 @@
 
 ### Fixes
 
-* [FIX][web] `notes.listConsumable`, `notes.listAvailable`, `transactions.consumeAll` and `accounts.export` no longer free the `AccountId` you pass as `account`. They handed it to a WASM method that takes it by value, so the next use of the same `AccountId` hit a freed handle: `listAvailable`, `consumeAll` and `export` failed with a null pointer error, and `listConsumable` read the freed handle as no account and listed every account's notes. They now pass a copy ([web-sdk#665](https://github.com/0xMiden/web-sdk/pull/665)).
+* [FIX][react] An accepted call of `useBridge`, `useClaimAggLayerDeposit`, `useConsume`, `useCreateNetworkNote`, `useMint`, `usePswapCancel`, `usePswapCancelByOrder`, `usePswapConsume`, `usePswapCreate`, `useSwap` and `useWithdrawUsdcx` clears the previous `result` when it starts, and only that call later publishes `result`, `stage`, `error` or `isLoading`. Overlap stays allowed: a call that is no longer the latest still submits and syncs, and its promise still returns its own result or throws its own error. `reset` clears the displayed state even if a prior call completes later. `useBatch` and `useExecuteProgram` clear `result` on an accepted start while still rejecting overlap. ([web-sdk#664](https://github.com/0xMiden/web-sdk/pull/664))
 
 ## 0.18.2 (2026-11-27)
 
