@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { deferred, mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { usePswapCancelByOrder } from "../../hooks/usePswapCancelByOrder";
 import { useMiden } from "../../context/MidenProvider";
@@ -384,4 +385,58 @@ describe("usePswapCancelByOrder", () => {
       expect(mockSync).not.toHaveBeenCalled();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: usePswapCancelByOrder,
+  invoke: (hook) => hook.pswapCancelByOrder({ orderId: 42n }),
+  configureClient: () => ({
+    getPswapLineage: vi
+      .fn()
+      .mockResolvedValue(createMockPswapLineageRecord("42")),
+  }),
+});
+
+it("keeps the newer stage when an older cancellation finishes syncing", async () => {
+  const olderSync = deferred<void>();
+  const newerSubmit = deferred<ReturnType<typeof createMockTransactionId>>();
+  const client = createMockWebClient({
+    getPswapLineage: vi
+      .fn()
+      .mockResolvedValue(createMockPswapLineageRecord("42")),
+    submitNewTransaction: vi
+      .fn()
+      .mockResolvedValueOnce(createMockTransactionId("0xfirst"))
+      .mockReturnValueOnce(newerSubmit.promise),
+  });
+  mockUseMiden.mockReturnValue({
+    client,
+    isReady: true,
+    sync: vi.fn().mockReturnValueOnce(olderSync.promise),
+  });
+
+  const { result } = renderHook(usePswapCancelByOrder);
+  let older!: Promise<unknown>;
+  let newer!: Promise<unknown>;
+
+  await act(async () => {
+    older = result.current.pswapCancelByOrder({ orderId: 42n });
+  });
+  expect(result.current.result).toEqual({ transactionId: "0xfirst" });
+
+  await act(async () => {
+    newer = result.current.pswapCancelByOrder({ orderId: 42n });
+    olderSync.resolve();
+    await older;
+  });
+  const pendingState = result.current;
+
+  await act(async () => {
+    newerSubmit.resolve(createMockTransactionId("0xsecond"));
+    await newer;
+  });
+
+  expect(pendingState.stage).toBe("proving");
+  expect(pendingState.isLoading).toBe(true);
+  expect(result.current.result).toEqual({ transactionId: "0xsecond" });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 import type {
   PswapCancelByOrderOptions,
   TransactionStage,
@@ -59,6 +60,7 @@ export function usePswapCancelByOrder(): UsePswapCancelByOrderResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const pswapCancelByOrder = useCallback(
     async (options: PswapCancelByOrderOptions): Promise<TransactionResult> => {
@@ -66,9 +68,11 @@ export function usePswapCancelByOrder(): UsePswapCancelByOrderResult {
         throw new Error("Miden client is not ready");
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         const orderId = String(options.orderId);
@@ -97,35 +101,36 @@ export function usePswapCancelByOrder(): UsePswapCancelByOrderResult {
           return { transactionId: txId.toHex() };
         });
 
-        setResult(txResult);
+        if (current(epoch)) setResult(txResult);
 
         // Stage flips to "complete" AFTER `sync()` so consumers don't briefly
         // observe stage === "complete" while the tracked lineage still reads
         // Active — `usePswapLineage*` only refetch when sync bumps
         // `lastSyncTime`, so we wait for that signal to land first.
         await sync();
-        setStage("complete");
+        if (current(epoch)) setStage("complete");
 
         return txResult;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
         /* v8 ignore next 1 — V8 counts } finally { as a branch for the exception-entry path */
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     pswapCancelByOrder,

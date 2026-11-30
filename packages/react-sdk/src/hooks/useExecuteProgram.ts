@@ -81,6 +81,7 @@ export function useExecuteProgram(): UseExecuteProgramResult {
       isBusyRef.current = true;
       setIsLoading(true);
       setError(null);
+      setResult(null);
 
       try {
         if (!options.skipSync) {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useSwap } from "../../hooks/useSwap";
 import { useMiden } from "../../context/MidenProvider";
@@ -335,6 +336,54 @@ describe("useSwap", () => {
     });
   });
 
+  describe("stale result", () => {
+    it("should clear the previous result when the next call fails", async () => {
+      const mockClient = createMockWebClient({
+        newSwapTransactionRequest: vi
+          .fn()
+          .mockReturnValue(createMockTransactionRequest()),
+        submitNewTransaction: vi
+          .fn()
+          .mockResolvedValueOnce(createMockTransactionId("0xfirst"))
+          .mockRejectedValueOnce(new Error("second tx rejected")),
+      });
+
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useSwap());
+
+      await act(async () => {
+        await result.current.swap({
+          accountId: "0x1",
+          offeredFaucetId: "0x2",
+          offeredAmount: 1n,
+          requestedFaucetId: "0x3",
+          requestedAmount: 1n,
+        });
+      });
+      expect(result.current.result?.transactionId).toBe("0xfirst");
+
+      await act(async () => {
+        await expect(
+          result.current.swap({
+            accountId: "0x1",
+            offeredFaucetId: "0x2",
+            offeredAmount: 1n,
+            requestedFaucetId: "0x3",
+            requestedAmount: 1n,
+          })
+        ).rejects.toThrow("second tx rejected");
+      });
+
+      expect(result.current.error?.message).toBe("second tx rejected");
+      expect(result.current.result).toBeNull();
+    });
+  });
+
   describe("reset", () => {
     it("should reset all state", async () => {
       const mockTxId = createMockTransactionId();
@@ -534,4 +583,16 @@ describe("useSwap", () => {
       );
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useSwap,
+  invoke: (hook) =>
+    hook.swap({
+      accountId: "0x1",
+      offeredFaucetId: "0x2",
+      offeredAmount: 1n,
+      requestedFaucetId: "0x3",
+      requestedAmount: 1n,
+    }),
 });

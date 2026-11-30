@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useBridge } from "../../hooks/useBridge";
 import { useMiden } from "../../context/MidenProvider";
@@ -389,4 +390,9 @@ describe("useBridge", () => {
       expect(result.current.error).toBeNull();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useBridge,
+  invoke: (hook) => hook.bridge(bridgeOptions),
 });

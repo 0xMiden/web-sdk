@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useCreateNetworkNote } from "../../hooks/useCreateNetworkNote";
 import { useMiden } from "../../context/MidenProvider";
@@ -361,4 +362,30 @@ describe("useCreateNetworkNote", () => {
     expect(result.current.stage).toBe("idle");
     expect(result.current.error).toBeNull();
   });
+});
+
+mutationStateCases({
+  useMutation: useCreateNetworkNote,
+  invoke: (hook) =>
+    hook.createNetworkNote({
+      accountId: "0xs",
+      target: "0xt",
+      script: mockScript,
+    }),
+  invalid: [
+    [
+      (hook) =>
+        hook.createNetworkNote({
+          accountId: "0xs",
+          target: "0xt",
+          script: mockScript,
+          recipient: mockRecipient,
+        }),
+      "requires exactly one",
+    ],
+    [
+      (hook) => hook.createNetworkNote({ accountId: "0xs", target: "0xt" }),
+      "requires either",
+    ],
+  ],
 });

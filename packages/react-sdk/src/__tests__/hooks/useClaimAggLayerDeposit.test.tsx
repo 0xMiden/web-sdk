@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act } from "@testing-library/react";
 import { ForeignAccount, Note } from "@miden-sdk/miden-sdk";
 import type { ClaimLeafData, ClaimProofData } from "@miden-sdk/miden-sdk";
@@ -216,4 +217,9 @@ describe("useClaimAggLayerDeposit", () => {
     expect(result.current.result).toBeNull();
     expect(result.current.stage).toBe("idle");
   });
+});
+
+mutationStateCases({
+  useMutation: () => useClaimAggLayerDeposit(),
+  invoke: (hook) => hook.claimAggLayerDeposit(claimOptions),
 });
