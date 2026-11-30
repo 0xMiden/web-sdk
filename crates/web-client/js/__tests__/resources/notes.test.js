@@ -396,6 +396,22 @@ describe("NotesResource", () => {
       expect(result).toEqual([]);
     });
 
+    it("moves an SDK-created hex AccountId into getConsumableNotes", async () => {
+      wasm.AccountId.fromHex.mockImplementation(
+        (hex) => new FakeAccountId(hex)
+      );
+      inner.getConsumableNotes = consumeAccountId([]);
+
+      await makeResource().listAvailable({ account: ACC });
+
+      const created = wasm.AccountId.fromHex.mock.results.map(
+        ({ value }) => value
+      );
+      expect(created).toHaveLength(1);
+      expect(inner.getConsumableNotes.mock.calls[0][0]).toBe(created[0]);
+      expect(created[0].freed).toBe(true);
+    });
+
     it("leaves the caller's AccountId usable across calls", async () => {
       inner.getConsumableNotes = consumeAccountId([]);
       wasm.AccountId.fromHex = vi.fn((hex) => new FakeAccountId(hex));
@@ -478,6 +494,22 @@ describe("NotesResource", () => {
       expect(wasm.AccountId.fromBech32).toHaveBeenCalledWith("mBech32Account");
     });
 
+    it("moves an SDK-created hex AccountId into getConsumableNotes", async () => {
+      wasm.AccountId.fromHex.mockImplementation(
+        (hex) => new FakeAccountId(hex)
+      );
+      inner.getConsumableNotes = consumeAccountId([]);
+
+      await makeResource().listConsumable({ account: ACC });
+
+      const created = wasm.AccountId.fromHex.mock.results.map(
+        ({ value }) => value
+      );
+      expect(created).toHaveLength(1);
+      expect(inner.getConsumableNotes.mock.calls[0][0]).toBe(created[0]);
+      expect(created[0].freed).toBe(true);
+    });
+
     it("leaves the caller's AccountId usable across calls", async () => {
       // getConsumableNotes takes the AccountId by value and frees it. A freed
       // handle reaches Rust as None, which lists every account's notes.
@@ -496,6 +528,34 @@ describe("NotesResource", () => {
       expect(second.hex).toBe(ACC);
     });
   });
+
+  describe.each(["listAvailable", "listConsumable"])(
+    "%s SDK-resolved account references",
+    (method) => {
+      it.each([
+        ["bech32", "mBech32Account"],
+        ["Account or AccountHeader", undefined],
+      ])(
+        "moves the AccountId resolved from %s into getConsumableNotes",
+        async (_, ref) => {
+          const resolved = new FakeAccountId(ACC);
+          wasm.AccountId.fromHex.mockImplementation(
+            (hex) => new FakeAccountId(hex)
+          );
+          wasm.AccountId.fromBech32.mockReturnValue(resolved);
+          inner.getConsumableNotes = consumeAccountId([]);
+
+          await makeResource()[method]({
+            account: ref ?? { id: () => resolved },
+          });
+
+          expect(wasm.AccountId.fromHex).not.toHaveBeenCalled();
+          expect(inner.getConsumableNotes.mock.calls[0][0]).toBe(resolved);
+          expect(resolved.freed).toBe(true);
+        }
+      );
+    }
+  );
 
   describe("import", () => {
     it("delegates to inner.importNoteFile", async () => {

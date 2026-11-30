@@ -1461,6 +1461,36 @@ describe("TransactionsResource", () => {
       expect(result).toEqual({ txId: null, consumed: 0, remaining: 0 });
     });
 
+    it.each([
+      ["hex", "0xaccHex", 1],
+      ["bech32", "mBech32Account", 0],
+      ["Account or AccountHeader", undefined, 0],
+    ])(
+      "moves the AccountId resolved from %s into getConsumableNotes",
+      async (_, ref, hexParses) => {
+        const resolved = new FakeAccountId(ACC);
+        const fromHex = vi.fn((hex) => new FakeAccountId(hex));
+        if (hexParses === 1) fromHex.mockReturnValueOnce(resolved);
+        const { resource, inner } = makeResource(
+          { getConsumableNotes: consumeAccountId([]) },
+          {},
+          {
+            AccountId: {
+              fromHex,
+              fromBech32: vi.fn().mockReturnValue(resolved),
+            },
+          }
+        );
+
+        await resource.consumeAll({ account: ref ?? { id: () => resolved } });
+
+        expect(fromHex).toHaveBeenCalledTimes(hexParses);
+        expect(inner.getConsumableNotes.mock.calls[0][0]).toBe(resolved);
+        expect(resolved.freed).toBe(true);
+        expect(inner.newConsumeTransactionRequest).not.toHaveBeenCalled();
+      }
+    );
+
     it("returns empty result when consumable is null", async () => {
       const { resource } = makeResource({
         getConsumableNotes: vi.fn().mockResolvedValue(null),
@@ -1510,14 +1540,20 @@ describe("TransactionsResource", () => {
       // `&AccountId` though, which borrows, so a single replacement serves both
       // — allocating a second wrapper would be waste, not safety.
       const note = consumableNote("n1");
-      const { resource, inner } = makeResource({
-        getConsumableNotes: vi.fn().mockResolvedValue([note]),
-      });
+      const fromHex = vi.fn((hex) => new FakeAccountId(hex));
+      const { resource, inner } = makeResource(
+        { getConsumableNotes: consumeAccountId([note]) },
+        {},
+        { AccountId: { fromHex } }
+      );
       await resource.consumeAll({ account: "0xaccHex" });
       const [consumedAccountId] = inner.getConsumableNotes.mock.calls[0];
       const [, requestAccountId] =
         inner.newConsumeTransactionRequest.mock.calls[0];
       const [executeAccountId] = inner.executeTransaction.mock.calls[0];
+      expect(fromHex).toHaveBeenCalledTimes(2);
+      expect(consumedAccountId).toBe(fromHex.mock.results[0].value);
+      expect(consumedAccountId.freed).toBe(true);
       expect(requestAccountId).not.toBe(consumedAccountId);
       expect(executeAccountId).toBe(requestAccountId);
       expect(requestAccountId.toString()).toBe("0xaccHex");

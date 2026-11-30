@@ -814,6 +814,30 @@ describe("AccountsResource", () => {
       expect(result).toBe("file");
     });
 
+    it.each([
+      ["hex", "0xaccHex", 1],
+      ["bech32", "mBech32Account", 0],
+      ["Account or AccountHeader", undefined, 0],
+    ])(
+      "moves the AccountId resolved from %s into exportAccountFile",
+      async (_, ref, hexParses) => {
+        const resolved = new FakeAccountId("0xaccHex");
+        wasm.AccountId.fromHex.mockImplementation(
+          (hex) => new FakeAccountId(hex)
+        );
+        if (hexParses === 1)
+          wasm.AccountId.fromHex.mockReturnValueOnce(resolved);
+        wasm.AccountId.fromBech32.mockReturnValue(resolved);
+        inner.exportAccountFile = consumeAccountId("file");
+
+        await makeResource().export(ref ?? { id: () => resolved });
+
+        expect(wasm.AccountId.fromHex).toHaveBeenCalledTimes(hexParses);
+        expect(inner.exportAccountFile.mock.calls[0][0]).toBe(resolved);
+        expect(resolved.freed).toBe(true);
+      }
+    );
+
     it("leaves the caller's AccountId usable across calls", async () => {
       // exportAccountFile takes the AccountId by value and frees it.
       inner.exportAccountFile = consumeAccountId("file");
