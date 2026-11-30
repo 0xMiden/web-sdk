@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useMint } from "../../hooks/useMint";
 import { useMiden } from "../../context/MidenProvider";
@@ -455,4 +456,10 @@ describe("useMint", () => {
       expect(mockSync).not.toHaveBeenCalled();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useMint,
+  invoke: (hook) =>
+    hook.mint({ targetAccountId: "0x1", faucetId: "0x2", amount: 1n }),
 });

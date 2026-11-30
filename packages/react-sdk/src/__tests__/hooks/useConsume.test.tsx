@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useConsume } from "../../hooks/useConsume";
 import { useMiden } from "../../context/MidenProvider";
@@ -518,4 +519,20 @@ describe("useConsume", () => {
       expect(mockSync).toHaveBeenCalledTimes(1);
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useConsume,
+  invoke: (hook) => hook.consume({ accountId: "0xacc", notes: ["0xnote1"] }),
+  configureClient: () => ({
+    getInputNotes: vi
+      .fn()
+      .mockResolvedValue([createMockInputNoteRecord("0xnote1")]),
+  }),
+  invalid: [
+    [
+      (hook) => hook.consume({ accountId: "0xacc", notes: [] }),
+      "No notes provided",
+    ],
+  ],
 });

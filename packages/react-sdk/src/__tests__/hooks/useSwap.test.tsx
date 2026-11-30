@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useSwap } from "../../hooks/useSwap";
 import { useMiden } from "../../context/MidenProvider";
@@ -582,4 +583,16 @@ describe("useSwap", () => {
       );
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useSwap,
+  invoke: (hook) =>
+    hook.swap({
+      accountId: "0x1",
+      offeredFaucetId: "0x2",
+      offeredAmount: 1n,
+      requestedFaucetId: "0x3",
+      requestedAmount: 1n,
+    }),
 });
