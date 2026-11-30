@@ -4,7 +4,7 @@
 
 ### Fixes
 
-* [FIX][react] `useConsume`, `useMint` and `useSwap` now clear `result` when a new call starts, as `useSend` does. Before, a call that was still running or had failed left the previous call's `result` and transaction ID on the hook, which looks like the outcome of the current call. ([web-sdk#664](https://github.com/0xMiden/web-sdk/pull/664))
+* [FIX][react] An accepted call of `useBridge`, `useClaimAggLayerDeposit`, `useConsume`, `useCreateNetworkNote`, `useMint`, `usePswapCancel`, `usePswapCancelByOrder`, `usePswapConsume`, `usePswapCreate`, `useSwap` and `useWithdrawUsdcx` clears the previous `result` when it starts, and only that call later publishes `result`, `stage`, `error` or `isLoading`. Overlap stays allowed: a call that is no longer the latest still submits and syncs, and its promise still returns its own result or throws its own error. `reset` clears the displayed state even if a prior call completes later. `useBatch` and `useExecuteProgram` clear `result` on an accepted start while still rejecting overlap. ([web-sdk#664](https://github.com/0xMiden/web-sdk/pull/664))
 
 ## 0.18.2 (2026-11-27)
 

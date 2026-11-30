@@ -95,6 +95,7 @@ export function useBatch(): UseBatchResult {
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         if (!options.skipSync) {

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 import {
   AccountStorageRequirements,
   ForeignAccount,
@@ -57,6 +58,7 @@ export function useClaimAggLayerDeposit(): UseClaimAggLayerDepositResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const claimAggLayerDeposit = useCallback(
     async (
@@ -66,9 +68,11 @@ export function useClaimAggLayerDeposit(): UseClaimAggLayerDepositResult {
         throw new Error("Miden client is not ready");
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         const scale = options.scale;
@@ -116,8 +120,8 @@ export function useClaimAggLayerDeposit(): UseClaimAggLayerDepositResult {
           return { txId: txId.toHex(), note };
         });
 
-        setStage("complete");
-        setResult(claimed);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(claimed);
 
         if (!options.skipSync) {
           await sync();
@@ -126,22 +130,23 @@ export function useClaimAggLayerDeposit(): UseClaimAggLayerDepositResult {
         return claimed;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return { claimAggLayerDeposit, result, isLoading, stage, error, reset };
 }

@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { NoteFilter, NoteFilterTypes, NoteId } from "@miden-sdk/miden-sdk";
 import type { Note, InputNoteRecord } from "@miden-sdk/miden-sdk";
 import type {
@@ -65,6 +66,7 @@ export function useConsume(): UseConsumeResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const consume = useCallback(
     async (options: ConsumeOptions): Promise<TransactionResult> => {
@@ -76,6 +78,7 @@ export function useConsume(): UseConsumeResult {
         throw new Error("No notes provided");
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
@@ -174,30 +177,31 @@ export function useConsume(): UseConsumeResult {
           return { transactionId: txId.toHex() };
         });
 
-        setStage("complete");
-        setResult(txResult);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(txResult);
 
         await sync();
 
         return txResult;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     consume,
