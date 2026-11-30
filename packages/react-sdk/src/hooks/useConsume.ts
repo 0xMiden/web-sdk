@@ -79,6 +79,7 @@ export function useConsume(): UseConsumeResult {
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         // Convert account ID string to AccountId object

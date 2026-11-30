@@ -350,6 +350,48 @@ describe("useConsume", () => {
     });
   });
 
+  describe("stale result", () => {
+    it("should clear the previous result when the next call fails", async () => {
+      const mockClient = createMockWebClient({
+        getInputNotes: vi
+          .fn()
+          .mockResolvedValue([createMockInputNoteRecord("0xnote1")]),
+        newConsumeTransactionRequest: vi
+          .fn()
+          .mockResolvedValue(createMockTransactionRequest()),
+        submitNewTransaction: vi
+          .fn()
+          .mockResolvedValueOnce(createMockTransactionId("0xfirst"))
+          .mockRejectedValueOnce(new Error("second tx rejected")),
+      });
+
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+
+      await act(async () => {
+        await result.current.consume({
+          accountId: "0xacc",
+          notes: ["0xnote1"],
+        });
+      });
+      expect(result.current.result?.transactionId).toBe("0xfirst");
+
+      await act(async () => {
+        await expect(
+          result.current.consume({ accountId: "0xacc", notes: ["0xnote1"] })
+        ).rejects.toThrow("second tx rejected");
+      });
+
+      expect(result.current.error?.message).toBe("second tx rejected");
+      expect(result.current.result).toBeNull();
+    });
+  });
+
   describe("reset", () => {
     it("should reset all state", async () => {
       const mockTxId = createMockTransactionId();

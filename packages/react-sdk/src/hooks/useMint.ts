@@ -73,6 +73,7 @@ export function useMint(): UseMintResult {
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         const noteType = getNoteType(options.noteType ?? DEFAULTS.NOTE_TYPE);

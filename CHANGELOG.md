@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.3 (TBD)
+
+### Fixes
+
+* [FIX][react] `useConsume`, `useMint` and `useSwap` now clear `result` when a new call starts, as `useSend` does. Before, a call that was still running or had failed left the previous call's `result` and transaction ID on the hook, which looks like the outcome of the current call. ([web-sdk#664](https://github.com/0xMiden/web-sdk/pull/664))
+
 ## 0.18.2 (2026-11-27)
 
 ### Enhancements
