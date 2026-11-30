@@ -491,8 +491,8 @@ export class TransactionsResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
 
-    // getConsumableNotes takes AccountId by value (consumed by WASM).
-    // Save hex so we can reconstruct for submitNewTransaction.
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so pass a copy and leave the caller's AccountId usable.
     const accountId = resolveAccountRef(opts.account, wasm);
     const accountIdHex = accountId.toString();
     // The set notes.listAvailable returns. A block-locked note would fail the
@@ -500,7 +500,9 @@ export class TransactionsResource {
     // account: consuming another trader's public PSWAP order fills it from this
     // vault, so such a note is consumed only when the caller names it.
     const consumable = (
-      (await this.#inner.getConsumableNotes(accountId)) ?? []
+      (await this.#inner.getConsumableNotes(
+        wasm.AccountId.fromHex(accountIdHex)
+      )) ?? []
     ).filter(
       (c) => isConsumableNow(c, accountIdHex) && isStandardPaymentNote(c, wasm)
     );
@@ -519,8 +521,7 @@ export class TransactionsResource {
 
     const notes = toConsume.map((c) => c.inputNoteRecord().toNote());
 
-    // `accountId` is gone — getConsumableNotes took it by value. Both calls
-    // below take `&AccountId`, which borrows, so one replacement serves both.
+    // Both calls below take `&AccountId`, which borrows, so one copy serves both.
     const consumingAccountId = wasm.AccountId.fromHex(accountIdHex);
     const request = await this.#inner.newConsumeTransactionRequest(
       notes,

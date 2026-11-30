@@ -44,9 +44,12 @@ export class NotesResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
     const accountId = resolveAccountRef(opts.account, wasm);
-    // getConsumableNotes takes AccountId by value, so read the hex first.
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so pass a copy and leave the caller's AccountId usable.
     const accountIdHex = accountId.toString();
-    const consumable = await this.#inner.getConsumableNotes(accountId);
+    const consumable = await this.#inner.getConsumableNotes(
+      wasm.AccountId.fromHex(accountIdHex)
+    );
     return consumable
       .filter(
         (c) =>
@@ -58,8 +61,14 @@ export class NotesResource {
   async listConsumable(opts) {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
+    // getConsumableNotes takes AccountId by value and frees the handle it is
+    // given, so pass a copy and leave the caller's AccountId usable.
     const accountId =
-      opts?.account == null ? undefined : resolveAccountRef(opts.account, wasm);
+      opts?.account == null
+        ? undefined
+        : wasm.AccountId.fromHex(
+            resolveAccountRef(opts.account, wasm).toString()
+          );
     return await this.#inner.getConsumableNotes(accountId);
   }
 

@@ -331,7 +331,11 @@ export class AccountsResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
     const id = resolveAccountRef(ref, wasm);
-    return await this.#inner.exportAccountFile(id);
+    // exportAccountFile takes AccountId by value and frees the handle it is
+    // given, so pass a copy and leave the caller's AccountId usable.
+    return await this.#inner.exportAccountFile(
+      wasm.AccountId.fromHex(id.toString())
+    );
   }
 
   async addAddress(ref, addr) {

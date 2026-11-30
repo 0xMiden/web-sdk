@@ -15,6 +15,37 @@ const noteRecord = (name, root = P2ID_ROOT) => ({
   }),
 });
 
+/**
+ * Stands in for a wasm-bindgen `AccountId`: a method that takes it by value
+ * frees the handle, and any later use of that handle fails.
+ */
+class FakeAccountId {
+  constructor(hex) {
+    this.hex = hex;
+    this.freed = false;
+  }
+
+  toString() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    return this.hex;
+  }
+
+  free() {
+    this.freed = true;
+  }
+}
+
+/** A by-value wasm method: frees the AccountId it is given, like wasm-bindgen. */
+function consumeAccountId(result) {
+  return vi.fn(async (accountId) => {
+    if (accountId) {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
+      accountId.free();
+    }
+    return result;
+  });
+}
+
 const names = (records) => records.map((record) => record.name);
 
 function makeWasm(overrides = {}) {
@@ -364,6 +395,17 @@ describe("NotesResource", () => {
       const result = await resource.listAvailable({ account: ACC });
       expect(result).toEqual([]);
     });
+
+    it("leaves the caller's AccountId usable across calls", async () => {
+      inner.getConsumableNotes = consumeAccountId([]);
+      wasm.AccountId.fromHex = vi.fn((hex) => new FakeAccountId(hex));
+      const resource = makeResource();
+      const mine = new FakeAccountId(ACC);
+      await resource.listAvailable({ account: mine });
+      await resource.listAvailable({ account: mine });
+      expect(mine.freed).toBe(false);
+      expect(inner.getConsumableNotes).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe("listConsumable", () => {
@@ -434,6 +476,24 @@ describe("NotesResource", () => {
       const resource = makeResource();
       await resource.listConsumable({ account: "mBech32Account" });
       expect(wasm.AccountId.fromBech32).toHaveBeenCalledWith("mBech32Account");
+    });
+
+    it("leaves the caller's AccountId usable across calls", async () => {
+      // getConsumableNotes takes the AccountId by value and frees it. A freed
+      // handle reaches Rust as None, which lists every account's notes.
+      inner.getConsumableNotes = consumeAccountId([]);
+      wasm.AccountId.fromHex = vi.fn((hex) => new FakeAccountId(hex));
+      const resource = makeResource();
+      const mine = new FakeAccountId(ACC);
+      await resource.listConsumable({ account: mine });
+      await resource.listConsumable({ account: mine });
+      expect(mine.freed).toBe(false);
+      const [first, second] = inner.getConsumableNotes.mock.calls.map(
+        ([id]) => id
+      );
+      expect(first).not.toBe(mine);
+      expect(second).not.toBe(mine);
+      expect(second.hex).toBe(ACC);
     });
   });
 

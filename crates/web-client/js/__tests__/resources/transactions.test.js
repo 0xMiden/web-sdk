@@ -230,6 +230,37 @@ function applyRequestGuards(inner) {
   return inner;
 }
 
+/**
+ * Stands in for a wasm-bindgen `AccountId`: a method that takes it by value
+ * frees the handle, and any later use of that handle fails.
+ */
+class FakeAccountId {
+  constructor(hex) {
+    this.hex = hex;
+    this.freed = false;
+  }
+
+  toString() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    return this.hex;
+  }
+
+  free() {
+    this.freed = true;
+  }
+}
+
+/** A by-value wasm method: frees the AccountId it is given, like wasm-bindgen. */
+function consumeAccountId(result) {
+  return vi.fn(async (accountId) => {
+    if (accountId) {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
+      accountId.free();
+    }
+    return result;
+  });
+}
+
 function makeInner(overrides = {}) {
   const txResult = {
     id: vi.fn().mockReturnValue({ toHex: () => "txHex" }),
@@ -1452,6 +1483,24 @@ describe("TransactionsResource", () => {
       expect(result.consumed).toBe(2);
       expect(result.remaining).toBe(0);
       expect(result.txId).toBeDefined();
+    });
+
+    it("leaves the caller's AccountId usable across calls", async () => {
+      const { resource, inner } = makeResource(
+        { getConsumableNotes: consumeAccountId([]) },
+        {},
+        {
+          AccountId: {
+            fromHex: vi.fn((hex) => new FakeAccountId(hex)),
+            fromBech32: vi.fn(),
+          },
+        }
+      );
+      const mine = new FakeAccountId("0xaccHex");
+      await resource.consumeAll({ account: mine });
+      await resource.consumeAll({ account: mine });
+      expect(mine.freed).toBe(false);
+      expect(inner.getConsumableNotes).toHaveBeenCalledTimes(2);
     });
 
     it("replaces the account id getConsumableNotes consumed, once", async () => {

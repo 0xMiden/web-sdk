@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.3 (TBD)
+
+### Fixes
+
+* [FIX][web] `notes.listConsumable`, `notes.listAvailable`, `transactions.consumeAll` and `accounts.export` no longer free the `AccountId` you pass as `account`. They handed it to a WASM method that takes it by value, so the next use of the same `AccountId` hit a freed handle: `listAvailable`, `consumeAll` and `export` failed with a null pointer error, and `listConsumable` read the freed handle as no account and listed every account's notes. They now pass a copy ([web-sdk#665](https://github.com/0xMiden/web-sdk/pull/665)).
+
 ## 0.18.2 (2026-11-27)
 
 ### Enhancements

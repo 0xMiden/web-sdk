@@ -1,6 +1,37 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { AccountsResource } from "../../resources/accounts.js";
 
+/**
+ * Stands in for a wasm-bindgen `AccountId`: a method that takes it by value
+ * frees the handle, and any later use of that handle fails.
+ */
+class FakeAccountId {
+  constructor(hex) {
+    this.hex = hex;
+    this.freed = false;
+  }
+
+  toString() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    return this.hex;
+  }
+
+  free() {
+    this.freed = true;
+  }
+}
+
+/** A by-value wasm method: frees the AccountId it is given, like wasm-bindgen. */
+function consumeAccountId(result) {
+  return vi.fn(async (accountId) => {
+    if (accountId) {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
+      accountId.free();
+    }
+    return result;
+  });
+}
+
 function makeWasm(overrides = {}) {
   const fakeBuilderInstance = {
     accountType: vi.fn().mockReturnThis(),
@@ -781,6 +812,18 @@ describe("AccountsResource", () => {
       expect(client.assertNotTerminated).toHaveBeenCalledOnce();
       expect(inner.exportAccountFile).toHaveBeenCalled();
       expect(result).toBe("file");
+    });
+
+    it("leaves the caller's AccountId usable across calls", async () => {
+      // exportAccountFile takes the AccountId by value and frees it.
+      inner.exportAccountFile = consumeAccountId("file");
+      wasm.AccountId.fromHex = vi.fn((hex) => new FakeAccountId(hex));
+      const resource = makeResource();
+      const mine = new FakeAccountId("0xaccHex");
+      await resource.export(mine);
+      await resource.export(mine);
+      expect(mine.freed).toBe(false);
+      expect(inner.exportAccountFile).toHaveBeenCalledTimes(2);
     });
   });
 
