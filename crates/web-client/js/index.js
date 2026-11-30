@@ -1936,16 +1936,21 @@ class WebClient {
 
         const wasm = await getWasmOrThrow();
         const serializedTransactionResult = transactionResult.serialize();
-        await this.callMethodWithWorker(
-          MethodName.APPLY_TRANSACTION,
-          serializedTransactionResult,
-          submissionHeight
-        );
-
-        return wasm.TransactionStoreUpdate.fromResult(
+        const update = wasm.TransactionStoreUpdate.fromResult(
           transactionResult,
           submissionHeight
         );
+        try {
+          await this.callMethodWithWorker(
+            MethodName.APPLY_TRANSACTION,
+            serializedTransactionResult,
+            submissionHeight
+          );
+          return update;
+        } catch (error) {
+          update?.free?.();
+          throw error;
+        }
       } catch (error) {
         console.error("INDEX.JS: Error in applyTransaction:", error);
         throw error;

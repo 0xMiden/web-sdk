@@ -267,6 +267,61 @@ describe("local reads during worker sync/prove (#567)", () => {
     ]);
   });
 
+  it("builds TransactionStoreUpdate before awaiting worker in applyTransaction and frees it on failure", async () => {
+    const { client } = createWorkerClient("apply-before-await");
+    let freed = false;
+    const txResult = {
+      serialize: () => {
+        if (freed) throw new Error("use-after-free");
+        return new Uint8Array([2]);
+      },
+      free: () => {
+        freed = true;
+      },
+    };
+    const fromResultSpy = vi.spyOn(
+      fakeWasm.TransactionStoreUpdate,
+      "fromResult"
+    );
+    const updateFree = vi.fn();
+    fromResultSpy.mockImplementation((result, height) => {
+      if (freed) throw new Error("use-after-free");
+      return { kind: "applied", height, free: updateFree };
+    });
+
+    const workerDeferred = deferred();
+    vi.spyOn(client, "callMethodWithWorker").mockImplementationOnce(
+      () => workerDeferred.promise
+    );
+
+    const applying = client.applyTransaction(txResult, 12);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fromResultSpy).toHaveBeenCalledTimes(1);
+
+    // Freeing txResult after the worker call was dispatched must not break the return value.
+    txResult.free();
+    workerDeferred.resolve();
+    const update = await applying;
+    expect(update).toMatchObject({ kind: "applied", height: 12 });
+    expect(updateFree).not.toHaveBeenCalled();
+
+    // If the worker rejects, the pre-built update is freed.
+    freed = false;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(client, "callMethodWithWorker").mockRejectedValueOnce(
+      new Error("worker apply failed")
+    );
+    try {
+      await expect(client.applyTransaction(txResult, 13)).rejects.toThrow(
+        "worker apply failed"
+      );
+      expect(updateFree).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+      fromResultSpy.mockRestore();
+    }
+  });
+
   it("keeps a sync-height read behind an earlier queued write", async () => {
     const { client } = createWorkerClient("local-reads-after-queued-write");
     const syncStarted = deferred();

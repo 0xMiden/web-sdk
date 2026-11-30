@@ -11,7 +11,7 @@ use miden_client::testing::note_transport::{MockNoteTransportNode, MockNoteTrans
 use miden_objects::{DecodeMessageExt, proto};
 use prost::Message;
 
-use super::{required, with_context};
+use super::{invalid, required, with_context};
 use crate::js_error_with_context;
 use crate::platform::JsErr;
 
@@ -87,34 +87,34 @@ impl TryFrom<MockNoteTransportNodeMessage> for MockNoteTransportNodeSnapshot {
     type Error = JsErr;
 
     fn try_from(message: MockNoteTransportNodeMessage) -> Result<Self, Self::Error> {
-        let notes = message
-            .notes
-            .into_iter()
-            .map(|tag_notes| {
-                let entries = tag_notes
-                    .notes
-                    .into_iter()
-                    .map(|entry| {
-                        let note = required(entry.note, MOCK_NOTE_TRANSPORT_NODE, "note")?;
-                        let header: NoteHeader =
-                            required(note.header, MOCK_NOTE_TRANSPORT_NODE, "header")?
-                                .decode_and_verify()
-                                .map_err(with_context(MOCK_NOTE_TRANSPORT_NODE))?;
-                        let info = NoteInfo {
-                            header,
-                            details_bytes: note.details,
-                            block_hint: note.block_hint.map(Into::into),
-                        };
-                        let cursor = NoteTransportCursor {
-                            nonce: entry.nonce,
-                            sequence: entry.sequence,
-                        };
-                        Ok((info, cursor))
-                    })
-                    .collect::<Result<Vec<_>, JsErr>>()?;
-                Ok((NoteTag::from(tag_notes.tag), entries))
-            })
-            .collect::<Result<BTreeMap<_, _>, JsErr>>()?;
+        let mut notes = BTreeMap::new();
+        for tag_notes in message.notes {
+            let tag = NoteTag::from(tag_notes.tag);
+            let entries = tag_notes
+                .notes
+                .into_iter()
+                .map(|entry| {
+                    let note = required(entry.note, MOCK_NOTE_TRANSPORT_NODE, "note")?;
+                    let header: NoteHeader =
+                        required(note.header, MOCK_NOTE_TRANSPORT_NODE, "header")?
+                            .decode_and_verify()
+                            .map_err(with_context(MOCK_NOTE_TRANSPORT_NODE))?;
+                    let info = NoteInfo {
+                        header,
+                        details_bytes: note.details,
+                        block_hint: note.block_hint.map(Into::into),
+                    };
+                    let cursor = NoteTransportCursor {
+                        nonce: entry.nonce,
+                        sequence: entry.sequence,
+                    };
+                    Ok((info, cursor))
+                })
+                .collect::<Result<Vec<_>, JsErr>>()?;
+            if notes.insert(tag, entries).is_some() {
+                return Err(invalid(MOCK_NOTE_TRANSPORT_NODE, "duplicate note tag"));
+            }
+        }
 
         Ok(Self {
             notes,
@@ -192,5 +192,18 @@ mod tests {
             assert_eq!(actual.details_bytes, expected.details_bytes);
             assert_eq!(actual.block_hint, expected.block_hint);
         }
+    }
+
+    #[test]
+    fn mock_note_transport_node_rejects_duplicate_tag() {
+        let mut mock = MockNoteTransportNode::new();
+        let note = test_note(1);
+        mock.add_note(*note.header(), NoteDetails::from(note).to_bytes());
+
+        let mut message = MockNoteTransportNodeMessage::from(&mock.snapshot());
+        let duplicate = message.notes[0].clone();
+        message.notes.push(duplicate);
+
+        assert!(MockNoteTransportNodeSnapshot::try_from(message).is_err());
     }
 }

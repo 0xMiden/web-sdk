@@ -766,10 +766,15 @@ impl WebClient {
     ) -> Result<ProvenTransaction, JsErr> {
         #[cfg(feature = "testing")]
         if prover.is_none() && self.mock_rpc_api.lock().await.is_some() {
-            return LocalTransactionProver::default()
+            let proven_transaction = LocalTransactionProver::default()
                 .prove_dummy(executed_transaction_for_dummy_proof(transaction_result))
-                .map(Into::into)
-                .map_err(|err| js_error_with_context(err, "failed to prove transaction"));
+                .map_err(|err| js_error_with_context(err, "failed to prove transaction"))?;
+            ensure_matching_proof(
+                "failed to prove transaction",
+                &proven_transaction,
+                transaction_result,
+            )?;
+            return Ok(proven_transaction.into());
         }
 
         // Resolve the prover up front and release the inner-client lock before the
@@ -785,23 +790,17 @@ impl WebClient {
 
         let witness = transaction_result.witness().clone();
         let fut = Box::pin(async move { prover_arc.prove(witness).await });
-        let proven = maybe_wrap_send(fut)
+        let proven_transaction = maybe_wrap_send(fut)
             .await
             .map_err(|err| js_error_with_context(err, "failed to prove transaction"))?;
 
-        // A prover is trusted with the witness, but not with choosing which transaction gets
-        // submitted. The submission and the store update use the outcome of the result, so the
-        // proof must be for the same transaction.
-        let expected_id = transaction_result.outcome().id();
-        if proven.id() != expected_id {
-            return Err(from_str_err(&format!(
-                "failed to prove transaction: the prover returned a proof of transaction {} instead \
-                 of {expected_id}",
-                proven.id()
-            )));
-        }
+        ensure_matching_proof(
+            "failed to prove transaction",
+            &proven_transaction,
+            transaction_result,
+        )?;
 
-        Ok(proven.into())
+        Ok(proven_transaction.into())
     }
 
     #[js_export(js_name = "submitProvenTransaction")]
@@ -810,9 +809,15 @@ impl WebClient {
         proven_transaction: &ProvenTransaction,
         transaction_result: &TransactionResult,
     ) -> Result<u32, JsErr> {
+        let native_proven: NativeProvenTransaction = proven_transaction.clone().into();
+        ensure_matching_proof(
+            "failed to submit proven transaction",
+            &native_proven,
+            transaction_result,
+        )?;
+
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let native_proven: NativeProvenTransaction = proven_transaction.clone().into();
         client
             .submit_proven_transaction(native_proven, transaction_result.tx_inputs().clone())
             .await
@@ -1378,6 +1383,25 @@ async fn multisig_auth_args(
     }
 }
 
+/// Rejects a proof whose transaction ID does not match `result`.
+///
+/// The submission and the store update use `result`, so a proof of another transaction must never
+/// be returned by proving or submitted against `result`.
+fn ensure_matching_proof(
+    context: &str,
+    proven: &NativeProvenTransaction,
+    result: &TransactionResult,
+) -> Result<(), JsErr> {
+    let expected_id = result.outcome().id();
+    if proven.id() != expected_id {
+        return Err(from_str_err(&format!(
+            "{context}: expected proof of transaction {expected_id}, got {}",
+            proven.id()
+        )));
+    }
+    Ok(())
+}
+
 /// Rebuilds the executed transaction of `result` for `LocalTransactionProver::prove_dummy`, which
 /// takes only an executed transaction.
 ///
@@ -1419,4 +1443,77 @@ fn executed_transaction_for_dummy_proof(
         effects.account_patch().clone(),
         measurements,
     )
+}
+
+#[cfg(all(test, feature = "nodejs", feature = "testing"))]
+mod tests {
+    use alloc::boxed::Box;
+
+    use miden_client::testing::{Auth, MockChainBuilder, MockTransactionInput};
+    use miden_client::transaction::TransactionResult as NativeTransactionResult;
+    use miden_protocol::account::AccountId as NativeAccountId;
+    use miden_protocol::asset::FungibleAsset;
+    use miden_protocol::note::NoteType;
+    use miden_protocol::testing::account_id::{
+        ACCOUNT_ID_PRIVATE_FUNGIBLE_FAUCET,
+        ACCOUNT_ID_SENDER,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn submit_proven_transaction_rejects_mismatched_proof() {
+        let sender_id = NativeAccountId::try_from(ACCOUNT_ID_SENDER).unwrap();
+        let faucet_id = NativeAccountId::try_from(ACCOUNT_ID_PRIVATE_FUNGIBLE_FAUCET).unwrap();
+        let asset_a = FungibleAsset::new(faucet_id, 100).unwrap().into();
+        let asset_b = FungibleAsset::new(faucet_id, 200).unwrap().into();
+
+        let mut builder = MockChainBuilder::new();
+        let account_a = builder.add_existing_mock_account(Auth::IncrNonce).unwrap();
+        let account_b = builder.add_existing_mock_account(Auth::IncrNonce).unwrap();
+        let note_a = builder
+            .add_p2id_note(sender_id, account_a.id(), &[asset_a], NoteType::Public)
+            .unwrap();
+        let note_b = builder
+            .add_p2id_note(sender_id, account_b.id(), &[asset_b], NoteType::Public)
+            .unwrap();
+        let mut chain = builder.build().unwrap();
+        chain.prove_next_block().unwrap();
+
+        let tx_a = Box::pin(
+            chain
+                .build_transaction(MockTransactionInput::Account(account_a))
+                .unauthenticated_input_note(note_a)
+                .build()
+                .unwrap()
+                .execute(),
+        )
+        .await
+        .unwrap();
+        let tx_b = Box::pin(
+            chain
+                .build_transaction(MockTransactionInput::Account(account_b))
+                .unauthenticated_input_note(note_b)
+                .build()
+                .unwrap()
+                .execute(),
+        )
+        .await
+        .unwrap();
+
+        let result_a = TransactionResult::from(NativeTransactionResult::new(tx_a, Vec::new()));
+        let result_b = TransactionResult::from(NativeTransactionResult::new(tx_b, Vec::new()));
+
+        let proven_a = LocalTransactionProver::default()
+            .prove_dummy(executed_transaction_for_dummy_proof(&result_a))
+            .unwrap();
+
+        assert!(ensure_matching_proof("check", &proven_a, &result_a).is_ok());
+
+        let client = WebClient::new();
+        let proven_wrapper = ProvenTransaction::from(proven_a);
+        let err = client.submit_proven_transaction(&proven_wrapper, &result_b).await.unwrap_err();
+        let message = format!("{err:?}");
+        assert!(message.contains("expected proof of transaction"), "unexpected error: {message}");
+    }
 }

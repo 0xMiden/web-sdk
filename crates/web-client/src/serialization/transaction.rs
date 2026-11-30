@@ -134,7 +134,8 @@ impl TryFrom<TransactionOutcomeMessage> for TransactionOutcome {
         let initial_matches = if effects.initial_state_commitment() == Word::empty() {
             initial_account.nonce().as_canonical_u64() == 0
         } else {
-            initial_account.to_commitment() == effects.initial_state_commitment()
+            initial_account.nonce().as_canonical_u64() != 0
+                && initial_account.to_commitment() == effects.initial_state_commitment()
         };
         if !initial_matches {
             return Err(invalid(
@@ -181,10 +182,13 @@ impl TryFrom<TransactionResultMessage> for TransactionResultParts {
         let inputs = witness.tx_inputs();
         let effects = outcome.effects();
         let same_transaction = AccountHeader::from(inputs.account()) == *outcome.initial_account()
+            && inputs.account().initial_commitment() == effects.initial_state_commitment()
             && witness.final_account() == outcome.final_account()
             && witness.expiration_block_num() == effects.expiration_block_num()
+            && inputs.block_header().block_num() == effects.ref_block_number()
             && inputs.block_header().commitment() == effects.ref_block_commitment()
-            && inputs.input_notes().commitment() == effects.input_notes().commitment();
+            && inputs.input_notes().commitment() == effects.input_notes().commitment()
+            && inputs.tx_args().tx_script() == outcome.tx_script();
         if !same_transaction {
             return Err(invalid(
                 CONTEXT,
@@ -263,5 +267,40 @@ mod tests {
         let mut outcome_message = TransactionOutcomeMessage::from(&parts.outcome);
         outcome_message.final_account = outcome_message.initial_account.clone();
         assert!(TransactionOutcome::try_from(outcome_message).is_err());
+
+        // Mismatched ref_block_number between witness and outcome is rejected.
+        let mut bad_ref_block = TransactionResultMessage::from(&parts);
+        let outcome = bad_ref_block.outcome.as_mut().unwrap();
+        let proto::transaction::transaction_effects::Version::V1(effects) =
+            outcome.effects.as_mut().unwrap().version.as_mut().unwrap();
+        effects.ref_block_number.as_mut().unwrap().block_num += 1;
+        assert!(TransactionResultParts::try_from(bad_ref_block).is_err());
+
+        // Mismatched tx_script between witness and outcome is rejected.
+        let mut bad_script = TransactionResultMessage::from(&parts);
+        let outcome = bad_script.outcome.as_mut().unwrap();
+        let script = miden_client::assembly::CodeBuilder::default()
+            .compile_tx_script("@transaction_script\npub proc main\n    nop\nend")
+            .unwrap();
+        outcome.tx_script = Some(proto::transaction::TransactionScript::from(&script));
+        assert!(TransactionResultParts::try_from(bad_script).is_err());
+
+        // A new-account outcome (nonce == 0) with a non-empty initial_state_commitment is rejected,
+        // even when initial_state_commitment equals initial_account.to_commitment().
+        let initial_account = parts.outcome.initial_account();
+        let zero_nonce_header = miden_protocol::account::AccountHeader::new(
+            initial_account.id(),
+            miden_protocol::Felt::ZERO,
+            initial_account.vault_root(),
+            initial_account.storage_commitment(),
+            initial_account.code_commitment(),
+        );
+        let mut bad_new_account = TransactionOutcomeMessage::from(&parts.outcome);
+        bad_new_account.initial_account =
+            Some(proto::account::AccountHeader::from(&zero_nonce_header));
+        let proto::transaction::transaction_effects::Version::V1(effects) =
+            bad_new_account.effects.as_mut().unwrap().version.as_mut().unwrap();
+        effects.initial_state_commitment = Some(zero_nonce_header.to_commitment().into());
+        assert!(TransactionOutcome::try_from(bad_new_account).is_err());
     }
 }
