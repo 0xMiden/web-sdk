@@ -5,6 +5,7 @@ import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
 import { MidenProvider, useMiden } from "../../context/MidenProvider";
 import { SignerContext } from "../../context/SignerContext";
 import { useMidenStore } from "../../store/MidenStore";
+import { useSessionAccount } from "../../hooks/useSessionAccount";
 import { createMockSignerContext } from "../mocks/signer-context";
 
 beforeEach(() => {
@@ -74,6 +75,109 @@ describe("MidenProvider sync ownership", () => {
       await context.sync();
     });
     expect(clientB.syncState).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MidenProvider local workspaces", () => {
+  const workspaceA = { storeName: "workspace:a", autoSyncInterval: 0 };
+  const workspaceB = { storeName: "workspace:b", autoSyncInterval: 0 };
+
+  it("restores the session for each named local store when switching A to B to A", async () => {
+    function Session() {
+      const { sessionAccountId } = useSessionAccount({
+        fund: async () => {},
+        assetId: "0x1234",
+        storagePrefix: "session",
+      });
+      return <span data-testid="session">{sessionAccountId}</span>;
+    }
+    const storage = new Map([
+      ['miden-local-session:["session","workspace:a"]:accountId', "0x1234"],
+      ['miden-local-session:["session","workspace:b"]:accountId', "0x5678"],
+      ["session:accountId", "0xabcd"],
+    ]);
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    getItem.mockImplementation((key) => storage.get(key) ?? null);
+    const renderWorkspace = (config: typeof workspaceA) => (
+      <MidenProvider config={config}>
+        <Session />
+      </MidenProvider>
+    );
+    try {
+      const { rerender } = render(renderWorkspace(workspaceA));
+      await waitFor(() =>
+        expect(screen.getByTestId("session").textContent).toBe("0x1234")
+      );
+      rerender(renderWorkspace(workspaceB));
+      await waitFor(() =>
+        expect(screen.getByTestId("session").textContent).toBe("0x5678")
+      );
+      rerender(renderWorkspace(workspaceA));
+      await waitFor(() =>
+        expect(screen.getByTestId("session").textContent).toBe("0x1234")
+      );
+      expect(
+        vi.mocked(WebClient.createClient).mock.calls.map((args) => args[3])
+      ).toEqual([
+        workspaceA.storeName,
+        workspaceB.storeName,
+        workspaceA.storeName,
+      ]);
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
+  it("drops a stale sync as soon as a local workspace switch starts", async () => {
+    let context!: ReturnType<typeof useMiden>;
+    function Consumer() {
+      context = useMiden();
+      return null;
+    }
+    const { rerender } = render(
+      <MidenProvider config={workspaceA}>
+        <Consumer />
+      </MidenProvider>
+    );
+    await waitFor(() => expect(context.isReady).toBe(true));
+    const clientA = context.client!;
+    let finishSync!: (summary: never) => void;
+    vi.mocked(clientA.syncState).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSync = resolve;
+      })
+    );
+    let syncing!: Promise<void>;
+    act(() => {
+      syncing = context.sync();
+    });
+    let finishCreate!: (client: WebClient) => void;
+    vi.mocked(WebClient.createClient).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+      })
+    );
+    rerender(
+      <MidenProvider config={workspaceB}>
+        <Consumer />
+      </MidenProvider>
+    );
+    await waitFor(() =>
+      expect(WebClient.createClient).toHaveBeenCalledTimes(2)
+    );
+    await act(async () => {
+      finishSync({ blockNum: () => 991 } as never);
+      await syncing;
+    });
+    expect(useMidenStore.getState().sync.syncHeight).toBe(0);
+    expect(clientA.terminate).not.toHaveBeenCalled();
+    await act(async () => {
+      finishCreate({
+        ...clientA,
+        syncState: vi.fn().mockResolvedValue({ blockNum: () => 992 }),
+      } as unknown as WebClient);
+    });
+    expect(useMidenStore.getState().sync.syncHeight).toBe(992);
   });
 });
 
