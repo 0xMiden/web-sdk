@@ -9,15 +9,23 @@ const CONSUME_TX = "0x".padEnd(66, "c");
 const P2ID_ROOT = "0xp2id";
 const OTHER_ROOT = "0xother";
 
-function noteRecord(state, root = P2ID_ROOT) {
+function noteRecord(state, root = P2ID_ROOT, issuers = [FEE]) {
+  const assets = issuers.map((issuer) => {
+    const faucetId = { toString: () => issuer, free: vi.fn() };
+    return { faucetId: () => faucetId, free: vi.fn() };
+  });
+  const noteAssets = { fungibleAssets: () => assets, free: vi.fn() };
+  const details = {
+    assets: () => noteAssets,
+    free: vi.fn(),
+    recipient: () => ({
+      script: () => ({ root: () => ({ toHex: () => root }) }),
+    }),
+  };
   return {
     free: vi.fn(),
     state: () => state,
-    details: () => ({
-      recipient: () => ({
-        script: () => ({ root: () => ({ toHex: () => root }) }),
-      }),
-    }),
+    details: () => details,
   };
 }
 
@@ -194,6 +202,30 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
       sourceCode: "FundingInvalid",
     });
     expect(client.transactions.consume).not.toHaveBeenCalled();
+  });
+
+  it("fundAccount rejects a payment without the chain fee asset and keeps its note id", async () => {
+    const { resource, client, fetchFn } = setup(happyFetch);
+    const record = noteRecord("Committed", P2ID_ROOT, ["0xother"]);
+    const details = record.details();
+    const noteAssets = details.assets();
+    const [asset] = noteAssets.fungibleAssets();
+    const issuer = asset.faucetId();
+    client.notes.get.mockResolvedValue(record);
+
+    await expect(
+      resource.fundAccount(ACC, { fetch: fetchFn, timeout: 5_000 })
+    ).rejects.toMatchObject({
+      code: "FundingAfterRequest",
+      noteId: NOTE,
+      transactionId: null,
+      sourceCode: "FundingInvalid",
+      cause: { message: expect.stringContaining("fee asset") },
+    });
+    expect(client.transactions.consume).not.toHaveBeenCalled();
+    for (const wrapper of [record, details, noteAssets, asset, issuer]) {
+      expect(wrapper.free).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("fundAccount keeps the consumption transaction id when confirmation times out", async () => {
