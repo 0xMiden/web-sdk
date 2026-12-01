@@ -17,9 +17,11 @@ pub struct ForeignAccount(NativeForeignAccount);
 #[js_export]
 impl ForeignAccount {
     /// Creates a foreign account entry for a public account with given storage requirements.
+    ///
+    /// The storage requirements are borrowed, so the caller can reuse them for later calls.
     pub fn public(
         account_id: &AccountId,
-        storage_requirements: AccountStorageRequirements,
+        storage_requirements: &AccountStorageRequirements,
     ) -> Result<ForeignAccount, JsErr> {
         let fetch =
             AccountFetch::new().with_storage(StorageMapFetch::Slots(storage_requirements.into()));
