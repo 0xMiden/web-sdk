@@ -34,10 +34,13 @@ interface MidenContextValue {
   /**
    * Store name of the committed signer client. Sessions use
    * `${storagePrefix}:${clientStoreName}:accountId` and `:ready`, never the plain
-   * keys. Signer selection alone does not change it; local clients use null
-   * and keep `${storagePrefix}:accountId` and `:ready`.
+   * keys. Signer selection alone does not change it; local clients use null.
    */
   clientStoreName: string | null;
+  /** Store name of the committed local client, or null for the default store. */
+  clientLocalStoreName: string | null;
+  /** A configured local workspace is waiting for its client to commit. */
+  isLocalStorePending: boolean;
   /** Whether the external signer is connected (null = no signer provider) */
   signerConnected: boolean | null;
 }
@@ -75,6 +78,7 @@ export function MidenProvider({
   const {
     client,
     clientStoreName,
+    clientLocalStoreName,
     isReady,
     isInitializing,
     initError,
@@ -113,6 +117,7 @@ export function MidenProvider({
     }),
     [config]
   );
+  const localStoreName = resolvedConfig.storeName ?? null;
   // Resolving a prover constructs WASM objects (TransactionProver), which
   // is only safe after the WASM module has initialized. On the lazy
   // entries no top-level await precedes first render, so resolving in a
@@ -254,13 +259,17 @@ export function MidenProvider({
         setClient(null);
         setSignerAccountId(null);
       }
-    } else if (
-      signerIsConnected === null &&
-      useMidenStore.getState().clientStoreName !== null
-    ) {
-      useMidenStore.getState().resetInMemoryState();
-      setClient(null);
-      setSignerAccountId(null);
+    } else if (signerIsConnected === null) {
+      const store = useMidenStore.getState();
+      if (
+        store.client !== null &&
+        (store.clientStoreName !== null ||
+          store.clientLocalStoreName !== localStoreName)
+      ) {
+        store.resetInMemoryState();
+        setClient(null);
+        setSignerAccountId(null);
+      }
     }
 
     let cancelled = false;
@@ -332,7 +341,7 @@ export function MidenProvider({
               resolvedConfig.rpcUrl,
               resolvedConfig.noteTransportUrl,
               seed,
-              undefined,
+              resolvedConfig.storeName,
               undefined,
               resolvedConfig.useWorker,
               undefined,
@@ -392,7 +401,11 @@ export function MidenProvider({
             }
             signerClientRef.current = didSignerInit ? webClient : null;
             setSignerAccountId(accountId);
-            setClient(webClient, didSignerInit ? signerStoreName : null);
+            setClient(
+              webClient,
+              didSignerInit ? signerStoreName : null,
+              didSignerInit ? null : localStoreName
+            );
             unowned = null;
             setSignerConnected(didSignerInit ? true : null);
           }
@@ -429,6 +442,7 @@ export function MidenProvider({
     setSignerConnected,
     signerIsConnected,
     signerStoreName,
+    localStoreName,
     signerStorageMode,
     wrappedSignCb,
     // Note: signerContext is intentionally NOT a dep. We use stable primitives
@@ -509,6 +523,9 @@ export function MidenProvider({
     prover: defaultProver,
     signerAccountId,
     clientStoreName,
+    clientLocalStoreName,
+    isLocalStorePending:
+      signerIsConnected === null && localStoreName !== clientLocalStoreName,
     hasSigner: signerContext !== null,
     signerConnected,
   };

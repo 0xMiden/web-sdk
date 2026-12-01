@@ -55,6 +55,8 @@ export function useSessionAccount(
     isReady,
     sync,
     clientStoreName = null,
+    clientLocalStoreName = null,
+    isLocalStorePending = false,
     signerConnected = null,
     hasSigner,
   } = useMiden();
@@ -86,6 +88,8 @@ export function useSessionAccount(
     client,
     storagePrefix,
     clientStoreName,
+    clientLocalStoreName,
+    isLocalStorePending,
     signerConnected,
     hasSigner,
   });
@@ -93,6 +97,8 @@ export function useSessionAccount(
     identityRef.current.client !== client ||
     identityRef.current.storagePrefix !== storagePrefix ||
     identityRef.current.clientStoreName !== clientStoreName ||
+    identityRef.current.clientLocalStoreName !== clientLocalStoreName ||
+    identityRef.current.isLocalStorePending !== isLocalStorePending ||
     identityRef.current.signerConnected !== signerConnected ||
     identityRef.current.hasSigner !== hasSigner
   ) {
@@ -100,6 +106,8 @@ export function useSessionAccount(
       client,
       storagePrefix,
       clientStoreName,
+      clientLocalStoreName,
+      isLocalStorePending,
       signerConnected,
       hasSigner,
     };
@@ -113,8 +121,20 @@ export function useSessionAccount(
       : hasSigner
         ? null
         : storagePrefix;
-  const accountIdKey = keyPrefix === null ? null : `${keyPrefix}:accountId`;
-  const readyKey = keyPrefix === null ? null : `${keyPrefix}:ready`;
+  const sessionKey = (field: "accountId" | "ready") => {
+    if (keyPrefix === null || isLocalStorePending) return null;
+    if (clientLocalStoreName !== null) {
+      // The tuple ends in "]", outside the signer and default key suffixes.
+      return `miden-local-session:${JSON.stringify([
+        storagePrefix,
+        clientLocalStoreName,
+        field,
+      ])}`;
+    }
+    return `${keyPrefix}:${field}`;
+  };
+  const accountIdKey = sessionKey("accountId");
+  const readyKey = sessionKey("ready");
 
   useEffect(() => {
     mountedRef.current = true;
