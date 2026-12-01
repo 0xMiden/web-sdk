@@ -16,7 +16,6 @@ import { DEFAULTS } from "../types";
 import { parseAccountId } from "../utils/accountParsing";
 import { createNoteAttachment, emptyAttachment } from "../utils/noteAttachment";
 import { MidenError, assertSignerConnected } from "../utils/errors";
-import { useLatestInvocation } from "./useLatestInvocation";
 import { getNoteType } from "../utils/noteFilters";
 import {
   readOwedPrivateNotes,
@@ -85,7 +84,6 @@ export function useMultiSend(): UseMultiSendResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
-  const { begin, current } = useLatestInvocation();
 
   const sendMany = useCallback(
     async (options: MultiSendOptions): Promise<TransactionResult> => {
@@ -107,7 +105,6 @@ export function useMultiSend(): UseMultiSendResult {
       }
 
       isBusyRef.current = true;
-      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
@@ -182,7 +179,7 @@ export function useMultiSend(): UseMultiSendResult {
 
         const txResult = await client.executeTransaction(txSenderId, txRequest);
 
-        if (current(epoch)) setStage("proving");
+        setStage("proving");
         const proverConfig = useMidenStore.getState().config;
         const provenTransaction = await proveWithFallback(
           (resolvedProver) =>
@@ -192,7 +189,7 @@ export function useMultiSend(): UseMultiSendResult {
           proverConfig
         );
 
-        if (current(epoch)) setStage("submitting");
+        setStage("submitting");
         const submissionHeight = await client.submitProvenTransaction(
           provenTransaction,
           txResult
@@ -225,32 +222,31 @@ export function useMultiSend(): UseMultiSendResult {
 
         const txSummary = { transactionId: txIdHex };
 
-        if (current(epoch)) setStage("complete");
-        if (current(epoch)) setResult(txSummary);
+        setStage("complete");
+        setResult(txSummary);
 
         await sync();
 
         return txSummary;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        if (current(epoch)) setError(error);
-        if (current(epoch)) setStage("idle");
+        setError(error);
+        setStage("idle");
         throw error;
       } finally {
-        if (current(epoch)) setIsLoading(false);
+        setIsLoading(false);
         isBusyRef.current = false;
       }
     },
-    [client, isReady, prover, signerConnected, sync, begin, current]
+    [client, isReady, prover, signerConnected, sync]
   );
 
   const reset = useCallback(() => {
-    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, [begin]);
+  }, []);
 
   return {
     sendMany,
