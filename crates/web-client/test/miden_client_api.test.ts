@@ -1714,6 +1714,85 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     expect(result.chainSize).toBeGreaterThan(0);
     expect(result.height).toBeGreaterThan(0);
   });
+
+  for (const withProof of [false, true]) {
+    mockTest(
+      `exports an input note with its original ${withProof ? "proof" : "scan hint"}`,
+      async ({ page }) => {
+        const result = await page.evaluate(async (withProof) => {
+          const sdk = await window.getWasmOrThrow();
+          const client = await window.MidenClient.createMock();
+          try {
+            const wallet = await client.accounts.create();
+            const faucet = await client.accounts.create({
+              type: window.FaucetType.FungibleFaucet,
+              symbol: "TST",
+              decimals: 6,
+              maxSupply: 1000n,
+            });
+            const note = window.createP2IDNote({
+              from: faucet,
+              to: wallet,
+              assets: { token: faucet, amount: 1n },
+              type: "private",
+            });
+            const afterBlockNum = (await client.getSyncHeight()) + 1;
+            const file = withProof
+              ? sdk.NoteFile.fromInputNote(
+                  sdk.InputNote.authenticated(
+                    note,
+                    sdk.NoteInclusionProof.mockAtBlock(afterBlockNum)
+                  )
+                )
+              : sdk.NoteFile.fromExpectedNote(
+                  sdk.NoteFile.fromOutputNote(
+                    sdk.OutputNote.full(note)
+                  ).noteDetails(),
+                  new sdk.NoteTag(42),
+                  afterBlockNum
+                );
+
+            const commitment = note.detailsCommitment().toHex();
+            const expectedIdentity = withProof
+              ? note.id().toString()
+              : commitment;
+            const originalBytes = file.serialize();
+            const imported = await client.notes.import(
+              sdk.NoteFile.deserialize(originalBytes)
+            );
+            const repeated = withProof
+              ? imported
+              : await client.notes
+                  .import(sdk.NoteFile.deserialize(originalBytes))
+                  .catch((error) => String(error));
+            const record = (await client.notes.list()).find(
+              (entry) => entry.detailsCommitment().toHex() === commitment
+            );
+            const recovery = record?.recoveryNoteFile?.();
+            return {
+              stored: Boolean(record),
+              imported,
+              repeated,
+              expectedIdentity,
+              originalBytes: Array.from(originalBytes),
+              recoveredBytes: recovery && Array.from(recovery.serialize()),
+            };
+          } finally {
+            client.terminate();
+          }
+        }, withProof);
+
+        expect(result.imported).toBe(result.expectedIdentity);
+        expect(result.stored).toBe(true);
+        expect
+          .soft(result.repeated, "note import retry identity")
+          .toBe(result.expectedIdentity);
+        expect(result.recoveredBytes, "original recovery note bytes").toEqual(
+          result.originalBytes
+        );
+      }
+    );
+  }
 });
 
 // ════════════════════════════════════════════════════════════════
