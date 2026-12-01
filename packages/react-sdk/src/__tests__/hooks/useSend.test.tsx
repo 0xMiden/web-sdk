@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { render, renderHook, act, waitFor } from "@testing-library/react";
 import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
 import { useSend } from "../../hooks/useSend";
@@ -1296,4 +1297,28 @@ describe("useSend with the real provider", () => {
       expect(miden?.client).toBe(secondClient);
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useSend,
+  invoke: (hook) =>
+    hook.send({
+      from: "0xsender",
+      to: "0xrecipient",
+      assetId: "0xfaucet",
+      amount: 100n,
+    }),
+  configureClient: () => ({
+    newSendTransactionRequest: vi
+      .fn()
+      .mockReturnValue(createMockTransactionRequest()),
+    executeTransaction: vi
+      .fn()
+      .mockResolvedValue(createMockTransactionResult("0xfirst")),
+    proveTransaction: vi.fn().mockResolvedValue({}),
+    applyTransaction: vi.fn().mockResolvedValue({}),
+  }),
+  submission: "submitProvenTransaction",
+  success: 100,
+  overlap: false,
 });
