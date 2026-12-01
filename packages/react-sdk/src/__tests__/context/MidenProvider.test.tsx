@@ -92,8 +92,8 @@ describe("MidenProvider local workspaces", () => {
       return <span data-testid="session">{sessionAccountId}</span>;
     }
     const storage = new Map([
-      ['miden-local-session:["session","workspace:a"]:accountId', "0x1234"],
-      ['miden-local-session:["session","workspace:b"]:accountId', "0x5678"],
+      ['miden-local-session:["session","workspace:a","accountId"]', "0x1234"],
+      ['miden-local-session:["session","workspace:b","accountId"]', "0x5678"],
       ["session:accountId", "0xabcd"],
     ]);
     vi.stubGlobal("localStorage", {
