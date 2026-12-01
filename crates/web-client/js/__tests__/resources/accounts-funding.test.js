@@ -129,6 +129,23 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
     },
   ];
 
+  const modernFetch = [
+    {
+      match: (u) => u.includes("/get_metadata"),
+      response: () =>
+        Response.json({
+          version: "0.17.1",
+          id: "0x123",
+          ["base_amount"]: 1_000_000,
+        }),
+    },
+    happyFetch[1],
+    {
+      match: (u) => u.includes("/get_tokens"),
+      response: () => Response.json({ ["note_id"]: NOTE }),
+    },
+  ];
+
   it("requestFundingNote returns the faucet receipt", async () => {
     const { resource, client, fetchFn } = setup(happyFetch);
     const receipt = await resource.requestFundingNote(ACC, {
@@ -154,11 +171,13 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
   });
 
   it("fundAccount waits for the note, consumes it, and returns the balance", async () => {
-    const { resource, client, fetchFn } = setup(happyFetch);
+    const { resource, client, fetchFn } = setup(modernFetch);
     let polls = 0;
     client.notes.get.mockImplementation(async () => {
       polls += 1;
-      return polls < 3 ? null : noteRecord("Committed");
+      return polls < 3
+        ? null
+        : noteRecord("Committed", P2ID_ROOT, ["0xother", FEE]);
     });
     client.transactions.consume.mockImplementation(async () => {
       if (polls < 3) throw new Error("consumed before the note committed");

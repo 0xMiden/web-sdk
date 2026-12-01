@@ -222,13 +222,13 @@ describe("requestNoteFromFaucet", () => {
     });
   }
 
-  function mockModernFaucet(senderId, mint) {
+  function mockVersionedFaucet(senderId, mint, version = "0.17.1") {
     return mockFetch([
       {
         match: (u) => u.includes("/get_metadata"),
         response: () =>
           Response.json({
-            version: "0.17.1",
+            version,
             id: senderId,
             decimals: 6,
             ["base_amount"]: 100_000_000,
@@ -249,7 +249,7 @@ describe("requestNoteFromFaucet", () => {
   it("accepts modern metadata whose sender differs from the fee asset", async () => {
     const senderId = "mtst1ap8xldq06tm2252qmuky9ha4kunjzkhn";
     const senderHex = "0x4e6fb40fd2f6a55140df2c42dfb5b7";
-    const fetchFn = mockModernFaucet(senderId, {
+    const fetchFn = mockVersionedFaucet(senderId, {
       ["note_id"]: noteId,
       ["tx_id"]: txId,
     });
@@ -280,22 +280,55 @@ describe("requestNoteFromFaucet", () => {
     expect(tokensUrl.searchParams.has("is_private_note")).toBe(false);
   });
 
-  it("accepts a modern mint response containing only a note id", async () => {
-    const fetchFn = mockModernFaucet(faucetHex, { ["note_id"]: noteId });
+  it.each(["0.17.0+build.1", "0.17.1", "0.18.0", "1.0.0"])(
+    "accepts a mint response containing only a note id from faucet %s",
+    async (version) => {
+      const fetchFn = mockVersionedFaucet(
+        faucetHex,
+        { ["note_id"]: noteId },
+        version
+      );
 
-    const request = requestNoteFromFaucet({
-      faucetUrl: "http://127.0.0.1:9/api",
-      accountIdHex: accountHex,
-      feeFaucetIdHex: faucetHex,
-      network: "testnet",
-      amount: null,
-      wasm,
-      fetch: fetchFn,
-    });
+      await expect(
+        requestNoteFromFaucet({
+          faucetUrl: "http://127.0.0.1:9/api",
+          accountIdHex: accountHex,
+          feeFaucetIdHex: faucetHex,
+          network: "testnet",
+          amount: null,
+          wasm,
+          fetch: fetchFn,
+        })
+      ).resolves.toMatchObject({ noteId, transactionId: null });
+    }
+  );
 
-    await expect(request).resolves.toMatchObject({ noteId });
-    expect((await request).transactionId ?? null).toBeNull();
-  });
+  it.each([
+    ["0.16.9", undefined],
+    ["0.17.1", 123],
+    ["0.17.1", null],
+  ])(
+    "rejects an invalid mint transaction id from faucet %s (%j)",
+    async (version, transactionId) => {
+      const fetchFn = mockVersionedFaucet(
+        faucetHex,
+        { ["note_id"]: noteId, ["tx_id"]: transactionId },
+        version
+      );
+
+      await expect(
+        requestNoteFromFaucet({
+          faucetUrl: "http://127.0.0.1:9/api",
+          accountIdHex: accountHex,
+          feeFaucetIdHex: faucetHex,
+          network: "testnet",
+          amount: null,
+          wasm,
+          fetch: fetchFn,
+        })
+      ).rejects.toThrow(/invalid faucet get_tokens response/);
+    }
+  );
 
   it("preserves large integer amounts and endpoint paths", async () => {
     // Above Number.MAX_SAFE_INTEGER: faucets that need this should send a string.
@@ -448,35 +481,38 @@ describe("requestNoteFromFaucet", () => {
     }
   );
 
-  it("stops before get_tokens when the faucet asset mismatches", async () => {
-    const fetchFn = mockFetch([
-      {
-        match: (u) => u.includes("/get_metadata"),
-        response: () => ({
-          ok: true,
-          json: async () => ({ id: "0xother", ["base_amount"]: 1_000_000 }),
-        }),
-      },
-    ]);
+  it.each([null, "0.16.9", "0.17.0-rc.1", "0.17.1-01", "0.17.1-bad?"])(
+    "rejects a fee asset mismatch before minting with faucet version %s",
+    async (version) => {
+      const fetchFn = mockFetch([
+        {
+          match: (u) => u.includes("/get_metadata"),
+          response: () => ({
+            ok: true,
+            json: async () => ({
+              ...(version === null ? {} : { version }),
+              id: "0xother",
+              ["base_amount"]: 1_000_000,
+            }),
+          }),
+        },
+      ]);
 
-    await expect(
-      requestNoteFromFaucet({
-        faucetUrl: "http://127.0.0.1:9/api",
-        accountIdHex: accountHex,
-        feeFaucetIdHex: faucetHex,
-        network: "testnet",
-        amount: null,
-        wasm,
-        fetch: fetchFn,
-      })
-    ).rejects.toThrow(/fee asset/);
+      await expect(
+        requestNoteFromFaucet({
+          faucetUrl: "http://127.0.0.1:9/api",
+          accountIdHex: accountHex,
+          feeFaucetIdHex: faucetHex,
+          network: "testnet",
+          amount: null,
+          wasm,
+          fetch: fetchFn,
+        })
+      ).rejects.toThrow(/fee asset/);
 
-    expect(
-      fetchFn.mock.calls.some(([u]) =>
-        String(typeof u === "string" ? u : u.href).includes("get_tokens")
-      )
-    ).toBe(false);
-  });
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("reports HTTP failures without retrying", async () => {
     let calls = 0;
