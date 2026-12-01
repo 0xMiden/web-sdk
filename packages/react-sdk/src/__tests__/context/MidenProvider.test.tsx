@@ -96,8 +96,10 @@ describe("MidenProvider local workspaces", () => {
       ['miden-local-session:["session","workspace:b"]:accountId', "0x5678"],
       ["session:accountId", "0xabcd"],
     ]);
-    const getItem = vi.spyOn(Storage.prototype, "getItem");
-    getItem.mockImplementation((key) => storage.get(key) ?? null);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      removeItem: (key: string) => storage.delete(key),
+    });
     const renderWorkspace = (config: typeof workspaceA) => (
       <MidenProvider config={config}>
         <Session />
@@ -124,7 +126,7 @@ describe("MidenProvider local workspaces", () => {
         workspaceA.storeName,
       ]);
     } finally {
-      getItem.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 
