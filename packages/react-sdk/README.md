@@ -1909,7 +1909,7 @@ IndexedDB migration and namespaced localStorage persistence:
 ```typescript
 import { migrateStorage, clearMidenStorage, createMidenStorage } from '@miden-sdk/react';
 
-// Auto-clear stale IndexedDB when SDK version changes
+// Auto-clear the client's stores (the `MidenClientDB_*` databases) when the SDK version changes
 await migrateStorage({
   version: '0.13.1',
   // versionKey: 'miden:storageVersion',  // default
