@@ -45,6 +45,7 @@ jobs:
       # reads an empty or docs-only marker PR as "nothing changed".
       non_docs: ${{ steps.linked.outputs.found == 'true' && 'true' || steps.filter.outputs.non_docs }}
       release_wasm: ${{ steps.linked.outputs.found == 'true' && 'true' || steps.filter.outputs.release_wasm }}
+      vite_compatibility: ${{ steps.filter.outputs.vite_compatibility }}
     steps:
       - &update-ca-certificates
         name: Update CA certificates
@@ -68,6 +69,12 @@ jobs:
               - '!**/*.md'
               - '!**/*.txt'
               - '!docs/**'
+            vite_compatibility:
+              - '.github/workflows/test.yml'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'packages/vite-plugin/**'
             # Every in-repo manifest that can change the shipped WASM is
             # listed alongside Cargo.lock, including js-export-macro, which
             # is host-compiled but expands into the WASM. A feature-only edit
@@ -721,6 +728,37 @@ jobs:
         with:
           name: coverage-vite-plugin
           path: packages/vite-plugin/coverage
+
+  test-vite-plugin-compatibility:
+    name: vite-plugin consumer (Vite ${{ matrix.vite }})
+    runs-on: ubuntu-24.04
+    needs: [changes]
+    if: needs.changes.outputs.vite_compatibility == 'true'
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        vite: ['5.4.21', '6.4.3', '7.3.8', '8.4.0']
+    steps:
+      - *update-ca-certificates
+      - uses: actions/checkout@v6
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: 'pnpm'
+      - name: Install plugin build dependencies
+        run: pnpm --filter @miden-sdk/vite-plugin install --frozen-lockfile
+      - name: Build the candidate plugin
+        run: pnpm run build:vite-plugin
+      - name: Check the packed plugin in an isolated app
+        env:
+          VITE_VERSION: ${{ matrix.vite }}
+        run: bash packages/vite-plugin/test/consumer/compatibility.sh "$VITE_VERSION"
 
   test-linked-client-scripts:
     name: linked client script unit tests
