@@ -221,6 +221,19 @@ export interface MidenObservation {
 // Client options
 // ════════════════════════════════════════════════════════════════
 
+export interface IndexedDbFailure {
+  phase: "open" | "read" | "write" | "commit";
+  kind: "quota" | "io" | "unavailable";
+  errorName: string;
+}
+
+export interface IndexedDbOptions {
+  /** Browser durability hint for write transactions. */
+  durability?: "default" | "strict" | "relaxed";
+  /** Receives failures from IndexedDB without database names, messages or note data. */
+  onFailure?: (failure: IndexedDbFailure) => void;
+}
+
 /** Mempool statistics of the node's block producer. */
 export interface HealthMempoolStats {
   /** Transactions not yet in a batch. */
@@ -310,6 +323,8 @@ export interface ClientOptions {
   seed?: string | Uint8Array;
   /** Store isolation key. */
   storeName?: string;
+  /** Browser-only IndexedDB durability and failure reporting. */
+  indexedDb?: IndexedDbOptions;
   /**
    * Refuse to share the store. Opening a store that another live client in
    * this realm has open warns by default, naming that client; with
@@ -1321,7 +1336,9 @@ export type NoteQuery =
    * `InputNoteRecord.nullifier()`). Notes match regardless of their state, and
    * a nullifier no stored note has matches nothing.
    */
-  | { nullifiers: (string | Word)[] };
+  | { nullifiers: (string | Word)[] }
+  /** Filter by note details commitment as hex, including records without a note ID. */
+  | { detailsCommitments: string[] };
 
 /** Options for standalone note creation utilities. */
 export interface NoteOptions {
@@ -2080,12 +2097,20 @@ export interface PswapResource {
 export interface NotesResource {
   /**
    * List received (input) notes, optionally filtered by status, IDs, note
-   * script roots or nullifiers.
+   * script roots, nullifiers or details commitments.
    *
    * @param query - Optional filter by note status, note IDs, script roots or
-   * nullifiers.
+   * nullifiers or details commitments.
    */
   list(query?: NoteQuery): Promise<InputNoteRecord[]>;
+
+  /**
+   * Browser-only scan of at most 256 input notes in details commitment order.
+   * Use the last record's detailsCommitment().toHex() as the exclusive next
+   * cursor.
+   * Each page reflects the store at the time of its own read.
+   */
+  listPage(options: { after?: string; limit: number }): Promise<InputNoteRecord[]>;
   /**
    * Retrieve a note by ID. Returns `null` if not found.
    *

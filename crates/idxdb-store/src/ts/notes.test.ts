@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import Dexie from "dexie";
+import * as notesModule from "./notes.js";
 import { openDatabase, getDatabase } from "./schema.js";
 import {
   upsertInputNote,
@@ -125,6 +126,31 @@ async function insertNote(
     opts.consumerAccountId ?? CONSUMER
   );
 }
+
+it("pages input notes after an exclusive details commitment within the limit", async () => {
+  const dbId = await openTestDb();
+  await insertNote(dbId, "c");
+  await insertNote(dbId, "b", {
+    stateDiscriminant: STATE_EXPECTED,
+    noteId: undefined,
+  });
+  await insertNote(dbId, "a");
+
+  const page = Reflect.get(notesModule, "getInputNotesPage");
+  expect(typeof page, "bounded IndexedDB input-note read").toBe("function");
+  const first = await page(dbId, undefined, 2);
+  expect(first.map((row: { createdAt: string }) => row.createdAt)).toEqual([
+    "a",
+    "b",
+  ]);
+
+  await getDatabase(dbId).inputNotes.delete("b");
+  const next = await page(dbId, "b", 2);
+  expect(next.map((row: { createdAt: string }) => row.createdAt)).toEqual([
+    "c",
+  ]);
+  await expect(page(dbId, "c", 2)).resolves.toEqual([]);
+});
 
 const SCRIPT_A = new Uint8Array([1]);
 const SCRIPT_B = new Uint8Array([2]);

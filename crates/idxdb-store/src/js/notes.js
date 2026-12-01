@@ -39,6 +39,21 @@ export async function getInputNotes(dbId, states) {
         logWebStoreError(err, "Failed to get input notes");
     }
 }
+export async function getInputNotesPage(dbId, after, limit) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
+        throw new RangeError("Input note page limit must be an integer from 1 to 256");
+    }
+    const db = getDatabase(dbId);
+    const { notes, scripts } = await db.dexie.transaction("r", [db.inputNotes, db.notesScripts], async () => {
+        const query = after === undefined
+            ? db.inputNotes.orderBy("detailsCommitment")
+            : db.inputNotes.where("detailsCommitment").above(after);
+        const notes = await query.limit(limit).toArray();
+        const scripts = await getNoteScripts(dbId, notes.map((note) => note.scriptRoot));
+        return { notes, scripts };
+    });
+    return processInputNotes(notes, scripts);
+}
 export async function getInputNotesFromIds(dbId, noteIds) {
     try {
         const db = getDatabase(dbId);

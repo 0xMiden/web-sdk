@@ -531,6 +531,7 @@ impl WebClient {
         fee_faucet_id: Option<String>,
         note_transport_max_retries: Option<u32>,
         note_transport_retry_interval_ms: Option<u32>,
+        storage_options: Option<JsValue>,
     ) -> Result<JsValue, JsValue> {
         let endpoint = node_endpoint(node_url)?;
 
@@ -549,7 +550,7 @@ impl WebClient {
 
         let mut rng = create_rng(seed)?;
         let store: Arc<dyn Store> = Arc::new(
-            IdxdbStore::new(store_name.clone())
+            IdxdbStore::new_with_options(store_name.clone(), storage_options)
                 .await
                 .map_err(|err| idxdb_store_init_error(&err))?,
         );
@@ -613,6 +614,7 @@ impl WebClient {
         sign_cb: Option<Function>,
         note_transport_max_retries: Option<u32>,
         note_transport_retry_interval_ms: Option<u32>,
+        storage_options: Option<JsValue>,
     ) -> Result<JsValue, JsValue> {
         let endpoint = node_endpoint(node_url)?;
 
@@ -631,7 +633,7 @@ impl WebClient {
 
         let mut rng = create_rng(seed)?;
         let store: Arc<dyn Store> = Arc::new(
-            IdxdbStore::new(store_name.clone())
+            IdxdbStore::new_with_options(store_name.clone(), storage_options)
                 .await
                 .map_err(|err| idxdb_store_init_error(&err))?,
         );
@@ -1509,11 +1511,11 @@ mod concurrent_local_reads_tests {
         assert_eq!(client.list_setting_keys().await.unwrap(), vec!["theme".to_string()]);
         let _tags = client.list_tags().await.unwrap();
         let _input_notes = client
-            .get_input_notes(NoteFilter::new(NoteFilterTypes::All, None, None, None))
+            .get_input_notes(NoteFilter::new(NoteFilterTypes::All, None, None, None, None))
             .await
             .unwrap();
         let _output_notes = client
-            .get_output_notes(NoteFilter::new(NoteFilterTypes::All, None, None, None))
+            .get_output_notes(NoteFilter::new(NoteFilterTypes::All, None, None, None, None))
             .await
             .unwrap();
         let _txs = client.get_transactions(TransactionFilter::all()).await.unwrap();
