@@ -10,6 +10,7 @@ import type { ExecuteProgramOptions, ExecuteProgramResult } from "../types";
 import { parseAccountId } from "../utils/accountParsing";
 import { runExclusiveDirect } from "../utils/runExclusive";
 import { MidenError } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 
 export interface UseExecuteProgramResult {
   /** Execute a program (view call) and return the stack output */
@@ -64,6 +65,7 @@ export function useExecuteProgram(): UseExecuteProgramResult {
   const [result, setResult] = useState<ExecuteProgramResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const execute = useCallback(
     async (options: ExecuteProgramOptions): Promise<ExecuteProgramResult> => {
@@ -79,6 +81,7 @@ export function useExecuteProgram(): UseExecuteProgramResult {
       }
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsLoading(true);
       setError(null);
       setResult(null);
@@ -125,25 +128,26 @@ export function useExecuteProgram(): UseExecuteProgramResult {
           return { stack };
         });
 
-        setResult(programResult);
+        if (current(epoch)) setResult(programResult);
         return programResult;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
+        if (current(epoch)) setError(error);
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
         isBusyRef.current = false;
       }
     },
-    [client, isReady, runExclusive, sync]
+    [client, isReady, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     execute,
