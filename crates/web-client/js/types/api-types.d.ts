@@ -509,9 +509,9 @@ export interface FundingOptions {
 /** Receipt when the faucet accepts a funding request. The note can still be pending. */
 export interface FundingNote {
   noteId: string;
-  /** Faucet transaction that creates the note. */
-  transactionId: string;
-  /** Hex account id of the fee faucet. */
+  /** Faucet mint transaction ID, or null when the faucet does not report it. */
+  transactionId: string | null;
+  /** Expected chain fee asset issuer, as a hex account ID. */
   faucetId: string;
   amount: bigint;
 }
@@ -1489,7 +1489,8 @@ export interface AccountsResource {
   isInvitationCodeValid(invitationCode: string): Promise<boolean>;
   /**
    * Request a public P2ID note of the chain's native fee asset from a
-   * development faucet. Does not consume the note or sign a transaction.
+   * development faucet. Returns the faucet receipt before checking the note
+   * on chain.
    *
    * Defaults to the public testnet / devnet faucet APIs when the client RPC
    * endpoint names those networks; other networks require `faucetUrl`. The
@@ -1505,10 +1506,10 @@ export interface AccountsResource {
   ): Promise<FundingNote>;
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note of the native fee asset, wait until it is committed locally, consume
-   * it, and wait for confirmation. A fresh wallet can pay its first fee from
-   * this note. After a failure that retains a note id, resume that note
-   * instead of requesting funds again.
+   * note, wait until it is committed locally, verify that it contains the
+   * native fee asset, consume it, and wait for confirmation. A fresh wallet
+   * can pay its first fee from this note. After a failure that retains a note
+   * id, resume that note instead of requesting funds again.
    *
    * @param account - Tracked account to fund.
    * @param options - Faucet URL, amount, and per-stage timeouts.
