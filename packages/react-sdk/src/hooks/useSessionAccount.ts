@@ -263,6 +263,17 @@ export function useSessionAccount(
     if (readyKey !== null) localStorage.removeItem(readyKey);
   }, [accountIdKey, readyKey]);
 
+  if (isLocalStorePending) {
+    return {
+      initialize,
+      sessionAccountId: null,
+      isReady: false,
+      step: "idle",
+      error: null,
+      reset,
+    };
+  }
+
   return {
     initialize,
     sessionAccountId,

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
+import React, { useLayoutEffect } from "react";
 import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
 import { MidenProvider, useMiden } from "../../context/MidenProvider";
 import { SignerContext } from "../../context/SignerContext";
@@ -83,12 +83,17 @@ describe("MidenProvider local workspaces", () => {
   const workspaceB = { storeName: "workspace:b", autoSyncInterval: 0 };
 
   it("restores the session for each named local store when switching A to B to A", async () => {
+    const pendingSessions: (string | null)[] = [];
     function Session() {
+      const { isLocalStorePending } = useMiden();
       const { sessionAccountId } = useSessionAccount({
         fund: async () => {},
         assetId: "0x1234",
         storagePrefix: "session",
       });
+      useLayoutEffect(() => {
+        if (isLocalStorePending) pendingSessions.push(sessionAccountId);
+      }, [isLocalStorePending, sessionAccountId]);
       return <span data-testid="session">{sessionAccountId}</span>;
     }
     const storage = new Map([
@@ -118,6 +123,8 @@ describe("MidenProvider local workspaces", () => {
       await waitFor(() =>
         expect(screen.getByTestId("session").textContent).toBe("0x1234")
       );
+      expect(pendingSessions.length).toBeGreaterThan(0);
+      expect(pendingSessions).toEqual(pendingSessions.map(() => null));
       expect(
         vi.mocked(WebClient.createClient).mock.calls.map((args) => args[3])
       ).toEqual([
