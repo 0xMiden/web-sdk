@@ -44,10 +44,12 @@ use crate::models::word::Word;
 use crate::platform::JsErr;
 
 mod block;
+mod limits;
 mod note;
 mod nullifier;
 mod submission;
 mod transaction;
+mod vault;
 
 #[cfg(all(test, feature = "nodejs"))]
 mod account_tests;

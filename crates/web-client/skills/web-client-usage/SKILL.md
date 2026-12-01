@@ -83,6 +83,23 @@ Prefixes are copied before asynchronous work and duplicates are scanned once;
 the caller's array is unchanged. Node.js requires an `ArrayBuffer`-backed
 `Uint16Array` and rejects `SharedArrayBuffer` backing during argument conversion.
 
+`rpc.getBlockByNumber(blockNum, includeProof?)` returns `BlockWithProof`
+with `header()`, `blockBytes()`, and optional `proofBytes()`. Pass `true` to
+request an execution proof when the node has one.
+`rpc.syncChainMmr(currentBlockHeight, proven?)` returns `ChainMmrInfo` with
+the reported block range, target header, MMR delta, validator signatures, and
+optional protocol config. Supply the last block tracked in your MMR and pass
+`true` for the proven tip. The default target is the committed tip.
+Treat signed block bytes, signatures, and MMR data as node-reported until
+verified against trusted chain state.
+
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
+`AccountVaultInfo` with `chainTip()`, `blockNum()`, and `vaultPatch()` for
+the inclusive range. The SDK merges absolute updates and removals across pages.
+The account ID remains reusable. `rpc.getRpcLimits()` returns `RpcLimits`
+with the node's per-request limits for note IDs, nullifier prefixes, account
+IDs, note tags, and vault assets.
+
 `rpc.syncTransactions(blockFrom, blockTo, accountIds: AccountId[])` returns
 `RpcTransactionRecord[]` for an inclusive range. Each record exposes
 `id(): TransactionId`, `accountId(): AccountId` and `blockNum(): number`.

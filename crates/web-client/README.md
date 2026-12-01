@@ -515,6 +515,20 @@ Prefixes are copied before asynchronous work, and duplicates are scanned once
 without modifying your array. On Node.js, pass an `ArrayBuffer`-backed
 `Uint16Array`; `SharedArrayBuffer` backing is rejected during argument conversion.
 
+For full block data, call `rpc.getBlockByNumber(blockNum, includeProof?)`.
+The `BlockWithProof` holds a header, signed block bytes, and optional execution
+proof bytes. `rpc.syncChainMmr(currentBlockHeight, proven?)` returns
+`ChainMmrInfo` with the delta, target header, and validator signatures.
+It targets the committed tip by default or the proven tip when `proven` is
+`true`. These are node-reported results. Verify them against trusted chain state
+when you need independent authentication.
+
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
+`AccountVaultInfo` with the absolute vault changes merged across all pages in
+the inclusive range. `rpc.getRpcLimits()` returns the node's `RpcLimits`.
+See the [stateless RPC guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/rpc-client.md#read-block-bodies-and-synchronize-chain-data)
+for the result accessors.
+
 To find included transactions, use
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns
 `RpcTransactionRecord[]` with `id(): TransactionId`, `accountId(): AccountId`

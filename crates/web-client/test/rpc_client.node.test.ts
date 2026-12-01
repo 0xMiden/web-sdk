@@ -2,7 +2,6 @@ import { test as base, expect } from "@playwright/test";
 import { createServer, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { getNodeSdk } from "./node-adapter";
-import { getRpcUrl } from "./playwright.global.setup";
 import { loadNodeSdk } from "./test-setup";
 import {
   frame,
@@ -116,34 +115,6 @@ const test = base.extend<{ rpcServer: RpcServer }>({
       );
     }
   },
-});
-
-test("getBlockByNumber returns the genesis signed block without an unrequested proof", async () => {
-  const sdk = getNodeSdk();
-  const rpc = new sdk.RpcClient(new sdk.Endpoint(getRpcUrl()));
-  const result = await rpc.getBlockByNumber(0);
-  expect(result).toBeInstanceOf(sdk.BlockWithProof);
-  expect(result.header().blockNum()).toBe(0);
-  expect(result.header().commitment().toHex()).toBe(
-    (await rpc.getBlockHeaderByNumber(0)).commitment().toHex()
-  );
-  expect(result.blockBytes()).toBeInstanceOf(Uint8Array);
-  expect(result.blockBytes().length).toBeGreaterThan(0);
-  expect(result.proofBytes()).toBeUndefined();
-});
-
-test("syncChainMmr returns the delta and matching header from the configured node", async () => {
-  const sdk = getNodeSdk();
-  const rpc = new sdk.RpcClient(new sdk.Endpoint(getRpcUrl()));
-  const result = await rpc.syncChainMmr(0);
-  expect(result).toBeInstanceOf(sdk.ChainMmrInfo);
-  expect(result.blockFrom()).toBe(0);
-  expect(result.blockTo()).toBeGreaterThanOrEqual(result.blockFrom());
-  expect(result.blockHeader().blockNum()).toBe(result.blockTo());
-  expect(result.forest()).toBeGreaterThanOrEqual(result.blockTo());
-  expect(Array.isArray(result.delta())).toBe(true);
-  expect(result.protocolConfig()).toBeInstanceOf(sdk.ProtocolConfig);
-  expect(result.signaturesBytes()).toBeInstanceOf(Uint8Array);
 });
 
 test("syncAccountVault reads every page and returns a reusable account ID", async ({

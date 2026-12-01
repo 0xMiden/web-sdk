@@ -105,6 +105,15 @@ The block range is inclusive; results are prefix matches, exposed as
 nullifier yourself and keep the upper bound at or below the node's chain tip.
 This client opens no local store.
 
+Use `rpc.getBlockByNumber(blockNum, includeProof?)` for `BlockWithProof`
+and `rpc.syncChainMmr(currentBlockHeight, proven?)` for `ChainMmrInfo`.
+Pass `true` to request an execution proof or to target the proven tip,
+respectively. Verify node-reported block and MMR data against trusted chain
+state when authentication is required. Use
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` for the merged
+`AccountVaultInfo` within an inclusive range and `rpc.getRpcLimits()` for
+the node's per-request `RpcLimits`.
+
 To find included transactions, call
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns every matching
 `RpcTransactionRecord` across all pages and account chunks, with `id()`,
