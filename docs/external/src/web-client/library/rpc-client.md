@@ -51,7 +51,8 @@ validator signatures.
 Pass `true` to request the execution proof alongside the block. The default
 is `false`. `proofBytes()` returns `undefined` when the node supplies no proof,
 including when it has yet to prove the block. When present, the bytes use the
-Miden VM's `ExecutionProof` binary format.
+Miden VM's `ExecutionProof` binary format. The combined decoded block and
+proof response is limited to 16 MiB.
 
 ```typescript
 const block = await rpc.getBlockByNumber(100, true);
@@ -91,8 +92,9 @@ block. `vaultPatch()` gives an `AccountVaultPatch` merged across all pages.
 Each entry is an absolute update or removal, with the last change for each
 asset winning. A scan after genesis covers only changes in the requested
 range. Keep `blockFrom` at or below `blockTo` and `blockTo` at or below
-the node tip. The call keeps the `AccountId` reusable and leaves local state
-to your application.
+the node tip. The patch relies on trusting the node. Verify balances against
+authenticated account state when needed. The call keeps the `AccountId`
+reusable and leaves local state to your application.
 
 ```typescript
 import { AccountId } from "@miden-sdk/miden-sdk";

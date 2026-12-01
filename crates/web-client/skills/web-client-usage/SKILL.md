@@ -96,7 +96,9 @@ verified against trusted chain state.
 `rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
 `AccountVaultInfo` with `chainTip()`, `blockNum()`, and `vaultPatch()` for
 the inclusive range. The SDK merges absolute updates and removals across pages.
-The account ID remains reusable. `rpc.getRpcLimits()` returns `RpcLimits`
+The patch relies on trusting the node. Verify balances against authenticated
+account state when needed. The account ID remains reusable.
+`rpc.getRpcLimits()` returns `RpcLimits`
 with the node's per-request limits for note IDs, nullifier prefixes, account
 IDs, note tags, and vault assets.
 

@@ -35,11 +35,11 @@ impl AccountVaultInfo {
 #[js_export]
 impl RpcClient {
     /// Fetches public account vault changes over an inclusive range, merging all response pages.
-    /// The account ID remains usable and no local store is opened or updated.
-    /// @param block_from - First block to scan, inclusive.
-    /// @param block_to - Last block to scan, inclusive. Must be at least `block_from` and no higher
-    ///   than the node's chain tip.
-    /// @param account_id - Public account whose vault changes to fetch.
+    /// The patch relies on trusting the node. Verify balances against authenticated account
+    /// state when needed. The account ID remains usable and no local store is opened or updated.
+    /// @param `block_from` - First block to scan, inclusive.
+    /// @param `block_to` - Last inclusive block, between `block_from` and the node's chain tip.
+    /// @param `account_id` - Public account whose vault changes to fetch.
     #[js_export(js_name = "syncAccountVault")]
     pub async fn sync_account_vault(
         &self,

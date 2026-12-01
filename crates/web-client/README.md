@@ -525,7 +525,8 @@ when you need independent authentication.
 
 `rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
 `AccountVaultInfo` with the absolute vault changes merged across all pages in
-the inclusive range. `rpc.getRpcLimits()` returns the node's `RpcLimits`.
+the inclusive range. The patch relies on trusting the connected node.
+`rpc.getRpcLimits()` returns the node's `RpcLimits`.
 See the [stateless RPC guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/rpc-client.md#read-block-bodies-and-synchronize-chain-data)
 for the result accessors.
 

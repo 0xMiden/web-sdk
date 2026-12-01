@@ -174,18 +174,25 @@ impl RpcClient {
 
     /// Fetches a signed block and optionally requests its execution proof.
     /// A proof can be absent when requested if the node has yet to prove the block.
+    /// The combined decoded block and proof RPC response is limited to 16 MiB.
     /// The returned block, signatures and proof need independent authentication against trusted
     /// chain state when used for verification.
-    /// @param block_num - Block height to fetch.
-    /// @param include_proof - Whether to request the execution proof. Defaults to `false`.
+    /// @param `block_num` - Block height to fetch.
+    /// @param `include_proof` - Whether to request the execution proof. Defaults to `false`.
     #[js_export(js_name = "getBlockByNumber")]
     pub async fn get_block_by_number(
         &self,
         block_num: u32,
         include_proof: Option<bool>,
     ) -> Result<BlockWithProof, JsErr> {
+        if let Some(genesis) = self.inner.has_genesis_commitment() {
+            self.block_rpc.set_genesis_commitment(genesis).await.map_err(|err| {
+                js_error_with_context(err, "failed to configure block RPC genesis")
+            })?;
+        }
+
         let (block, proof) = self
-            .inner
+            .block_rpc
             .get_block_by_number(block_num.into(), include_proof.unwrap_or(false))
             .await
             .map_err(|err| js_error_with_context(err, "failed to get block by number"))?;
@@ -197,7 +204,7 @@ impl RpcClient {
     /// When advancing, the delta applies to an MMR that already includes the current block.
     /// Authenticate the signatures and delta against trusted chain state before using the result
     /// for independent verification.
-    /// @param current_block_height - Last block already tracked by the caller.
+    /// @param `current_block_height` - Last block already tracked by the caller.
     /// @param proven - Use the proven tip when `true`, or the committed tip by default.
     #[js_export(js_name = "syncChainMmr")]
     pub async fn sync_chain_mmr(

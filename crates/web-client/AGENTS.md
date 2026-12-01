@@ -111,8 +111,9 @@ Pass `true` to request an execution proof or to target the proven tip,
 respectively. Verify node-reported block and MMR data against trusted chain
 state when authentication is required. Use
 `rpc.syncAccountVault(blockFrom, blockTo, accountId)` for the merged
-`AccountVaultInfo` within an inclusive range and `rpc.getRpcLimits()` for
-the node's per-request `RpcLimits`.
+`AccountVaultInfo` reported by the connected node within an inclusive range.
+Verify balances against authenticated account state when needed. Use
+`rpc.getRpcLimits()` for the node's per-request `RpcLimits`.
 
 To find included transactions, call
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns every matching

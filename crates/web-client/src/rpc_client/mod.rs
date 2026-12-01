@@ -56,10 +56,14 @@ mod account_tests;
 #[cfg(all(test, feature = "nodejs"))]
 mod tests;
 
+// Full block replies can exceed the default decoder limit for ordinary RPCs.
+const MAX_BLOCK_RESPONSE_SIZE_BYTES: usize = 16 * 1024 * 1024;
+
 /// RPC Client for interacting with Miden nodes directly.
 #[js_export]
 pub struct RpcClient {
     inner: Arc<dyn NodeRpcClient>,
+    block_rpc: Arc<dyn NodeRpcClient>,
     endpoint: String,
 }
 
@@ -74,8 +78,14 @@ impl RpcClient {
         let rpc_client =
             Arc::new(VerifyingRpcClient::new(GrpcClient::new(&endpoint, DEFAULT_GRPC_TIMEOUT_MS)));
 
+        let block_rpc = Arc::new(VerifyingRpcClient::new(
+            GrpcClient::new(&endpoint, DEFAULT_GRPC_TIMEOUT_MS)
+                .with_max_decoding_message_size(MAX_BLOCK_RESPONSE_SIZE_BYTES),
+        ));
+
         Ok(RpcClient {
             inner: rpc_client,
+            block_rpc,
             endpoint: endpoint.to_string(),
         })
     }
