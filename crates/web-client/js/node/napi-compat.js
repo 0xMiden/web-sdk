@@ -297,6 +297,8 @@ function patchSdkPrototypes(rawSdk) {
       rawSdk.BasicFungibleFaucetComponent,
       ["description", "logoUri", "externalLink"],
     ],
+    [rawSdk.BlockWithProof, ["proofBytes"]],
+    [rawSdk.ChainMmrInfo, ["protocolConfig"]],
     // `feeNote` is absent whenever the chain charges nothing, which is the common case on a
     // local chain, so the "no fee note" reading has to be the same on both bindings.
     [rawSdk.ExecutedTransaction, ["feeNote"]],

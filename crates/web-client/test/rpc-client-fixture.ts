@@ -179,6 +179,19 @@ export function transactionRequest(body: Buffer) {
   };
 }
 
+export function vaultRequest(body: Buffer) {
+  const { blockFrom, blockTo, accountIds } = transactionRequest(body);
+  expect(accountIds).toHaveLength(1);
+  return { blockFrom, blockTo, accountId: accountIds[0] };
+}
+
+export function vaultPage(blockNum: number): Buffer {
+  return bytesField(
+    1,
+    Buffer.concat([fixed32Field(1, 12), fixed32Field(2, blockNum)])
+  );
+}
+
 export function transactionPage(
   blockNum: number,
   records: { accountId: string; finalState: 1 | 2; blockNum: number }[] = []

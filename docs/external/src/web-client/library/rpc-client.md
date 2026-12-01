@@ -42,6 +42,73 @@ the chain tip. Nullifiers not consumed in that range are left out. On the
 browser entries the passed `Word`s are consumed. `client.chain` wraps both; see
 [Chain data](./chain.md).
 
+## Read block bodies and synchronize chain data
+
+`getBlockByNumber(blockNum, includeProof?)` returns a `BlockWithProof`.
+`header()` gives the block header and `blockBytes()` gives the signed block
+in the Miden protocol's `SignedBlock` binary format, including the body and
+validator signatures.
+Pass `true` to request the execution proof alongside the block. The default
+is `false`. `proofBytes()` returns `undefined` when the node supplies no proof,
+including when it has yet to prove the block. When present, the bytes use the
+Miden VM's `ExecutionProof` binary format. The combined decoded block and
+proof response is limited to 16 MiB.
+
+```typescript
+const block = await rpc.getBlockByNumber(100, true);
+const signedBlock = block.blockBytes();
+const executionProof = block.proofBytes();
+```
+
+`syncChainMmr(currentBlockHeight, proven?)` takes the last block already
+tracked by your MMR and returns a `ChainMmrInfo`. By default it targets the
+committed tip. Pass `true` to target the latest proven block. Read the
+reported range with `blockFrom()` and `blockTo()`, the target header with
+`blockHeader()`, and the delta with `forest()` (the new leaf count) and
+`delta()` (the ordered update words). `signaturesBytes()` gives the target
+header's validator signatures in native Miden binary format. Use
+`protocolConfig()` when the node supplies the target's protocol configuration.
+When advancing, apply the delta with the current block already appended to
+your MMR. The updated forest excludes the target header.
+
+```typescript
+const update = await rpc.syncChainMmr(100, true);
+const forest = update.forest();
+const delta = update.delta();
+const targetHeader = update.blockHeader();
+```
+
+These calls return data reported by the connected node. For independent
+authentication, verify the block and its validator signatures or execution
+proof against trusted chain state, and verify the MMR update against your
+trusted MMR and an authenticated target header before accepting it.
+
+## Read account vault changes and node limits
+
+`syncAccountVault(blockFrom, blockTo, accountId)` returns an
+`AccountVaultInfo` over an inclusive range for a public account.
+`chainTip()` and `blockNum()` give the observed tip and last processed
+block. `vaultPatch()` gives an `AccountVaultPatch` merged across all pages.
+Each entry is an absolute update or removal, with the last change for each
+asset winning. A scan after genesis covers only changes in the requested
+range. Keep `blockFrom` at or below `blockTo` and `blockTo` at or below
+the node tip. The patch relies on trusting the node. Verify balances against
+authenticated account state when needed. The call keeps the `AccountId`
+reusable and leaves local state to your application.
+
+```typescript
+import { AccountId } from "@miden-sdk/miden-sdk";
+
+const tip = (await rpc.getBlockHeaderByNumber()).blockNum();
+const vault = await rpc.syncAccountVault(0, tip, AccountId.fromHex(accountIdHex));
+const patch = vault.vaultPatch();
+```
+
+`getRpcLimits()` returns the node's `RpcLimits` for individual requests.
+Its accessors are `noteIdsLimit()`, `nullifiersLimit()`, `accountIdsLimit()`,
+`noteTagsLimit()`, and `vaultAssetsLimit()`. The client caches the limits
+after the first successful query.
+
 ## Find consumed notes
 
 `syncNullifiers(prefixes, blockFrom, blockTo)` returns every matching

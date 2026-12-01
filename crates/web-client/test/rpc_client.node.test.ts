@@ -1,6 +1,7 @@
 import { test as base, expect } from "@playwright/test";
 import { createServer, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
+import { getNodeSdk } from "./node-adapter";
 import { loadNodeSdk } from "./test-setup";
 import {
   frame,
@@ -12,6 +13,8 @@ import {
   transactionIds,
   transactionPage,
   transactionRequest,
+  vaultPage,
+  vaultRequest,
 } from "./rpc-client-fixture";
 
 type RpcServer = {
@@ -19,6 +22,7 @@ type RpcServer = {
   paths: string[];
   requests: ReturnType<typeof syncRequest>[];
   transactionRequests: ReturnType<typeof transactionRequest>[];
+  vaultRequests: ReturnType<typeof vaultRequest>[];
 };
 
 const test = base.extend<{ rpcServer: RpcServer }>({
@@ -26,6 +30,7 @@ const test = base.extend<{ rpcServer: RpcServer }>({
     const paths: string[] = [];
     const requests: RpcServer["requests"] = [];
     const transactionRequests: RpcServer["transactionRequests"] = [];
+    const vaultRequests: RpcServer["vaultRequests"] = [];
     const sessions = new Set<ServerHttp2Session>();
     const server = createServer();
     server.on("session", (session) => {
@@ -73,6 +78,10 @@ const test = base.extend<{ rpcServer: RpcServer }>({
                 : []
             );
           }
+        } else if (path.endsWith("/SyncAccountVault")) {
+          const request = vaultRequest(Buffer.concat(chunks));
+          vaultRequests.push(request);
+          response = vaultPage(request.blockFrom === 10 ? 11 : 12);
         } else {
           expect(path).toMatch(/\/GetLimits$/);
         }
@@ -97,6 +106,7 @@ const test = base.extend<{ rpcServer: RpcServer }>({
         paths,
         requests,
         transactionRequests,
+        vaultRequests,
       });
     } finally {
       for (const session of sessions) session.destroy();
@@ -105,6 +115,51 @@ const test = base.extend<{ rpcServer: RpcServer }>({
       );
     }
   },
+});
+
+test("syncAccountVault reads every page and returns a reusable account ID", async ({
+  rpcServer,
+}) => {
+  const sdk = getNodeSdk();
+  const rpc = new sdk.RpcClient(new sdk.Endpoint(rpcServer.url));
+  const accountId = sdk.AccountId.fromHex(transactionAccounts[0]);
+  const result = await rpc.syncAccountVault(10, 12, accountId);
+  expect(result).toBeInstanceOf(sdk.AccountVaultInfo);
+  expect(result.chainTip()).toBe(12);
+  expect(result.blockNum()).toBe(12);
+  expect(result.vaultPatch().isEmpty()).toBe(true);
+  expect(accountId.toString()).toBe(transactionAccounts[0]);
+  expect(rpcServer.vaultRequests).toEqual(
+    [10, 12].map((blockFrom) => ({
+      blockFrom,
+      blockTo: 12,
+      accountId: transactionAccount(transactionAccounts[0]),
+    }))
+  );
+  const paths = rpcServer.paths.slice();
+  await expect(rpc.syncAccountVault(12, 10, accountId)).rejects.toThrow(
+    /block_from.*block_to/
+  );
+  expect(rpcServer.paths).toEqual(paths);
+});
+
+test("getRpcLimits exposes the node's negotiated limits and caches them", async ({
+  rpcServer,
+}) => {
+  const sdk = getNodeSdk();
+  const rpc = new sdk.RpcClient(new sdk.Endpoint(rpcServer.url));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await rpc.getRpcLimits();
+    expect(result).toBeInstanceOf(sdk.RpcLimits);
+    expect([
+      result.noteIdsLimit(),
+      result.nullifiersLimit(),
+      result.accountIdsLimit(),
+      result.noteTagsLimit(),
+      result.vaultAssetsLimit(),
+    ]).toEqual([1, 1, 1, 1, 1]);
+  }
+  expect(rpcServer.paths).toEqual(["/miden.node.v1.NodeService/GetLimits"]);
 });
 
 test("syncTransactions collects every account chunk and advances past empty pages", async ({

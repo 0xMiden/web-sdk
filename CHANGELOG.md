@@ -2,6 +2,10 @@
 
 ## 0.18.3 (TBD)
 
+### Enhancements
+
+* [FEATURE][web] The standalone `RpcClient` exposes `getBlockByNumber(blockNum, includeProof?)`, `syncChainMmr(currentBlockHeight, proven?)`, `syncAccountVault(blockFrom, blockTo, accountId)` and `getRpcLimits()` on browser and Node.js. Applications can retrieve signed blocks, execution proofs, MMR deltas, vault patches and node limits without a local store ([web-sdk#666](https://github.com/0xMiden/web-sdk/pull/666)).
+
 ### Fixes
 
 * [FIX][web] `WebClient.sendPrivateNote` and `notes.sendPrivate` no longer free the `Note`, `Address` and `NoteInclusionProof` you pass. `sendPrivateNote` took them by value, so in the browser the documented retry, sending the same note again, and sending one note to a second recipient failed with a null pointer error. It now borrows them.
