@@ -10,9 +10,8 @@ export interface MigrateStorageOptions {
 }
 
 /**
- * Check if stored version matches current version. If not, clear the Miden
- * client's IndexedDB stores (see `clearMidenStorage`), then optionally reload.
- * Returns true if migration was triggered.
+ * Check if stored version matches current version. If not, run `clearMidenStorage`,
+ * then optionally reload. Returns true if migration was triggered.
  */
 export async function migrateStorage(
   options: MigrateStorageOptions
@@ -43,9 +42,9 @@ export async function migrateStorage(
 const CLIENT_STORE_PREFIX = "MidenClientDB_";
 
 /**
- * Delete the IndexedDB stores of the Miden client: every database named
- * `MidenClientDB_*`. Other databases of the origin are left alone, including
- * an application's own whose name happens to contain "miden".
+ * Target every IndexedDB database with the case-sensitive prefix
+ * `MidenClientDB_` for deletion, regardless of owner. Custom store names outside
+ * the prefix are excluded. Reserve the prefix for SDK stores.
  */
 export async function clearMidenStorage(): Promise<void> {
   if (typeof indexedDB === "undefined") return;
