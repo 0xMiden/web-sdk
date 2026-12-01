@@ -132,7 +132,7 @@ midenVitePlugin({
 
 ## Requirements
 
-- Vite 5.x or 6.x
+- Vite 5, 6, 7, or 8
 
 ## License
 
