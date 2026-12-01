@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 it.each([false, true])(
-  "forwards recovery options to browser WASM with external keystore %s",
+  "forwards IndexedDB options to browser WASM with external keystore %s",
   async (external) => {
     const wasm = {
       createClient: vi.fn(async () => {}),
@@ -28,7 +28,6 @@ it.each([false, true])(
     vi.spyOn(WasmWebClient.prototype, "getWasmWebClient").mockResolvedValue(
       wasm
     );
-    const beforeNoteAcquisition = vi.fn(async () => {});
     const onFailure = vi.fn();
     const keystore = external
       ? { getKey: vi.fn(), insertKey: vi.fn(), sign: vi.fn() }
@@ -38,29 +37,24 @@ it.each([false, true])(
       storeName: STORE,
       useWorker: false,
       keystore,
-      beforeNoteAcquisition,
       indexedDb: { durability: "strict", onFailure },
     });
 
-    const creation = external
-      ? wasm.createClientWithExternalKeystore
-      : wasm.createClient;
-    const options = creation.mock.calls[0].at(-1);
-    expect(options).toMatchObject({
-      beforeNoteAcquisition: expect.any(Function),
-      indexedDb: { durability: "strict", onFailure: expect.any(Function) },
-    });
-    const batch = {
-      source: "import",
-      notes: [Uint8Array.of(1, 2, 3)],
-    };
-    await options.beforeNoteAcquisition(batch);
-    expect(beforeNoteAcquisition).toHaveBeenCalledWith(batch);
-    client.terminate();
+    try {
+      const creation = external
+        ? wasm.createClientWithExternalKeystore
+        : wasm.createClient;
+      expect(creation.mock.calls[0].at(-1)).toMatchObject({
+        durability: "strict",
+        onFailure: expect.any(Function),
+      });
+    } finally {
+      client.terminate();
+    }
   }
 );
 
-it("waits for method-worker note retention and forwards sanitized storage failures", async () => {
+it("forwards sanitized IndexedDB failures from the method worker", async () => {
   let worker;
   vi.stubGlobal(
     "Worker",
@@ -84,11 +78,6 @@ it("waits for method-worker note retention and forwards sanitized storage failur
     }
   );
   vi.spyOn(console, "log").mockImplementation(() => {});
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  const beforeNoteAcquisition = vi.fn(() => promise);
   const onFailure = vi.fn();
   const client = new WasmWebClient(
     "rpc",
@@ -100,47 +89,30 @@ it("waits for method-worker note retention and forwards sanitized storage failur
     undefined,
     undefined,
     true,
-    { beforeNoteAcquisition, indexedDb: { durability: "strict", onFailure } }
+    { indexedDb: { durability: "strict", onFailure } }
   );
   await worker.emit({ loaded: true });
   await Promise.resolve();
-  const init = worker.messages.find(
-    ({ action }) => action === WorkerAction.INIT
-  );
-  expect(init.args.at(-1)).toEqual({
-    beforeNoteAcquisition: true,
-    indexedDb: { durability: "strict", notify: true },
-  });
+  try {
+    const init = worker.messages.find(
+      ({ action }) => action === WorkerAction.INIT
+    );
+    expect.soft(init?.args.at(-1)).toEqual({
+      indexedDb: { durability: "strict", notify: true },
+    });
 
-  const batch = { source: "note-transport", notes: [Uint8Array.of(7)] };
-  const completion = worker.emit({
-    action: WorkerAction.EXECUTE_CALLBACK,
-    callbackType: "beforeNoteAcquisition",
-    args: [batch],
-    requestId: "retain",
-  });
-  expect(beforeNoteAcquisition).toHaveBeenCalledWith(batch);
-  expect(
-    worker.messages.some((item) => item.callbackRequestId === "retain")
-  ).toBe(false);
-  resolve();
-  await completion;
-  expect(worker.messages).toContainEqual({
-    callbackOk: true,
-    callbackResult: undefined,
-    callbackRequestId: "retain",
-  });
-
-  const failure = { phase: "commit", kind: "io", errorName: "UnknownError" };
-  await worker.emit({
-    action: "indexedDbFailure",
-    failure: { ...failure, message: "private note data" },
-  });
-  expect(onFailure).toHaveBeenCalledExactlyOnceWith(failure);
-  client.terminate();
+    const failure = { phase: "commit", kind: "io", errorName: "UnknownError" };
+    await worker.emit({
+      action: "indexedDbFailure",
+      failure: { ...failure, message: "private note data" },
+    });
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(failure);
+  } finally {
+    client.terminate();
+  }
 });
 
-it("rejects browser-only recovery options in the Node factory", async () => {
+it("rejects browser-only IndexedDB options in the Node factory", async () => {
   const createClient = vi.fn(async () => {});
   const factory = createWasmWebClient(
     {
@@ -158,9 +130,9 @@ it("rejects browser-only recovery options in the Node factory", async () => {
       STORE,
       undefined,
       undefined,
-      { beforeNoteAcquisition: async () => {} }
+      { indexedDb: { durability: "strict" } }
     )
-  ).rejects.toThrow(/beforeNoteAcquisition.*Node/);
+  ).rejects.toThrow(/indexedDb.*Node/);
   expect(createClient).not.toHaveBeenCalled();
 });
 
@@ -169,8 +141,8 @@ it("uses the native commitment lookup without fetching the full note list", asyn
   const wasm = {
     NoteFilterTypes: { All: 0, DetailsCommitments: 1 },
     NoteFilter: class {
-      constructor(type, _ids, _roots, commitments) {
-        Object.assign(this, { type, commitments });
+      constructor(type, ids, roots, nullifiers, commitments) {
+        Object.assign(this, { type, ids, roots, nullifiers, commitments });
       }
     },
     Word: { fromHex: vi.fn((value) => ({ value })) },
@@ -182,6 +154,9 @@ it("uses the native commitment lookup without fetching the full note list", asyn
   ).resolves.toEqual(["note"]);
   expect(inner.getInputNotes).toHaveBeenCalledWith({
     type: 1,
+    ids: undefined,
+    roots: undefined,
+    nullifiers: undefined,
     commitments: [{ value: commitment }],
   });
 });

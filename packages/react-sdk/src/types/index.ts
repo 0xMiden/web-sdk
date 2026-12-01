@@ -27,9 +27,12 @@ import type {
   NoteVisibility,
   NoteExecutionHint,
   NoteRecipient,
+  ClaimProofData,
+  ClaimLeafData,
   NoteScript,
   StorageMode,
   PswapLineageRecord,
+  Word,
 } from "@miden-sdk/miden-sdk";
 
 // Re-export SDK types for convenience
@@ -53,6 +56,7 @@ export type {
   Note,
   AccountStorageMode,
   PswapLineageRecord,
+  Word,
 };
 
 export type { AccountRef } from "../utils/accountParsing";
@@ -514,6 +518,54 @@ export interface WaitForNotesOptions {
   intervalMs?: number;
 }
 
+export interface WaitForAccountUpdateOptions {
+  /**
+   * Account ID to watch (hex, bech32, AccountId, Account, or AccountHeader).
+   * Required unless provided as the first argument to `useWaitForAccountUpdate`
+   * or `waitForAccountUpdate`.
+   */
+  accountId?: AccountRef;
+  /**
+   * Baseline commitment hex string or `Word`.
+   * Compared against `account.to_commitment()` when `slot` is omitted, or
+   * against the slot commitment / map entry when `slot` is set and
+   * `baselineValue` is omitted. When omitted, the first polled snapshot
+   * establishes the baseline.
+   */
+  baselineCommitment?: string | Word;
+  /**
+   * Optional storage slot name to monitor instead of the whole account
+   * commitment.
+   */
+  slot?: string;
+  /**
+   * Optional storage map key (`Word` or hex string) within `slot`. Requires
+   * `slot` to be specified.
+   */
+  mapKey?: string | Word;
+  /**
+   * Optional baseline value for `slot` / `mapKey` (`Word`, hex string,
+   * `bigint` for Value slots, or `null` when expecting an initially absent
+   * entry). Takes precedence over `baselineCommitment` when `slot` is set.
+   */
+  baselineValue?: string | Word | bigint | null;
+  /** Timeout in milliseconds. Default: 10000 */
+  timeoutMs?: number;
+  /** Polling interval in milliseconds. Default: 1000 */
+  intervalMs?: number;
+}
+
+export interface UseWaitForAccountUpdateOptions extends Omit<
+  WaitForAccountUpdateOptions,
+  "accountId"
+> {
+  /**
+   * When `true`, starts waiting automatically once the client is ready and
+   * `accountId` is provided. Default: `false`.
+   */
+  enabled?: boolean;
+}
+
 // Mint options
 export interface MintOptions {
   /** Target account to receive minted tokens */
@@ -585,6 +637,22 @@ export interface WithdrawUsdcxOptions {
   /** Destination recipient in Circle's 32-byte form, 0x-prefixed hex (64 hex digits); an EVM address is left-padded with zeros */
   destinationRecipient: string;
   /** Skip auto-sync after withdrawing. Default: false */
+  skipSync?: boolean;
+}
+
+// AggLayer claim options (inbound deposit)
+export interface ClaimAggLayerDepositOptions {
+  /** Account that creates the CLAIM note (the sender) */
+  from: AccountRef;
+  /** Bridge account that consumes the note and mints the deposit; it must be public */
+  bridgeAccount: AccountRef;
+  /** Proof data from the AggLayer `claimAsset` call */
+  proof: ClaimProofData;
+  /** Deposit leaf from the AggLayer `claimAsset` call */
+  leaf: ClaimLeafData;
+  /** The faucet's decimal scale, an integer from 0 to 18; the Miden amount is `floor(leaf amount / 10^scale)` */
+  scale: number;
+  /** Skip auto-sync after claiming. Default: false */
   skipSync?: boolean;
 }
 

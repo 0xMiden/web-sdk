@@ -52,30 +52,27 @@ use crate::account::utils::{
     remove_account_address,
 };
 use crate::promise::{await_js, await_js_value};
+use crate::sync::JsAccountPatchUpdate;
 
 mod js_bindings;
 mod witnesses;
 pub use js_bindings::{JsStorageMapEntry, JsStorageSlot, JsVaultAsset};
 use js_bindings::{
-    idxdb_get_account_code,
     idxdb_get_account_header,
     idxdb_get_account_header_by_commitment,
     idxdb_get_account_headers,
     idxdb_get_account_ids,
     idxdb_get_account_snapshot,
+    idxdb_get_account_snapshots_after_undo,
     idxdb_get_account_storage,
-    idxdb_get_account_vault_assets,
     idxdb_get_foreign_account_code,
-    idxdb_lock_account,
     idxdb_prune_account_history,
-    idxdb_undo_account_states,
     idxdb_upsert_foreign_account_code,
 };
 
 mod models;
 use models::{
     AccountAssetIdxdbObject,
-    AccountCodeIdxdbObject,
     AccountRecordIdxdbObject,
     AccountSnapshotIdxdbObject,
     AccountStorageIdxdbObject,
@@ -85,12 +82,49 @@ use models::{
 
 pub(crate) mod utils;
 use utils::{
-    apply_account_patch,
     apply_full_account_state,
+    build_account_patch_payload,
     insert_account,
     parse_account_record_idxdb_object,
     patch_code_bytes,
 };
+
+/// Storage slots, map entries and vault assets an incremental patch writes.
+pub(crate) type PatchWritePayload = (Vec<JsStorageSlot>, Vec<JsStorageMapEntry>, Vec<JsVaultAsset>);
+
+/// A header whose code root has no stored code row (a dangling root) is reported with that root
+/// rather than surfacing as a decoding error.
+fn missing_code_error(code_root: &str) -> StoreError {
+    StoreError::DatabaseError(format!("account code with root {code_root} not found"))
+}
+
+/// The account components one snapshot read loads alongside the header.
+#[derive(Clone, Copy)]
+enum SnapshotParts {
+    /// Code, storage with its maps, and the vault.
+    Full,
+    /// Code and storage slot headers only.
+    Minimal,
+    /// The vault assets only.
+    Vault,
+    /// The account code only.
+    Code,
+    /// Storage slots and their maps.
+    Storage,
+}
+
+impl SnapshotParts {
+    /// Returns `(code, storage, maps, assets)` in the order the JS snapshot reader takes them.
+    fn flags(self) -> (bool, bool, bool, bool) {
+        match self {
+            Self::Full => (true, true, true, true),
+            Self::Minimal => (true, true, false, false),
+            Self::Vault => (false, false, false, true),
+            Self::Code => (true, false, false, false),
+            Self::Storage => (false, true, true, false),
+        }
+    }
+}
 
 impl IdxdbStore {
     pub(super) async fn get_account_ids(&self) -> Result<Vec<AccountId>, StoreError> {
@@ -186,13 +220,21 @@ impl IdxdbStore {
         &self,
         account_id: AccountId,
     ) -> Result<Option<AccountRecord>, StoreError> {
-        let Some(snapshot) = self.get_account_snapshot(account_id, true, true).await? else {
+        let Some(snapshot) = self.get_account_snapshot(account_id, SnapshotParts::Full).await?
+        else {
             return Ok(None);
         };
+        self.account_record_from_snapshot(account_id, snapshot).map(Some)
+    }
+
+    fn account_record_from_snapshot(
+        &self,
+        account_id: AccountId,
+        snapshot: AccountSnapshotIdxdbObject,
+    ) -> Result<AccountRecord, StoreError> {
+        let code_root = snapshot.header.code_root.clone();
         let (header, status, client_type) = parse_account_record_idxdb_object(snapshot.header)?;
-        let code = snapshot
-            .code
-            .ok_or_else(|| StoreError::DatabaseError("account snapshot code not found".into()))?;
+        let code = snapshot.code.ok_or_else(|| missing_code_error(&code_root))?;
         let account = Account::new(
             header.id(),
             AssetVault::new(&Self::parse_assets(snapshot.assets)?)?,
@@ -208,17 +250,24 @@ impl IdxdbStore {
         }
         // Other clients share the tables, but each store owns its forest.
         self.smt_forest.write().refresh_account(&account)?;
-        Ok(Some(AccountRecord::new(AccountRecordData::Full(account), status, client_type)))
+        Ok(AccountRecord::new(AccountRecordData::Full(account), status, client_type))
     }
 
     async fn get_account_snapshot(
         &self,
         account_id: AccountId,
-        maps: bool,
-        assets: bool,
+        parts: SnapshotParts,
     ) -> Result<Option<AccountSnapshotIdxdbObject>, StoreError> {
+        let (code, storage, maps, assets) = parts.flags();
         await_js(
-            idxdb_get_account_snapshot(self.db_id(), account_id.to_string(), maps, assets),
+            idxdb_get_account_snapshot(
+                self.db_id(),
+                account_id.to_string(),
+                code,
+                storage,
+                maps,
+                assets,
+            ),
             "failed to fetch account snapshot",
         )
         .await
@@ -263,13 +312,13 @@ impl IdxdbStore {
         &self,
         account_id: AccountId,
     ) -> Result<Option<AccountRecord>, StoreError> {
-        let Some(snapshot) = self.get_account_snapshot(account_id, false, false).await? else {
+        let Some(snapshot) = self.get_account_snapshot(account_id, SnapshotParts::Minimal).await?
+        else {
             return Ok(None);
         };
+        let code_root = snapshot.header.code_root.clone();
         let (header, status, client_type) = parse_account_record_idxdb_object(snapshot.header)?;
-        let code = snapshot
-            .code
-            .ok_or_else(|| StoreError::DatabaseError("account snapshot code not found".into()))?;
+        let code = snapshot.code.ok_or_else(|| missing_code_error(&code_root))?;
         let code: AccountCode = decode_unchecked(&code.code)?;
         let mut slots = snapshot
             .storage
@@ -312,22 +361,6 @@ impl IdxdbStore {
             status,
             client_type,
         )))
-    }
-
-    pub(super) async fn get_account_code(&self, root: Word) -> Result<AccountCode, StoreError> {
-        let root_serialized = root.to_string();
-
-        let promise = idxdb_get_account_code(self.db_id(), root_serialized);
-        // A missing row deserializes to `None` rather than surfacing as a serde
-        // "invalid type: unit value" error, so a dangling header code root turns
-        // into a clear, diagnosable store error instead of a cryptic crash.
-        let account_code_idxdb: Option<AccountCodeIdxdbObject> =
-            await_js(promise, "failed to fetch account code").await?;
-        let account_code_idxdb = account_code_idxdb.ok_or_else(|| {
-            StoreError::DatabaseError(format!("account code with root {root} not found"))
-        })?;
-
-        Ok(decode_unchecked(&account_code_idxdb.code)?)
     }
 
     fn parse_storage(
@@ -380,19 +413,6 @@ impl IdxdbStore {
         Ok(AccountStorage::new(slots)?)
     }
 
-    pub(super) async fn get_vault_assets(
-        &self,
-        account_id: AccountId,
-        vault_keys: Vec<String>,
-    ) -> Result<Vec<Asset>, StoreError> {
-        let promise =
-            idxdb_get_account_vault_assets(self.db_id(), account_id.to_string(), vault_keys);
-        let vault_assets_idxdb: Vec<AccountAssetIdxdbObject> =
-            await_js(promise, "failed to fetch vault assets").await?;
-
-        Self::parse_assets(vault_assets_idxdb)
-    }
-
     fn parse_assets(entries: Vec<AccountAssetIdxdbObject>) -> Result<Vec<Asset>, StoreError> {
         let assets = entries
             .into_iter()
@@ -406,38 +426,56 @@ impl IdxdbStore {
         Ok(assets)
     }
 
-    /// Applies an incremental (non-full-state) account patch: updates the SMT forest, then persists
-    /// the resulting storage-map roots and vault changes atomically.
+    /// Prepares an incremental (non-full-state) account patch for the sync transaction: updates
+    /// the SMT forest and builds the storage-map roots and vault changes the write needs.
     ///
     /// The patch's values are already absolute, so no account reconstruction is needed. Applying
     /// the forest update also verifies it: `final_header`'s vault root is recorded on the update
-    /// and checked, so a patch that does not reproduce it fails before anything is written.
-    pub(crate) async fn apply_incremental_account_patch(
+    /// and checked, so a patch that does not reproduce it fails before anything is written. The
+    /// write itself happens inside `applyStateSync`, so it commits or rolls back with the sync.
+    pub(crate) fn prepare_incremental_account_patch(
         &self,
         final_header: &AccountHeader,
         patch: &AccountPatch,
-    ) -> Result<(), StoreError> {
+        initial: &AccountHeader,
+    ) -> Result<JsAccountPatchUpdate, StoreError> {
         let account_id = final_header.id();
-        let initial = self.current_account_header(account_id).await?;
         if final_header.nonce() <= initial.nonce() {
             return Err(StoreError::DatabaseError(format!(
                 "account patch nonce does not advance persisted state for {account_id}",
             )));
         }
-        let new_map_roots = self.apply_patch_to_forest(final_header, patch)?;
-        let code_bytes = patch_code_bytes(patch, final_header)?;
+        let (updated_slots, changed_map_entries, changed_assets) =
+            self.prepare_patch_write(final_header, patch)?;
+        let code = patch_code_bytes(patch, final_header)?;
 
-        apply_account_patch(
-            self.db_id(),
-            account_id,
-            final_header,
-            &new_map_roots,
-            patch,
-            code_bytes,
-            initial.to_commitment(),
-        )
-        .await
-        .map_err(|err| StoreError::DatabaseError(format!("failed to apply account patch: {err:?}")))
+        Ok(JsAccountPatchUpdate {
+            account_id: account_id.to_string(),
+            nonce: final_header.nonce().to_string(),
+            updated_slots,
+            changed_map_entries,
+            changed_assets,
+            code_root: final_header.code_commitment().to_string(),
+            storage_root: final_header.storage_commitment().to_string(),
+            vault_root: final_header.vault_root().to_string(),
+            committed: account_id.is_public(),
+            commitment: final_header.to_commitment().to_string(),
+            code,
+            initial_account_commitment: initial.to_commitment().to_string(),
+        })
+    }
+
+    /// Advances the forest by `patch` and builds the storage slots, map entries and vault assets
+    /// its store write needs. This is the part of an incremental patch the sync path
+    /// ([`Self::prepare_incremental_account_patch`]) and the transaction batch path share; each
+    /// wraps it in its own payload.
+    pub(crate) fn prepare_patch_write(
+        &self,
+        final_header: &AccountHeader,
+        patch: &AccountPatch,
+    ) -> Result<PatchWritePayload, StoreError> {
+        let new_map_roots = self.apply_patch_to_forest(final_header, patch)?;
+        Ok(build_account_patch_payload(&new_map_roots, patch))
     }
 
     /// Applies an account patch to the SMT forest, returning the new root of each map slot it
@@ -449,7 +487,7 @@ impl IdxdbStore {
     /// The forest must be updated before the store write, because the write needs these roots. A
     /// write that then fails leaves the forest ahead of the tables; its readers compare roots with
     /// persisted state and refresh the account, so nothing has to walk it back.
-    pub(crate) fn apply_patch_to_forest(
+    fn apply_patch_to_forest(
         &self,
         final_header: &AccountHeader,
         patch: &AccountPatch,
@@ -520,13 +558,25 @@ impl IdxdbStore {
         &self,
         account_id: AccountId,
     ) -> Result<AssetVault, StoreError> {
-        // Verify account exists
-        self.get_account_header(account_id)
+        let snapshot = self
+            .get_account_snapshot(account_id, SnapshotParts::Vault)
             .await?
             .ok_or(StoreError::AccountDataNotFound(account_id))?;
 
-        let assets = self.get_vault_assets(account_id, vec![]).await?;
+        let assets = Self::parse_assets(snapshot.assets)?;
         Ok(AssetVault::new(&assets)?)
+    }
+
+    pub(crate) async fn get_account_code_for_account(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Option<AccountCode>, StoreError> {
+        let Some(snapshot) = self.get_account_snapshot(account_id, SnapshotParts::Code).await?
+        else {
+            return Ok(None);
+        };
+        let code = snapshot.code.ok_or_else(|| missing_code_error(&snapshot.header.code_root))?;
+        Ok(Some(decode_unchecked(&code.code)?))
     }
 
     pub(crate) async fn get_account_storage(
@@ -535,7 +585,7 @@ impl IdxdbStore {
         filter: AccountStorageFilter,
     ) -> Result<AccountStorage, StoreError> {
         let snapshot = self
-            .get_account_snapshot(account_id, true, false)
+            .get_account_snapshot(account_id, SnapshotParts::Storage)
             .await?
             .ok_or(StoreError::AccountDataNotFound(account_id))?;
         let account_storage_idxdb = snapshot.storage;
@@ -590,28 +640,40 @@ impl IdxdbStore {
         account_id: AccountId,
         vault_id: AssetId,
     ) -> Result<Option<(Asset, AssetWitness)>, StoreError> {
-        let account_header = self
-            .get_account_header(account_id)
-            .await?
-            .ok_or(StoreError::AccountDataNotFound(account_id))?
-            .0;
+        const MAX_FOREST_RETRIES: usize = 4;
+        for attempt in 0..MAX_FOREST_RETRIES {
+            let account_header = self
+                .get_account_header(account_id)
+                .await?
+                .ok_or(StoreError::AccountDataNotFound(account_id))?
+                .0;
 
-        let stale =
-            self.smt_forest.read().vault_root(account_id) != Some(account_header.vault_root());
-        let vault_root = if stale {
-            self.account_for_forest(account_id).await?.vault().root()
-        } else {
-            account_header.vault_root()
-        };
-        let smt_forest = self.smt_forest.read();
-        match smt_forest.get_asset_and_witness(account_id, vault_root, vault_id) {
-            Ok(result) => Ok(Some(result)),
-            Err(
-                StoreError::VaultKeyNotTracked(..)
-                | StoreError::MerkleStoreError(MerkleError::UntrackedKey(_)),
-            ) => Ok(None),
-            Err(e) => Err(e),
+            let stale =
+                self.smt_forest.read().vault_root(account_id) != Some(account_header.vault_root());
+            let vault_root = if stale {
+                self.account_for_forest(account_id).await?.vault().root()
+            } else {
+                account_header.vault_root()
+            };
+            let result = {
+                let smt_forest = self.smt_forest.read();
+                smt_forest.get_asset_and_witness(account_id, vault_root, vault_id)
+            };
+            match result {
+                Ok(result) => return Ok(Some(result)),
+                Err(
+                    StoreError::VaultKeyNotTracked(..)
+                    | StoreError::MerkleStoreError(MerkleError::UntrackedKey(_)),
+                ) => return Ok(None),
+                Err(StoreError::MerkleStoreError(MerkleError::ConflictingRoots { .. }))
+                    if attempt + 1 < MAX_FOREST_RETRIES =>
+                {
+                    self.account_for_forest(account_id).await?;
+                },
+                Err(e) => return Err(e),
+            }
         }
+        unreachable!("loop returns on final attempt")
     }
 
     pub(crate) async fn get_account_map_item(
@@ -620,51 +682,69 @@ impl IdxdbStore {
         slot_name: StorageSlotName,
         key: StorageMapKey,
     ) -> Result<(Word, StorageMapWitness), StoreError> {
-        let promise = idxdb_get_account_storage(
-            self.db_id(),
-            account_id.to_string(),
-            vec![slot_name.as_str().to_string()],
-        );
-        let slots: Vec<AccountStorageIdxdbObject> =
-            await_js(promise, "failed to fetch account storage").await?;
+        const MAX_FOREST_RETRIES: usize = 4;
+        for attempt in 0..MAX_FOREST_RETRIES {
+            let promise = idxdb_get_account_storage(
+                self.db_id(),
+                account_id.to_string(),
+                vec![slot_name.as_str().to_string()],
+            );
+            let slots: Vec<AccountStorageIdxdbObject> =
+                await_js(promise, "failed to fetch account storage").await?;
 
-        let Some(slot) = slots.into_iter().next() else {
-            self.get_account_header(account_id)
-                .await?
-                .ok_or(StoreError::AccountDataNotFound(account_id))?;
-            return Err(StoreError::AccountError(AccountError::other("Storage slot not found")));
-        };
+            let Some(slot) = slots.into_iter().next() else {
+                self.get_account_header(account_id)
+                    .await?
+                    .ok_or(StoreError::AccountDataNotFound(account_id))?;
+                return Err(StoreError::AccountError(AccountError::other(
+                    "Storage slot not found",
+                )));
+            };
 
-        let slot_type = StorageSlotType::try_from(slot.slot_type)?;
-        if slot_type != StorageSlotType::Map {
-            return Err(StoreError::AccountError(AccountError::other("Storage slot is not a map")));
-        }
-        let mut map_root = Word::try_from(slot.slot_value.as_str())?;
-        let stale = self.smt_forest.read().map_root(account_id, &slot_name) != Some(map_root);
-        if stale {
-            let account = self.account_for_forest(account_id).await?;
-            let slot = account
-                .storage()
-                .slots()
-                .iter()
-                .find(|slot| slot.name() == &slot_name)
-                .ok_or_else(|| {
-                    StoreError::AccountError(AccountError::other("Storage slot not found"))
-                })?;
-            if slot.slot_type() != StorageSlotType::Map {
+            let slot_type = StorageSlotType::try_from(slot.slot_type)?;
+            if slot_type != StorageSlotType::Map {
                 return Err(StoreError::AccountError(AccountError::other(
                     "Storage slot is not a map",
                 )));
             }
-            map_root = slot.value();
+            let mut map_root = Word::try_from(slot.slot_value.as_str())?;
+            let stale = self.smt_forest.read().map_root(account_id, &slot_name) != Some(map_root);
+            if stale {
+                let account = self.account_for_forest(account_id).await?;
+                let slot = account
+                    .storage()
+                    .slots()
+                    .iter()
+                    .find(|slot| slot.name() == &slot_name)
+                    .ok_or_else(|| {
+                        StoreError::AccountError(AccountError::other("Storage slot not found"))
+                    })?;
+                if slot.slot_type() != StorageSlotType::Map {
+                    return Err(StoreError::AccountError(AccountError::other(
+                        "Storage slot is not a map",
+                    )));
+                }
+                map_root = slot.value();
+            }
+
+            let witness_result = {
+                let smt_forest = self.smt_forest.read();
+                smt_forest.get_storage_map_item_witness(account_id, &slot_name, map_root, key)
+            };
+            match witness_result {
+                Ok(witness) => {
+                    let value = witness.get(key).unwrap_or(miden_client::EMPTY_WORD);
+                    return Ok((value, witness));
+                },
+                Err(StoreError::MerkleStoreError(MerkleError::ConflictingRoots { .. }))
+                    if attempt + 1 < MAX_FOREST_RETRIES =>
+                {
+                    self.account_for_forest(account_id).await?;
+                },
+                Err(e) => return Err(e),
+            }
         }
-
-        let smt_forest = self.smt_forest.read();
-        let witness =
-            smt_forest.get_storage_map_item_witness(account_id, &slot_name, map_root, key)?;
-        let value = witness.get(key).unwrap_or(miden_client::EMPTY_WORD);
-
-        Ok((value, witness))
+        unreachable!("loop returns on final attempt")
     }
 
     pub(crate) async fn upsert_foreign_account_code(
@@ -706,39 +786,49 @@ impl IdxdbStore {
         Ok(foreign_account_code)
     }
 
-    pub(crate) async fn undo_account_states(
+    /// Returns the headers `accounts` would have if `account_commitments` were undone, and
+    /// refreshes this store's forest to those states, without persisting the undo.
+    ///
+    /// A sync prepares a patch for an account with a discarded transaction against this state;
+    /// the undo itself is written with the rest of the sync.
+    pub(crate) async fn headers_after_undo(
         &self,
-        account_states: &[Word],
-    ) -> Result<(), StoreError> {
-        let account_commitments =
-            account_states.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let promise = idxdb_undo_account_states(self.db_id(), account_commitments);
-        await_js_value(promise, "failed to undo account states").await?;
+        account_commitments: Vec<String>,
+        accounts: &[AccountId],
+    ) -> Result<BTreeMap<AccountId, AccountHeader>, StoreError> {
+        let promise = idxdb_get_account_snapshots_after_undo(
+            self.db_id(),
+            account_commitments,
+            accounts.iter().map(ToString::to_string).collect(),
+        );
+        let snapshots: Vec<Option<AccountSnapshotIdxdbObject>> =
+            await_js(promise, "failed to preview account state after undo").await?;
 
-        Ok(())
+        let mut headers = BTreeMap::new();
+        for (account_id, snapshot) in accounts.iter().zip(snapshots) {
+            let snapshot = snapshot.ok_or(StoreError::AccountDataNotFound(*account_id))?;
+            let record = self.account_record_from_snapshot(*account_id, snapshot)?;
+            let account = Account::try_from(record)
+                .map_err(|error| StoreError::DatabaseError(error.to_string()))?;
+            headers.insert(*account_id, AccountHeader::from(&account));
+        }
+        Ok(headers)
     }
 
-    /// Locks the account if the mismatched digest doesn't belong to a previous account state (stale
-    /// data).
-    pub(crate) async fn lock_account_on_unexpected_commitment(
+    /// Whether a mismatched digest should lock the account. Mismatched digests may be due to stale
+    /// network data: if the digest is tracked in the db and belongs to the mismatched account, it
+    /// is a past update and the account stays unlocked.
+    pub(crate) async fn should_lock_on_unexpected_commitment(
         &self,
         account_id: &AccountId,
         mismatched_digest: &Word,
-    ) -> Result<(), StoreError> {
-        // Mismatched digests may be due to stale network data. If the mismatched digest is
-        // tracked in the db and corresponds to the mismatched account, it means we
-        // got a past update and shouldn't lock the account.
-        if let Some(account) = self.get_account_header_by_commitment(*mismatched_digest).await?
-            && account.id() == *account_id
-        {
-            return Ok(());
-        }
+    ) -> Result<bool, StoreError> {
+        let is_past_state = self
+            .get_account_header_by_commitment(*mismatched_digest)
+            .await?
+            .is_some_and(|account| account.id() == *account_id);
 
-        let account_id_str = account_id.to_string();
-        let promise = idxdb_lock_account(self.db_id(), account_id_str);
-        await_js_value(promise, "failed to lock account").await?;
-
-        Ok(())
+        Ok(!is_past_state)
     }
 
     pub(crate) async fn insert_address(

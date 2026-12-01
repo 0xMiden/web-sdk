@@ -119,17 +119,20 @@ impl WebClient {
 /// Imports store contents from a JSON string, replacing all existing data.
 ///
 /// Use together with [`export_store`].
+///
+/// **Deprecated.** Create the client with the right `storeName` and manage store instances, or
+/// restore only the state you need through the typed APIs (`accounts.import`, `notes.import`).
 #[cfg(feature = "browser")]
 #[wasm_bindgen(js_name = "importStore")]
 pub async fn import_store(store_name: &str, store_dump: &str) -> Result<(), JsValue> {
     let store = idxdb_store::IdxdbStore::new(store_name.into())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to open store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to open store: {err:?}")))?;
 
     store
         .import_store(store_dump.to_string())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to import store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to import store: {err:?}")))?;
 
     Ok(())
 }

@@ -38,6 +38,7 @@ Everything is published from this monorepo, in lockstep with the upstream Rust [
 
 - **[Web Client](https://docs.miden.xyz/builder/tools/clients/web-client/)** — full API reference for `@miden-sdk/miden-sdk`: `MidenClient`, accounts, notes, transactions, sync, prover.
 - **[React SDK](https://docs.miden.xyz/builder/tools/clients/react-sdk/)** — every hook, with prop tables, return shapes, and copy-pasteable examples.
+- **[WASM troubleshooting](docs/external/src/web-client/library/wasm-troubleshooting.md)** helps diagnose browser SDK errors.
 - **[`miden-client` crate](https://docs.rs/miden-client)** — the upstream Rust client these bind to.
 - **[Network docs](https://docs.miden.xyz)** — protocol, accounts model, note semantics, mainnet/testnet endpoints.
 
@@ -314,7 +315,7 @@ pnpm dev
 | **Webpack 5** | Supported | Use the module-worker variant; webpack auto-handles the `import.meta.url` worker pattern. |
 | **Next.js (App Router)** | Supported | Mark client components with `"use client"`. SSR will skip WASM init; the lazy entry point is recommended. |
 | **Browser (Chromium ≥ 88)** | Supported | The default (ST) build runs anywhere. The `/mt` build needs cross-origin isolation (COOP/COEP) for `SharedArrayBuffer` — see [Single-threaded vs multi-threaded proving](#single-threaded-vs-multi-threaded-proving). |
-| **Browser (Safari ≥ 16.4)** | Supported | The plugin auto-applies the classic-Worker + TLA-free WASM glue needed by WKWebView. |
+| **Browser (Safari ≥ 16.4)** | Supported | Uses the classic worker (auto). The main thread resolves the hashed WASM URL and passes it into the worker init message so production Vite/webpack builds find the asset (#286). |
 | **Browser (Firefox ≥ 108)** | Supported | Same constraints as Chromium. |
 | **Node.js** | Not yet | Tracked separately; the Rust client has a Node.js binding in flight via napi-rs. |
 

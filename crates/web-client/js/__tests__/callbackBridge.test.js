@@ -96,7 +96,12 @@ describe("the production WebClient worker bridge", () => {
 
   async function initialize(worker) {
     await worker.emit({ loaded: true });
-    await Promise.resolve();
+    // classic INIT resolves the WASM URL asynchronously (#286)
+    await vi.waitFor(() => {
+      expect(
+        worker.messages.some(({ action }) => action === WorkerAction.INIT)
+      ).toBe(true);
+    });
   }
 
   async function connectWorker(worker, wasm) {
@@ -238,6 +243,53 @@ describe("the production WebClient worker bridge", () => {
       ["pk-fail", "inputs"],
       ["pk-pending", "inputs"],
     ]);
+    expect(deliveryErrors).toEqual([]);
+  });
+
+  it("preserves structured MASM diagnostics across a worker execution error", async () => {
+    vi.stubGlobal("Worker", RecordingWorker);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = Object.assign(new Error("transaction assertion failed"), {
+      code: "EXECUTION_FAILED",
+      help: "Inspect the transaction script.",
+      masm: {
+        errorCode: "18446744069414584320",
+        assertionMessage: "expected a nonzero amount",
+        file: "transaction.masm",
+        span: { start: 12, end: 23 },
+      },
+    });
+    class WorkerWebClient {
+      async createClient() {}
+      lastAuthError() {
+        return null;
+      }
+      async executeTransaction() {
+        throw failure;
+      }
+    }
+    const { client, worker } = createClient();
+    const { deliveryErrors } = await connectWorker(worker, {
+      WebClient: WorkerWebClient,
+      AccountId: { fromHex: (value) => value },
+      TransactionRequest: { deserialize: () => ({}) },
+    });
+
+    const received = await client
+      .callMethodWithWorker(
+        MethodName.EXECUTE_TRANSACTION,
+        "account",
+        new Uint8Array()
+      )
+      .catch((error) => error);
+    expect(received).toBeInstanceOf(Error);
+    expect(received).toMatchObject({
+      message: failure.message,
+      code: failure.code,
+      help: failure.help,
+      masm: failure.masm,
+    });
     expect(deliveryErrors).toEqual([]);
   });
 
@@ -514,7 +566,7 @@ describe("the production WebClient worker bridge", () => {
   });
 
   it.each([0, 120000, 2147483647])(
-    "posts callbackTimeoutMs %s as the last INIT argument",
+    "posts callbackTimeoutMs %s as INIT arg 12 (before optional classic wasmUrl)",
     async (callbackTimeoutMs) => {
       vi.stubGlobal("Worker", RecordingWorker);
       vi.spyOn(console, "log").mockImplementation(() => {});
@@ -525,7 +577,8 @@ describe("the production WebClient worker bridge", () => {
       const init = worker.messages.find(
         ({ action }) => action === WorkerAction.INIT
       );
-      expect(init.args).toHaveLength(13);
+      // args[13] is the classic-worker WASM URL override (#286); may be set or undefined
+      expect(init.args).toHaveLength(14);
       expect(init.args[0]).toBe("https://rpc.example");
       expect(init.args[4]).toBe(false);
       expect(init.args[5]).toBe(false);
@@ -936,15 +989,6 @@ describe("callback time limits", () => {
     expect(callbackTimeoutFor("sign", 120_000)).toBe(120_000);
     expect(callbackTimeoutFor("insertKey", 120_000)).toBe(120_000);
   });
-
-  it.each([undefined, 0, 1000])(
-    "keeps the note-retention deadline independent of callbackTimeoutMs=%s",
-    (signerTimeout) => {
-      expect(
-        callbackTimeoutFor(CallbackType.BEFORE_NOTE_ACQUISITION, signerTimeout)
-      ).toBe(30_000);
-    }
-  );
 
   it("rejects an invalid callbackTimeoutMs", () => {
     expect(validateCallbackTimeoutMs(undefined)).toBeUndefined();

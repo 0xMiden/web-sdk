@@ -22,6 +22,8 @@ scaffolds the whole stack with this already done.
 
 React hooks library for the Miden Web Client. Provides a simple, ergonomic interface for building React applications on the Miden rollup.
 
+The [React SDK docs](https://docs.miden.xyz/builder/tools/clients/react-sdk/) cover provider setup, hooks, and signer integration.
+
 ## Features
 
 - **Easy Setup** - Single provider component handles WASM initialization and client setup
@@ -34,11 +36,13 @@ React hooks library for the Miden Web Client. Provides a simple, ergonomic inter
 - **Session Wallets** - `useSessionAccount()` manages the create-fund-consume lifecycle for temporary wallets
 - **AggLayer Bridge-Out** - `useBridge()` emits a B2AGG note to bridge a fungible asset out to another network via the AggLayer
 - **USDCx Withdrawal** - `useWithdrawUsdcx()` emits a Circle xReserve burn note that releases USDC on the destination chain
+- **AggLayer Claim** - `useClaimAggLayerDeposit()` emits the CLAIM note that asks the bridge to mint an inbound deposit
 - **Network Notes** - `useCreateNetworkNote()` creates custom-script network notes
 - **Concurrency Safety** - Transaction hooks prevent double-sends with built-in concurrency guards
 - **Auto Pre-Sync** - Transaction hooks sync before executing by default (opt out with `skipSync`)
 - **WASM Error Wrapping** - Cryptic WASM errors are intercepted and replaced with actionable messages
 - **Private Note Delivery Reports** - `useSend`, `useMultiSend` and `useTransaction` reject with a `PrivateNoteDeliveryError` that keeps the transaction id when a private note is not delivered, and `useResendPrivateNotes()` sends it again
+- **Account Update Subscription** - `useWaitForAccountUpdate()` watches commitment or storage changes driven by external consumers with clean unmount cancellation
 
 ## Installation
 
@@ -1110,6 +1114,45 @@ function WaitForNotes({ accountId }: { accountId: string }) {
 }
 ```
 
+#### `useWaitForAccountUpdate()`
+
+Wait for an externally driven account-state update (for example, a note
+consumed by a network operator or another client). Watches either the full
+account commitment (`account.to_commitment()`) or a specific storage `slot` /
+`mapKey`, and exposes `unsubscribe()` plus automatic cleanup on unmount.
+
+```tsx
+import { useWaitForAccountUpdate } from '@miden-sdk/react';
+
+function WaitForAccountUpdate({ accountId }: { accountId: string }) {
+  const { waitForAccountUpdate, unsubscribe, isWaiting, error } =
+    useWaitForAccountUpdate();
+
+  const handleWait = async () => {
+    try {
+      const updated = await waitForAccountUpdate(accountId, {
+        slot: 'counter::value',
+        timeoutMs: 30_000,
+        intervalMs: 1_000,
+      });
+      console.log('Account updated:', updated.to_commitment().toHex());
+    } catch {
+      // Wait errors are exposed on `error` state.
+    }
+  };
+
+  return (
+    <div>
+      <button onClick={handleWait} disabled={isWaiting}>
+        {isWaiting ? 'Waiting...' : 'Wait for Update'}
+      </button>
+      {isWaiting && <button onClick={unsubscribe}>Cancel</button>}
+      {error && <p>{error.message}</p>}
+    </div>
+  );
+}
+```
+
 #### `useMint()`
 
 Mint new tokens from a faucet you control. The hook handles the full tx pipeline
@@ -1172,10 +1215,29 @@ await withdrawUsdcx({
 ```
 
 A `destinationRecipient` that is not a 0x-prefixed 32-byte hex string throws
-before the note is built. There is no hook for claiming an inbound AggLayer
-deposit yet: build the CLAIM note with `Note.createClaimNote(...)` from
-`@miden-sdk/miden-sdk` and submit it as an own output note with `useTransaction`,
-declaring the bridge account as a foreign account.
+before the note is built.
+
+#### `useClaimAggLayerDeposit()`
+
+Claim an inbound AggLayer deposit. The hook builds the public CLAIM note with
+`Note.createClaimNote(...)`, submits it as the sender with the bridge account
+declared as a foreign account, and resolves to `{ txId, note }`. The bridge
+consumes the note and mints the deposit.
+
+```tsx
+const { claimAggLayerDeposit, isLoading, stage } = useClaimAggLayerDeposit();
+
+const { txId, note } = await claimAggLayerDeposit({
+  from: senderAccountId,
+  bridgeAccount: bridgeAccountId,
+  proof, // ClaimProofData from the AggLayer claimAsset data
+  leaf, // ClaimLeafData from the same data
+  scale: 10, // the faucet's decimal scale
+});
+```
+
+A `scale` that is not an integer from 0 to 18 throws before the note is built;
+the Miden amount is `floor(leaf amount / 10^scale)`.
 
 #### `useConsume()`
 
@@ -1678,9 +1740,11 @@ Returns three async methods, one per output type:
 
 | Method | Input | Output |
 |---|---|---|
-| `component(options)` | `{ code, slots?, supportAllTypes? }` | `AccountComponent` |
-| `txScript(options)`  | `{ code, libraries? }` | `TransactionScript` |
-| `noteScript(options)` | `{ code, libraries? }` | `NoteScript` |
+| `component(options)` | `{ code, slots?, supportAllTypes? }` or `{ package, slots?, supportAllTypes? }` | `AccountComponent` |
+| `txScript(options)`  | `{ code, libraries? }` or `{ package }` | `TransactionScript` |
+| `noteScript(options)` | `{ code, libraries? }` or `{ package }` | `NoteScript` |
+
+`package` is a compiled `Package` or its serialized `.masp` bytes, passed in place of `code`; `namespace` and `libraries` apply to source only. A component built from a package has the fixed metadata name `"custom"`.
 
 Each `libraries` entry takes `{ namespace, code, linking? }`. `linking` accepts
 the `Linking` enum (`Linking.Dynamic`, `Linking.Static`) or the raw strings
@@ -1903,6 +1967,8 @@ try {
   console.log(wrapped.message); // Human-readable with fix suggestions
 }
 ```
+
+See [the WASM troubleshooting guide](https://github.com/0xMiden/web-sdk/blob/next/docs/external/src/web-client/library/wasm-troubleshooting.md).
 
 `PrivateNoteDeliveryError` is the `MidenError` with code
 `PRIVATE_NOTE_DELIVERY_FAILED` that `useSend`, `useMultiSend` and
@@ -2257,6 +2323,9 @@ import type {
   BatchResult,
   WaitForCommitOptions,
   WaitForNotesOptions,
+  WaitForAccountUpdateOptions,
+  UseWaitForAccountUpdateOptions,
+  UseWaitForAccountUpdateResult,
   MintOptions,
   ConsumeOptions,
   SwapOptions,

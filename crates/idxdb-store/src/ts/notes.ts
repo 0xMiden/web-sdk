@@ -1,4 +1,9 @@
-import { getDatabase, IInputNote, IOutputNote } from "./schema.js";
+import {
+  getDatabase,
+  IInputNote,
+  INotesScript,
+  IOutputNote,
+} from "./schema.js";
 import Dexie, { type Transaction } from "dexie";
 
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
@@ -6,15 +11,26 @@ import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 export async function getOutputNotes(dbId: string, states: Uint8Array) {
   try {
     const db = getDatabase(dbId);
-    let notes =
-      states.length == 0
-        ? await db.outputNotes.toArray()
-        : await db.outputNotes
-            .where("stateDiscriminant")
-            .anyOf(states)
-            .toArray();
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.outputNotes, db.notesScripts],
+      async () => {
+        const notes =
+          states.length == 0
+            ? await db.outputNotes.toArray()
+            : await db.outputNotes
+                .where("stateDiscriminant")
+                .anyOf(states)
+                .toArray();
 
-    return await processOutputNotes(dbId, notes);
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processOutputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get output notes");
   }
@@ -23,18 +39,26 @@ export async function getOutputNotes(dbId: string, states: Uint8Array) {
 export async function getInputNotes(dbId: string, states: Uint8Array) {
   try {
     const db = getDatabase(dbId);
-    let notes;
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        const notes =
+          states.length === 0
+            ? await db.inputNotes.toArray()
+            : await db.inputNotes
+                .where("stateDiscriminant")
+                .anyOf(states)
+                .toArray();
 
-    if (states.length === 0) {
-      notes = await db.inputNotes.toArray();
-    } else {
-      notes = await db.inputNotes
-        .where("stateDiscriminant")
-        .anyOf(states)
-        .toArray();
-    }
-
-    return await processInputNotes(dbId, notes);
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input notes");
   }
@@ -50,20 +74,45 @@ export async function getInputNotesPage(
       "Input note page limit must be an integer from 1 to 256"
     );
   }
-  const { inputNotes } = getDatabase(dbId);
-  const query =
-    after === undefined
-      ? inputNotes.orderBy("detailsCommitment")
-      : inputNotes.where("detailsCommitment").above(after);
-  const notes = await query.limit(limit).toArray();
-  return await processInputNotes(dbId, notes);
+  const db = getDatabase(dbId);
+  const { notes, scripts } = await db.dexie.transaction(
+    "r",
+    [db.inputNotes, db.notesScripts],
+    async () => {
+      const query =
+        after === undefined
+          ? db.inputNotes.orderBy("detailsCommitment")
+          : db.inputNotes.where("detailsCommitment").above(after);
+      const notes = await query.limit(limit).toArray();
+      const scripts = await getNoteScripts(
+        dbId,
+        notes.map((note) => note.scriptRoot)
+      );
+      return { notes, scripts };
+    }
+  );
+  return processInputNotes(notes, scripts);
 }
 
 export async function getInputNotesFromIds(dbId: string, noteIds: string[]) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.inputNotes.where("noteId").anyOf(noteIds).toArray();
-    return await processInputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.inputNotes
+          .where("noteId")
+          .anyOf(noteIds)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input notes from IDs");
   }
@@ -75,11 +124,22 @@ export async function getInputNotesFromNullifiers(
 ) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.inputNotes
-      .where("nullifier")
-      .anyOf(nullifiers)
-      .toArray();
-    return await processInputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.inputNotes
+          .where("nullifier")
+          .anyOf(nullifiers)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input notes from nullifiers");
   }
@@ -91,11 +151,22 @@ export async function getOutputNotesFromNullifiers(
 ) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.outputNotes
-      .where("nullifier")
-      .anyOf(nullifiers)
-      .toArray();
-    return await processOutputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.outputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.outputNotes
+          .where("nullifier")
+          .anyOf(nullifiers)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processOutputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get output notes from nullifiers");
   }
@@ -107,11 +178,22 @@ export async function getInputNotesFromDetailsCommitments(
 ) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.inputNotes
-      .where("detailsCommitment")
-      .anyOf(detailsCommitments)
-      .toArray();
-    return await processInputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.inputNotes
+          .where("detailsCommitment")
+          .anyOf(detailsCommitments)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input notes from details commitments");
   }
@@ -123,11 +205,22 @@ export async function getInputNotesFromScriptRoots(
 ) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.inputNotes
-      .where("scriptRoot")
-      .anyOf(scriptRoots)
-      .toArray();
-    return await processInputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.inputNotes
+          .where("scriptRoot")
+          .anyOf(scriptRoots)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input notes from script roots");
   }
@@ -139,11 +232,22 @@ export async function getOutputNotesFromDetailsCommitments(
 ) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.outputNotes
-      .where("detailsCommitment")
-      .anyOf(detailsCommitments)
-      .toArray();
-    return await processOutputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.outputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.outputNotes
+          .where("detailsCommitment")
+          .anyOf(detailsCommitments)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processOutputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(
       err,
@@ -155,8 +259,22 @@ export async function getOutputNotesFromDetailsCommitments(
 export async function getOutputNotesFromIds(dbId: string, noteIds: string[]) {
   try {
     const db = getDatabase(dbId);
-    let notes = await db.outputNotes.where("noteId").anyOf(noteIds).toArray();
-    return await processOutputNotes(dbId, notes);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.outputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.outputNotes
+          .where("noteId")
+          .anyOf(noteIds)
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processOutputNotes(notes, scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get output notes from IDs");
   }
@@ -191,7 +309,13 @@ export async function getNoteScript(dbId: string, scriptRoot: string) {
       .where("scriptRoot")
       .equals(scriptRoot)
       .first();
-    return noteScript;
+    if (!noteScript) {
+      return null;
+    }
+    return {
+      noteScriptRoot: noteScript.scriptRoot,
+      serializedNoteScript: uint8ArrayToBase64(noteScript.serializedNoteScript),
+    };
   } catch (err) {
     logWebStoreError(err, "Failed to get note script from root");
   }
@@ -281,35 +405,47 @@ export async function getInputNoteAfter(
       cursorTxOrder != null &&
       cursorDetailsCommitment != null;
 
-    // The consumer leads the index, so every read is one consumer's slice. With a cursor,
-    // `blockStart` is left to the predicate below: the cursor is the tighter lower bound.
-    const lower = hasCursor
-      ? [
-          consumerAccountId,
-          cursorBlockHeight,
-          cursorTxOrder,
-          cursorDetailsCommitment,
-        ]
-      : [consumerAccountId, blockStart ?? Dexie.minKey];
-    const upper =
-      blockEnd != null
-        ? [consumerAccountId, blockEnd, Dexie.maxKey]
-        : [consumerAccountId, Dexie.maxKey];
+    const result = await db.dexie.transaction(
+      "r",
+      [db.inputNotes, db.notesScripts],
+      async () => {
+        // The consumer leads the index, so every read is one consumer's slice. With a cursor,
+        // `blockStart` is left to the predicate below: the cursor is the tighter lower bound.
+        const lower = hasCursor
+          ? [
+              consumerAccountId,
+              cursorBlockHeight,
+              cursorTxOrder,
+              cursorDetailsCommitment,
+            ]
+          : [consumerAccountId, blockStart ?? Dexie.minKey];
+        const upper =
+          blockEnd != null
+            ? [consumerAccountId, blockEnd, Dexie.maxKey]
+            : [consumerAccountId, Dexie.maxKey];
 
-    const note = await db.inputNotes
-      .where(INPUT_NOTE_CONSUMPTION_INDEX)
-      .between(lower, upper, !hasCursor, true)
-      .filter((n: IInputNote) => {
-        if (states.length > 0 && !states.includes(n.stateDiscriminant))
-          return false;
-        if (blockStart != null && n.consumedBlockHeight! < blockStart)
-          return false;
-        return true;
-      })
-      .first();
+        const note = await db.inputNotes
+          .where(INPUT_NOTE_CONSUMPTION_INDEX)
+          .between(lower, upper, !hasCursor, true)
+          .filter((n: IInputNote) => {
+            if (states.length > 0 && !states.includes(n.stateDiscriminant))
+              return false;
+            if (blockStart != null && n.consumedBlockHeight! < blockStart)
+              return false;
+            return true;
+          })
+          .first();
 
-    if (note == null) return [];
-    return await processInputNotes(dbId, [note]);
+        if (note == null) return { notes: [], scripts: [] };
+        const notes = [note];
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processInputNotes(result.notes, result.scripts);
   } catch (err) {
     logWebStoreError(err, "Failed to get input note after cursor");
   }
@@ -364,12 +500,11 @@ export async function upsertOutputNote(
   return db.dexie.transaction("rw", db.outputNotes, db.notesScripts, doWork);
 }
 
-async function processInputNotes(dbId: string, notes: IInputNote[]) {
-  const scripts = await getNoteScriptsBase64(
-    dbId,
-    notes.map((note) => note.scriptRoot)
-  );
-
+function processInputNotes(
+  notes: IInputNote[],
+  scriptRecords: (INotesScript | undefined)[]
+) {
+  const scripts = noteScriptsToBase64(scriptRecords);
   return notes.map((note) => {
     const assetsBase64 = uint8ArrayToBase64(note.assets);
 
@@ -393,12 +528,11 @@ async function processInputNotes(dbId: string, notes: IInputNote[]) {
   });
 }
 
-async function processOutputNotes(dbId: string, notes: IOutputNote[]) {
-  const scripts = await getNoteScriptsBase64(
-    dbId,
-    notes.map((note) => note.scriptRoot)
-  );
-
+function processOutputNotes(
+  notes: IOutputNote[],
+  scriptRecords: (INotesScript | undefined)[]
+) {
+  const scripts = noteScriptsToBase64(scriptRecords);
   return notes.map((note) => {
     const assetsBase64 = uint8ArrayToBase64(note.assets);
 
@@ -424,19 +558,23 @@ async function processOutputNotes(dbId: string, notes: IOutputNote[]) {
   });
 }
 
-// Fetches the scripts for the given roots in one read and returns them base64-encoded, keyed by
-// root. Empty roots are skipped, and roots without a stored script are absent from the map.
-async function getNoteScriptsBase64(
+// Fetches the scripts for the given roots in one read. Empty roots are skipped, and roots without
+// a stored script are absent from the returned records.
+async function getNoteScripts(
   dbId: string,
   roots: (string | undefined)[]
-): Promise<Map<string, string>> {
+): Promise<(INotesScript | undefined)[]> {
   const db = getDatabase(dbId);
   const uniqueRoots = [...new Set(roots.filter((root) => !!root))] as string[];
   if (uniqueRoots.length === 0) {
-    return new Map();
+    return [];
   }
-  const records = await db.notesScripts.bulkGet(uniqueRoots);
+  return db.notesScripts.bulkGet(uniqueRoots);
+}
 
+function noteScriptsToBase64(
+  records: (INotesScript | undefined)[]
+): Map<string, string> {
   return new Map(
     records
       .filter((record) => record !== undefined)

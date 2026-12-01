@@ -145,6 +145,7 @@ function makeWasm(overrides = {}) {
     Note: {
       createP2IDNote: vi.fn().mockReturnValue("p2idNote"),
       withAttachments: vi.fn().mockReturnValue("networkNote"),
+      createClaimNote: vi.fn().mockReturnValue("claimNote"),
     },
     NoteAssets: vi.fn().mockReturnValue("noteAssets"),
     FungibleAsset: vi.fn().mockReturnValue("fungibleAsset"),
@@ -160,6 +161,7 @@ function makeWasm(overrides = {}) {
       all: vi.fn().mockReturnValue("filterAll"),
       uncommitted: vi.fn().mockReturnValue("filterUncommitted"),
       ids: vi.fn().mockReturnValue("filterIds"),
+      query: vi.fn().mockReturnValue("filterQuery"),
     },
     TransactionId: {
       fromHex: vi.fn((hex) => ({ hex, toHex: () => hex })),
@@ -277,6 +279,41 @@ function makeInner(overrides = {}) {
   });
 }
 
+/**
+ * Stands in for a wasm-bindgen `TransactionProver`: `proveTransaction` takes it
+ * by value, so passing it frees the handle and any later use of it fails.
+ */
+class FakeProver {
+  static deserialize(descriptor) {
+    return new FakeProver(descriptor);
+  }
+
+  constructor(descriptor) {
+    this.descriptor = descriptor;
+    this.freed = false;
+  }
+
+  serialize() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    return this.descriptor;
+  }
+
+  free() {
+    this.freed = true;
+  }
+}
+
+/** A `proveTransaction` that consumes its prover the way wasm-bindgen does. */
+function consumingProveTransaction() {
+  return vi.fn(async (_result, prover) => {
+    if (prover) {
+      if (prover.freed) throw new Error("null pointer passed to rust");
+      prover.freed = true;
+    }
+    return "provenTx";
+  });
+}
+
 function makeClient(overrides = {}) {
   return {
     assertNotTerminated: vi.fn(),
@@ -344,7 +381,7 @@ describe("TransactionsResource", () => {
     });
 
     it("uses defaultProver from client when set", async () => {
-      const prover = { prove: vi.fn() };
+      const prover = new FakeProver("remote|https://prover.example");
       const { resource, inner } = makeResource({}, { defaultProver: prover });
       await resource.send({
         account: "0xsender",
@@ -355,8 +392,33 @@ describe("TransactionsResource", () => {
       });
       expect(inner.proveTransaction).toHaveBeenCalledWith(
         expect.anything(),
-        prover
+        expect.objectContaining({ descriptor: prover.descriptor })
       );
+      // The shared default is copied, not handed over to be consumed.
+      expect(inner.proveTransaction.mock.calls[0][1]).not.toBe(prover);
+    });
+
+    it("keeps proving with the default prover across transactions", async () => {
+      const prover = new FakeProver("remote|https://prover.example");
+      const { resource, inner } = makeResource(
+        { proveTransaction: consumingProveTransaction() },
+        { defaultProver: prover }
+      );
+      const send = () =>
+        resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+        });
+      await send();
+      await send();
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      for (const call of inner.proveTransaction.mock.calls) {
+        expect(call[1].descriptor).toBe("remote|https://prover.example");
+      }
+      expect(prover.freed).toBe(false);
     });
 
     it("uses per-call prover over client.defaultProver", async () => {
@@ -375,6 +437,109 @@ describe("TransactionsResource", () => {
         expect.anything(),
         callProver
       );
+    });
+
+    it("copies defaultProver when passed explicitly as opts.prover", async () => {
+      const prover = new FakeProver("remote|https://prover.example");
+      const { resource, inner } = makeResource(
+        { proveTransaction: consumingProveTransaction() },
+        { defaultProver: prover }
+      );
+      await resource.send({
+        account: "0xsender",
+        to: "0xrecipient",
+        token: "0xfaucet",
+        type: "public",
+        amount: 100,
+        prover,
+      });
+      expect(prover.freed).toBe(false);
+      await resource.send({
+        account: "0xsender",
+        to: "0xrecipient",
+        token: "0xfaucet",
+        type: "public",
+        amount: 100,
+      });
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      expect(prover.freed).toBe(false);
+    });
+
+    it("passes defaultProver directly without copying in worker mode", async () => {
+      const prover = new FakeProver("remote|https://prover.example");
+      const deserializeSpy = vi.spyOn(FakeProver, "deserialize");
+      try {
+        const { resource, inner } = makeResource(
+          { worker: {} },
+          { defaultProver: prover }
+        );
+        await resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+        });
+        await resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+          prover,
+        });
+        expect(deserializeSpy).not.toHaveBeenCalled();
+        expect(inner.proveTransaction).toHaveBeenNthCalledWith(
+          1,
+          expect.anything(),
+          prover
+        );
+        expect(inner.proveTransaction).toHaveBeenNthCalledWith(
+          2,
+          expect.anything(),
+          prover
+        );
+        expect(prover.freed).toBe(false);
+      } finally {
+        deserializeSpy.mockRestore();
+      }
+    });
+
+    it("frees internal copy on pre-consumption rejection without freeing defaultProver or caller prover", async () => {
+      const defaultProver = new FakeProver("remote|https://prover.example");
+      const failBeforeConsume = vi
+        .fn()
+        .mockRejectedValue(new Error("worker init failed"));
+      const { resource, inner } = makeResource(
+        { proveTransaction: failBeforeConsume },
+        { defaultProver }
+      );
+      await expect(
+        resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+        })
+      ).rejects.toThrow("worker init failed");
+      const copied = inner.proveTransaction.mock.calls[0][1];
+      expect(copied).not.toBe(defaultProver);
+      expect(copied.freed).toBe(true);
+      expect(defaultProver.freed).toBe(false);
+
+      const callProver = new FakeProver("remote|https://custom.example");
+      await expect(
+        resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+          prover: callProver,
+        })
+      ).rejects.toThrow("worker init failed");
+      expect(callProver.freed).toBe(false);
     });
   });
 
@@ -908,30 +1073,63 @@ describe("TransactionsResource", () => {
     const RECIPIENT =
       "0x1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30";
 
-    it("builds an xReserve burn request and submits", async () => {
-      const { resource, inner } = makeResource();
-      const result = await resource.withdrawUsdcx({
-        account: "0xsender",
-        token: "0xfaucet",
-        amount: 250,
-        destinationDomain: 6,
-        destinationRecipient: RECIPIENT,
-      });
+    it.each([0, 6, 4294967295])(
+      "builds and submits an xReserve burn request for destination domain %s",
+      async (destinationDomain) => {
+        const { resource, inner } = makeResource();
+        const result = await resource.withdrawUsdcx({
+          account: "0xsender",
+          token: "0xfaucet",
+          amount: 250,
+          destinationDomain,
+          destinationRecipient: RECIPIENT,
+        });
 
-      // Pin the argument order: a sender/faucet swap burns from the wrong side.
-      expect(inner.newXReserveBurnTransactionRequest).toHaveBeenCalledWith(
-        expect.objectContaining({ hex: "0xsender" }),
-        expect.objectContaining({ hex: "0xfaucet" }),
-        250n,
-        6,
-        Uint8Array.from(
-          RECIPIENT.slice(2)
-            .match(/../g)
-            .map((byte) => parseInt(byte, 16))
-        )
+        // Pin the argument order: a sender/faucet swap burns from the wrong side.
+        expect(inner.newXReserveBurnTransactionRequest).toHaveBeenCalledWith(
+          expect.objectContaining({ hex: "0xsender" }),
+          expect.objectContaining({ hex: "0xfaucet" }),
+          250n,
+          destinationDomain,
+          Uint8Array.from(
+            RECIPIENT.slice(2)
+              .match(/../g)
+              .map((byte) => parseInt(byte, 16))
+          )
+        );
+        expect(inner.executeTransaction).toHaveBeenCalled();
+        expect(result.txId).toBeDefined();
+      }
+    );
+
+    it.each([
+      ["missing", undefined],
+      ["null", null],
+      ["a string", "6"],
+      ["a bigint", 6n],
+      ["NaN", NaN],
+      ["infinite", Infinity],
+      ["fractional", 1.5],
+      ["negative", -1],
+      ["above u32", 4294967296],
+    ])("rejects a destinationDomain that is %s", async (_label, domain) => {
+      const { resource, inner, wasm } = makeResource();
+      inner.newXReserveBurnTransactionRequest.mockRejectedValue(
+        new Error("Withdrawal request builder reached")
       );
-      expect(inner.executeTransaction).toHaveBeenCalled();
-      expect(result.txId).toBeDefined();
+      await expect(
+        resource.withdrawUsdcx({
+          account: "0xsender",
+          token: "0xfaucet",
+          amount: 250,
+          destinationDomain: domain,
+          destinationRecipient: RECIPIENT,
+        })
+      ).rejects.toThrow(
+        /destinationDomain must be an integer from 0 to 4294967295/
+      );
+      expect(wasm.AccountId.fromHex).not.toHaveBeenCalled();
+      expect(inner.newXReserveBurnTransactionRequest).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -999,6 +1197,84 @@ describe("TransactionsResource", () => {
       expect(documented).toBeDefined();
       expect(documented).toMatch(/^"0x[0-9a-fA-F]{64}"$/);
     });
+  });
+
+  describe("claimAggLayerDeposit", () => {
+    const claimOpts = (overrides = {}) => ({
+      account: "0xsender",
+      bridgeAccount: "0xbridge",
+      proof: "proofData",
+      leaf: "leafData",
+      scale: 10,
+      ...overrides,
+    });
+
+    it("submits the CLAIM note as the sender with the bridge declared", async () => {
+      const { resource, inner, wasm } = makeResource();
+      const result = await resource.claimAggLayerDeposit(claimOpts());
+
+      // Pin the argument order: a bridge/sender swap targets the wrong account.
+      expect(wasm.Note.createClaimNote).toHaveBeenCalledWith(
+        "proofData",
+        "leafData",
+        10,
+        expect.objectContaining({ hex: "0xbridge" }),
+        expect.objectContaining({ hex: "0xsender" })
+      );
+      const [executing] = inner.feeAwareTransactionRequestBuilder.mock.calls[0];
+      expect(executing.hex).toBe("0xsender");
+      const [outputs] = lastBuilder.withOwnOutputNotes.mock.calls[0];
+      expect(outputs._items).toEqual(["claimNote"]);
+      const [declared] = lastBuilder.withForeignAccounts.mock.calls[0];
+      expect(declared.pushed).toHaveLength(1);
+      expect(wasm.ForeignAccount.public.mock.calls[0][0].hex).toBe("0xbridge");
+      expect(inner.executeTransaction.mock.calls[0][0].hex).toBe("0xsender");
+      // The built request, not the builder, is what gets submitted.
+      expect(inner.executeTransaction.mock.calls[0][1]).toBe("txRequest");
+      expect(result.note).toBe("claimNote");
+      expect(result.txId).toBeDefined();
+      expect(result.result).toBeDefined();
+    });
+
+    it("waits for confirmation when waitForConfirmation=true", async () => {
+      const { resource } = makeResource();
+      let confirmed = false;
+      const waitFor = vi.spyOn(resource, "waitFor").mockImplementation(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => {
+              confirmed = true;
+              resolve();
+            }, 0)
+          )
+      );
+      const result = await resource.claimAggLayerDeposit(
+        claimOpts({ waitForConfirmation: true, timeout: 5000 })
+      );
+      expect(waitFor).toHaveBeenCalledWith(result.txId.toHex(), {
+        timeout: 5000,
+      });
+      // A call that does not await the confirmation resolves first.
+      expect(confirmed).toBe(true);
+    });
+
+    it.each([
+      ["fractional", 1.5],
+      ["negative", -1],
+      ["above 18", 19],
+      ["NaN", NaN],
+      ["a string", "10"],
+    ])(
+      "rejects a scale that is %s before any WASM call",
+      async (_label, scale) => {
+        const { resource, wasm } = makeResource();
+        await expect(
+          resource.claimAggLayerDeposit(claimOpts({ scale }))
+        ).rejects.toThrow(/scale must be an integer from 0 to 18/);
+        expect(wasm.AccountId.fromHex).not.toHaveBeenCalled();
+        expect(wasm.Note.createClaimNote).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe("consume", () => {
@@ -1760,6 +2036,7 @@ describe("TransactionsResource", () => {
       "mint",
       "bridge",
       "withdrawUsdcx",
+      "claimAggLayerDeposit",
       "consume",
       "consumeAll",
       "swap",
@@ -1805,11 +2082,13 @@ describe("TransactionsResource", () => {
         "submitBatch",
         // Never execute a transaction against a reference block, so there is
         // no tip for an ignored anchor to silently fall back to: executeProgram
-        // runs a program, submitProven submits an already-proven result, and
+        // runs a program, submitProven submits an already-proven result,
+        // retryProvenBatch resends a proven batch without executing, and
         // list and waitFor do not execute anything. None takes an options bag
         // an anchor could hide in, except waitFor, whose opts is a timeout.
         "executeProgram",
         "submitProven",
+        "retryProvenBatch",
         "list",
         "waitFor",
         // Receives the request directly and has no options bag.
@@ -2034,14 +2313,43 @@ describe("TransactionsResource", () => {
     });
 
     it("prove falls back to client.defaultProver when set", async () => {
-      const defaultProver = { prove: vi.fn() };
+      const defaultProver = new FakeProver("local");
       const { resource, inner } = makeResource({}, { defaultProver });
       const executed = await resource.executeRequest("0xaccHex", {});
       await executed.prove();
       expect(inner.proveTransaction).toHaveBeenCalledWith(
         inner._txResult,
-        defaultProver
+        expect.objectContaining({ descriptor: "local" })
       );
+    });
+
+    it("prove can use the default prover again after it was consumed once", async () => {
+      const defaultProver = new FakeProver("local");
+      const { resource, inner } = makeResource(
+        { proveTransaction: consumingProveTransaction() },
+        { defaultProver }
+      );
+      const first = await resource.executeRequest("0xaccHex", {});
+      await first.prove();
+      const second = await resource.executeRequest("0xaccHex", {});
+      await expect(second.prove()).resolves.toBeDefined();
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      expect(inner.proveTransaction.mock.calls[1][1].descriptor).toBe("local");
+    });
+
+    it("prove copies defaultProver when passed explicitly as opts.prover", async () => {
+      const defaultProver = new FakeProver("local");
+      const { resource, inner } = makeResource(
+        { proveTransaction: consumingProveTransaction() },
+        { defaultProver }
+      );
+      const first = await resource.executeRequest("0xaccHex", {});
+      await first.prove({ prover: defaultProver });
+      expect(defaultProver.freed).toBe(false);
+      const second = await resource.executeRequest("0xaccHex", {});
+      await expect(second.prove()).resolves.toBeDefined();
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      expect(defaultProver.freed).toBe(false);
     });
 
     it("submit forwards proof + result and exposes the block height", async () => {
@@ -2128,6 +2436,37 @@ describe("TransactionsResource", () => {
       expect(update).toBe("storeUpdate");
     });
 
+    it("retryProvenBatch resends a submission without calling submitNewTransactionBatch", async () => {
+      const submission = {
+        transactionCount: () => 2,
+        transactionIds: () => [
+          { toHex: () => "0xaaa" },
+          { toHex: () => "0xbbb" },
+        ],
+      };
+      const { resource, inner } = makeResource({
+        retryProvenBatch: vi.fn().mockResolvedValue(88),
+        submitNewTransactionBatch: vi.fn(),
+        proveTransaction: vi.fn(),
+      });
+      const result = await resource.retryProvenBatch(submission);
+      expect(result).toEqual({ blockNumber: 88 });
+      expect(inner.retryProvenBatch).toHaveBeenCalledTimes(1);
+      expect(inner.retryProvenBatch).toHaveBeenCalledWith(submission);
+      expect(inner.submitNewTransactionBatch).not.toHaveBeenCalled();
+      expect(inner.proveTransaction).not.toHaveBeenCalled();
+    });
+
+    it("retryProvenBatch accepts a worker submissionId handle", async () => {
+      const { resource, inner } = makeResource({
+        retryProvenBatch: vi.fn().mockResolvedValue(91),
+      });
+      await resource.retryProvenBatch({ submissionId: "7" });
+      expect(inner.retryProvenBatch).toHaveBeenCalledWith({
+        submissionId: "7",
+      });
+    });
+
     it("the staged chain drives the same pipeline submit() runs, one liveness check per stage", async () => {
       const { resource, inner, client } = makeResource({
         submitProvenTransaction: vi.fn().mockResolvedValue(77),
@@ -2165,6 +2504,97 @@ describe("TransactionsResource", () => {
       await resource.list({ ids: ["0xid1", "0xid2"] });
       expect(wasm.TransactionId.fromHex).toHaveBeenCalledTimes(2);
       expect(wasm.TransactionFilter.ids).toHaveBeenCalled();
+    });
+
+    it("queries by account, status and limit", async () => {
+      const { resource, inner, wasm } = makeResource();
+      inner.getTransactions.mockResolvedValue(["tx1"]);
+      const result = await resource.list({
+        account: "0xaccHex",
+        status: "committed",
+        limit: 20,
+      });
+      expect(wasm.TransactionFilter.query).toHaveBeenCalledWith(
+        "0xaccHex",
+        "committed",
+        20
+      );
+      expect(inner.getTransactions).toHaveBeenCalledWith("filterQuery");
+      expect(result).toEqual(["tx1"]);
+    });
+
+    it("leaves an omitted criterion to match every transaction", async () => {
+      const { resource, wasm } = makeResource();
+      await resource.list({ limit: 3 });
+      expect(wasm.TransactionFilter.query).toHaveBeenCalledWith(
+        undefined,
+        undefined,
+        3
+      );
+    });
+
+    it("reads status 'uncommitted' with a limit as pending", async () => {
+      const { resource, wasm } = makeResource();
+      await resource.list({ status: "uncommitted", limit: 1 });
+      expect(wasm.TransactionFilter.query).toHaveBeenCalledWith(
+        undefined,
+        "pending",
+        1
+      );
+      expect(wasm.TransactionFilter.uncommitted).not.toHaveBeenCalled();
+    });
+
+    it("rejects a query that mixes ids with account, status or limit", async () => {
+      const { resource, wasm } = makeResource();
+      await expect(resource.list({ ids: ["0xid1"], limit: 1 })).rejects.toThrow(
+        /ids cannot be combined/
+      );
+      expect(wasm.TransactionFilter.query).not.toHaveBeenCalled();
+    });
+
+    it.each([0, -1, 1.5, "3", null, 2 ** 32])(
+      "rejects limit %j",
+      async (limit) => {
+        const { resource } = makeResource();
+        await expect(resource.list({ limit })).rejects.toThrow(
+          "Transaction query limit must be a positive integer"
+        );
+      }
+    );
+
+    it.each([
+      { limit: 1 },
+      { account: "0xaccHex" },
+      { status: "committed" },
+      { status: "pending" },
+      { status: "discarded" },
+    ])("rejects expiredBefore next to %j", async (bounded) => {
+      const { resource, wasm } = makeResource();
+      await expect(
+        resource.list({ ...bounded, expiredBefore: 100 })
+      ).rejects.toThrow(/expiredBefore.*removed/);
+      expect(wasm.TransactionFilter.query).not.toHaveBeenCalled();
+    });
+
+    it("keeps status uncommitted ahead of expiredBefore with a limit", async () => {
+      const { resource, wasm } = makeResource();
+      await resource.list({
+        status: "uncommitted",
+        limit: 1,
+        expiredBefore: 100,
+      });
+      expect(wasm.TransactionFilter.query).toHaveBeenCalledWith(
+        undefined,
+        "pending",
+        1
+      );
+    });
+
+    it("rejects an unknown status next to a bounding criterion", async () => {
+      const { resource } = makeResource();
+      await expect(
+        resource.list({ status: "bogus", limit: 1 })
+      ).rejects.toThrow("Unknown transaction status: bogus");
     });
 
     it("falls back to filter.all() for unknown query shape", async () => {

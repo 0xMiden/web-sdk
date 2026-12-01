@@ -21,8 +21,7 @@ impl WebClient {
         note_id: String,
         export_format: NoteExportFormat,
     ) -> Result<NoteFile, JsErr> {
-        let mut guard = self.get_mut_inner().await;
-        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        let client = self.get_read_client()?;
         let note_id = NoteId::from_raw(Word::try_from(note_id).map_err(|err| {
             js_error_with_context(err, "error exporting note file: failed to parse input note id")
         })?);
@@ -47,8 +46,7 @@ impl WebClient {
     #[js_export(js_name = "exportAccountFile")]
     pub async fn export_account_file(&self, account_id: AccountId) -> Result<AccountFile, JsErr> {
         let keystore = self.get_keystore().await?;
-        let mut guard = self.get_mut_inner().await;
-        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        let client = self.get_read_client()?;
         let account = client
             .get_account(account_id.into())
             .await
@@ -79,17 +77,20 @@ impl WebClient {
 /// Exports the entire contents of an `IndexedDB` store as a JSON string.
 ///
 /// Use together with [`import_store`].
+///
+/// **Deprecated.** Create the client with the right `storeName` and manage store instances, or
+/// export only the state you need through the typed APIs (`accounts.export`, `notes.export`).
 #[cfg(feature = "browser")]
 #[wasm_bindgen(js_name = "exportStore")]
 pub async fn export_store(store_name: &str) -> Result<JsValue, JsValue> {
     let store = idxdb_store::IdxdbStore::new(store_name.into())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to open store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to open store: {err:?}")))?;
 
     let json_string = store
         .export_store()
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to export store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to export store: {err:?}")))?;
 
     Ok(JsValue::from_str(&json_string))
 }

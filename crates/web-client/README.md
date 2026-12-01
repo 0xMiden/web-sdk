@@ -485,6 +485,10 @@ console.log(`Balance: ${balance}`); // 900n
 client.terminate();
 ```
 
+### Transaction cycle counts
+
+`ExecutedTransaction.measurements()` reports the VM cycles of each execution phase (`prologue`, `notesProcessing`, `noteExecution`, `txScriptProcessing`, `epilogue`, `authProcedure` and `totalCycles`). See the [transactions guide](https://docs.miden.xyz/builder/tools/clients/web-client/) for details.
+
 ### Stateless RPC queries and submission
 
 Use `RpcClient` when your application keeps its own state or submits
@@ -600,6 +604,18 @@ A contract also needs a raw 32-byte `seed` and `auth`. `auth` is an
 anyone can call and that stores no key. Omitting `auth` is rejected and does
 not default to NoAuth. `"none"` is only valid on a contract; wallet and faucet
 `auth` stays `AuthScheme.Falcon` or `AuthScheme.ECDSA`.
+
+A component, transaction script or note script can also come from a compiled
+package (`.masp`) instead of MASM source: pass `package` (a `Package` or its
+serialized bytes) in place of `code`, for example
+`client.compile.component({ package: bytes, slots })`, then pass the result to
+`accounts.create({ components })` as usual. `compile.txScript` and
+`compile.noteScript` take `{ package }` the same way. `namespace` and
+`libraries` apply to source only, and a package must be the right kind for what
+you build. A component built from a package always gets the fixed metadata name
+`"custom"`, whatever name the package declares, and `supportAllTypes` still
+defaults to `true`. The `Package` you pass stays usable afterward.
+
 The legacy selectors `0`, `1` and `"NonFungibleFaucet"` are still read as
 faucet types (non-fungible faucets are not supported yet and are rejected);
 `0` and `1` are also `AccountType.Private` / `AccountType.Public`, so never pass
@@ -608,6 +624,14 @@ a visibility value as `type`. `create()` throws a `TypeError` for any other
 faucet type, for `components` on a faucet, and for a faucet missing `symbol`,
 `decimals` or `maxSupply`, so a missed migration fails instead of creating a
 wallet.
+
+`client.contracts.deploy({ components, seed?, auth?, storage? })` is
+`accounts.create` for a contract with the missing inputs filled in: a random
+32-byte `seed` and a freshly generated Falcon `AuthSecretKey` (stored with the
+account) when you omit them, and `"public"` storage unless you pass `storage`.
+It resolves to `{ account, seed, auth }`, the values it used, and shares
+`accounts.create`'s validation. It throws a `TypeError` without `components`
+rather than creating a wallet.
 
 ### Create a New Wallet
 
@@ -653,6 +677,29 @@ await client.transactions.consumeAll({ account: wallet });
 ```
 
 `register` fails with code `ACCOUNT_ALREADY_ALLOWED` for an account the node already allows, keeping the code, and a submission that would create an unregistered account fails with `ACCOUNT_NOT_ALLOWLISTED`. `accounts.isInvitationCodeValid` answers `false` for an unknown or registered code, and `true` when the node does not enforce an allowlist. `RpcClient.registerAccount`, `RpcClient.isAccountAllowed` and `RpcClient.isInvitationCodeValid` expose the node endpoints directly for flows that hold no account state. See [the allowlist guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/allowlist.md) for the full flow.
+
+### Fund from a Development Faucet
+
+On testnet and devnet, request the native fee asset and consume it so a fresh
+wallet can pay its first transaction fee:
+
+```typescript
+const client = await MidenClient.createTestnet();
+const wallet = await client.accounts.create();
+
+// Full flow: faucet → wait for note → consume → wait for confirmation
+const { noteId, transactionId, balance } =
+  await client.accounts.fundAccount(wallet);
+
+// Or request only and resume later:
+const receipt = await client.accounts.requestFundingNote(wallet);
+```
+
+Defaults use `https://faucet-api.testnet.miden.io` /
+`https://faucet-api.devnet.miden.io` from the RPC endpoint. Other networks need
+`faucetUrl`. The mint request is never retried: after a failure that retains a
+`noteId`, resume that note instead of calling the faucet again. See
+[the funding guide](https://github.com/0xMiden/web-sdk/blob/next/docs/external/src/web-client/library/funding.md).
 
 ### Create a Faucet
 
@@ -713,6 +760,7 @@ const result = await client.transactions.consumeAll({ account: wallet });
 console.log(`Consumed ${result.consumed} notes, ${result.remaining} remaining`);
 
 // `remaining === 0` therefore means "no payment consumable now", not "no notes".
+// Filter by nullifier; see the notes guide.
 // To see block-locked notes and other scripts too, with their unlock block:
 const walletId = wallet.id().toString();
 const all = await client.notes.listConsumable({ account: wallet });
@@ -736,17 +784,10 @@ for (const record of all) {
 
 ### Browser Storage and Note Recovery
 
-Browser clients can set `beforeNoteAcquisition` to retain private note files
-before import writes and before the note transport cursor advances. Each call
-receives up to 2 MiB of serialized notes and has 30 seconds to acknowledge
-them. A timeout or rejection prevents the import; a retry can repeat a batch
-that was already acknowledged. The callback must not re-enter the client or
-its store. Node.js rejects this option.
-
 The browser-only `indexedDb` option accepts `durability` (`"default"`,
 `"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
 kind and error name without database names, messages or note data. Node.js
-rejects this option too.
+rejects this option.
 
 Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
 scan. `limit` is an integer from 1 to 256; pass the previous page's last
@@ -952,7 +993,14 @@ await client.sync();
 const txs = await client.transactions.list();
 ```
 
-One more failure mode worth handling: the node can accept a batch and the local store update still fail, which surfaces as a rejected promise whose message contains `batch was accepted at block N but building store updates failed` (or `applying to the store failed`). The node has taken the batch in that case, so retrying would submit it twice; sync instead.
+Two failure modes worth handling after a batch submit:
+
+1. The node can accept a batch and the local store update still fail (`code: "ApplyTransactionAfterSubmitFailed"`, or a message containing `batch was accepted at block N but building store updates failed` / `applying to the store failed`). Do not submit again; sync instead.
+2. The submission can come back without a definite outcome (`code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"` with `submission` in browser in-thread and Node.js builds, or `submissionId` under a Web Worker, plus `transactionIds`). Resend with `client.transactions.retryProvenBatch(error.submission ?? { submissionId: error.submissionId })` without calling `batch` / `submitBatch` again. After a successful retry, confirm with `waitFor` / `list` for those ids. A conflict on retry usually means the original attempt landed, but a rejected retry records nothing locally and a sync does not insert the missing records, so look the ids up on the node, not in the local store.
+
+### MASM assertion diagnostics
+
+When browser transaction execution fails on a VM assertion, the error can carry a `masm` diagnostic alongside its existing message. The diagnostic includes `errorCode` as a decimal string and may include `assertionMessage` and a source `file` URI with a byte `span` (`start` inclusive, `end` exclusive). This works in-thread and through the Web Worker. Production builds can strip assertion text and source locations from protocol and standard scripts. Node.js keeps its existing error message.
 
 ### Manual Transaction Lifecycle
 
@@ -1006,6 +1054,13 @@ await client.submitNewTransaction(sender, register);
 ```
 
 `buildAccountCodeUpgrade(code)` finalizes a request that upgrades the executing account to `code`. The account needs the `UpgradeManager` component with `AuthControlled` authority, and `code` must keep the storage layout. It replaces any custom script and script argument, and fails when own output notes or an expiration delta are set. `withAccountCodeUpgrade(code)` only places the code in the advice map, and `request.accountCodeUpgrade()` returns it.
+
+`extendMerkleStore(nodes)` adds Merkle tree nodes to the store the transaction executes with, so its scripts can read Merkle paths through them. Each `InnerNodeInfo(value, left, right)` is stored as given: `value` must be the Poseidon2 merge of `left` and `right`, and it is not checked. `request.merkleStoreInnerNodes()` returns the added nodes, without the empty-subtree nodes every store starts with.
+
+```typescript
+const nodes = new InnerNodeInfoArray([new InnerNodeInfo(value, left, right)]);
+const request = new TransactionRequestBuilder().extendMerkleStore(nodes).build();
+```
 
 ### Paying Transaction Fees
 
@@ -1112,13 +1167,29 @@ if (received.commitment().toHex() !== proposed.blockCommitment().toHex()) {
 }
 ```
 
-Before signing, inspect what the transaction actually does — `summary.accountDelta()`, `summary.inputNotes()`, `summary.outputNotes()`, and `summary.expirationDelta()` for how long the authorization stays live (`0` means no expiration was set, not that it has already expired) — and confirm it matches what you agreed to. For storage, `summary.accountDelta().storage()` names each changed slot: `valueSlots()` gives a value slot's `slotName`, `operation` and final `value`, and `mapSlots()` gives a map slot's `slotName`, `operation` and changed `entries()` (`key`, `value`), so a change to a multisig's signer set or threshold is visible before you sign. `ChainAnchor` enforces only that its header and partial blockchain are consistent with each other, which is computable over an invented chain; fetch the header for `anchor.blockNum()` with `RpcClient.getBlockHeaderByNumber` and compare commitments to confirm the block is real.
+Before signing, inspect what the transaction actually does — `summary.accountDelta()`, `summary.inputNotes()`, `summary.outputNotes()`, and `summary.expirationDelta()` for how long the authorization stays live (`0` means no expiration was set, not that it has already expired) — and confirm it matches what you agreed to. For storage, `summary.accountDelta().storage()` names each changed slot: `valueSlots()` gives a value slot's `slotName`, `operation` and final `value`, and `mapSlots()` gives a map slot's `slotName`, `operation` and changed `entries()` (`key`, `value`), so a change to a multisig's signer set or threshold is visible before you sign. `ChainAnchor` enforces only that its header and partial blockchain are consistent with each other, which is computable over an invented chain; fetch the header for `anchor.blockNum()` with `RpcClient.getBlockHeaderByNumber` and compare commitments to confirm the block is real (a `MidenClient` reads it with `client.chain.getBlockHeader(anchor.blockNum())`).
 
 An anchor pins the **reference block and chain data only**. Account state and authenticated input-note records still come from each participant's own local store, so every party must also agree on the account state. If the account moved in a way that changes the transaction's effects, the re-derived summary will not match even though the anchor is correct - the most common reason a co-signing flow fails.
 
 A match, however, does not prove the two parties agree on account state. The summary binds the account *delta*, not the state it applies to, so divergence that leaves the delta and note sets unchanged — an unrelated nonce bump, assets arriving, or a change to a multisig's signer set or threshold — yields an identical commitment and passes verification. Signatures gathered under one threshold stay valid after it is lowered. Check the state you care about directly.
 
 See [the transactions guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/transactions.md#chain-anchored-execution) for the full flow.
+
+### MASM Failure Codes
+
+MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`, and a
+transaction program that fails in the VM (for example a failing `assert`) rejects with
+`code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM diagnostic.
+Node.js errors prefix the message with `"<CODE>: "` instead of setting `code`.
+
+```ts
+try {
+  await client.transactions.execute({ account, script });
+} catch (e) {
+  if (e.code === "TRANSACTION_EXECUTION_FAILED") showScriptFailure(e.message);
+  else throw e;
+}
+```
 
 ### Foreign Accounts
 
@@ -1236,7 +1307,17 @@ const leaf = new ClaimLeafData(
 const note = Note.createClaimNote(proof, leaf, 10, bridgeAccountId, senderId);
 ```
 
-A scale above 18, or a scaled amount above the maximum fungible amount, throws. Submit the note as an own output note of a transaction, for example through `feeAwareTransactionRequestBuilder(sender)` and `withOwnOutputNotes`. It is a network note targeting the bridge account, so the transaction must also declare that account with `withForeignAccounts`, as for any network note.
+A scale above 18, or a scaled amount above the maximum fungible amount, throws. Submit it with `client.transactions.claimAggLayerDeposit(...)`, which builds the same note, sends it as an own output note of the sender and declares the bridge account as a foreign account, as for any network note. It returns `{ txId, note, result }`. A `scale` that is not an integer from 0 to 18 throws before any WASM call.
+
+```typescript
+const { txId, note } = await client.transactions.claimAggLayerDeposit({
+  account: wallet, // sender, the executing account
+  bridgeAccount: bridgeAccountId, // public bridge; consumes the note and mints the deposit
+  proof,
+  leaf,
+  scale: 10, // the faucet's decimal scale
+});
+```
 
 ### Withdraw USDCx (Circle xReserve)
 
@@ -1251,6 +1332,8 @@ await client.transactions.withdrawUsdcx({
   destinationRecipient: "0x0000000000000000000000001111111111111111111111111111111111111111" // 32 bytes
 });
 ```
+
+`destinationDomain` must be an integer from 0 to 4294967295, inclusive.
 
 The lower-level builders are `Note.createXReserveBurnNote(...)` and `client.newXReserveBurnTransactionRequest(...)`, which take the recipient as a 32-byte `Uint8Array`.
 
@@ -1339,6 +1422,47 @@ client.endpoint(); // "https://rpc.devnet.miden.io"
 
 const rpc = new RpcClient(new Endpoint(client.endpoint()!));
 const header = await rpc.getBlockHeaderByNumber(100, false);
+
+// A MidenClient reads the same header, and an MMR proof, through client.chain:
+const sameHeader = await client.chain.getBlockHeader(100);
+const { header: proven, mmrProof } = await client.chain.getBlockHeaderWithProof(100);
+for (const wrapper of [header, sameHeader, proven, mmrProof]) wrapper.free();
+
+// Which block consumed each nullifier (null when none did), by full nullifier:
+const heights = await client.chain.getNullifierCommitHeights([nullifierHex]);
+// RpcClient.getNullifierCommitHeights(words, blockFrom) is the standalone form
+// and returns NullifierUpdates for the consumed ones. Free headers, proofs and
+// updates yourself; passed Words are consumed on the browser entries.
+```
+
+### Check the Node's Health
+
+`client.checkHealth()` asks the node for its status and never rejects for a node problem: it resolves to `{ reachable: true, version, chainTip, genesisCommitment?, blockProducer? }`, where `blockProducer` carries the block producer's `version`, `status`, `chainTip` and `mempoolStats` (`unbatchedTransactions`, `proposedBatches`, `provenBatches`), or to `{ reachable: false, error }`. A mock client reports unreachable. The request runs outside the client's call queue, so it answers during a sync. `client.monitorHealth({ intervalMs, onChange })` checks every `intervalMs` (at most 2147483647) after the previous check settles, calls `onChange` with the first result and then only when reachability or the block producer's `status` changes, and returns a function that stops it; `terminate()` stops it too. `RpcClient.getStatus()` returns the same status as a `RpcStatusInfo` and rejects when the node cannot be reached.
+
+```typescript
+const health = await client.checkHealth();
+if (!health.reachable) console.warn(health.error);
+
+const stop = client.monitorHealth({
+  intervalMs: 15_000,
+  onChange: (health) => setOnline(health.reachable),
+});
+stop();
+```
+
+### Check the Node's Health
+
+`client.checkHealth()` asks the node for its status and never rejects for a node problem: it resolves to `{ reachable: true, version, chainTip, genesisCommitment?, blockProducer? }`, where `blockProducer` carries the block producer's `version`, `status`, `chainTip` and `mempoolStats` (`unbatchedTransactions`, `proposedBatches`, `provenBatches`), or to `{ reachable: false, error }`. A mock client reports unreachable. The request runs outside the client's call queue, so it answers during a sync. `client.monitorHealth({ intervalMs, onChange })` checks every `intervalMs` (at most 2147483647) after the previous check settles, calls `onChange` with the first result and then only when reachability or the block producer's `status` changes, and returns a function that stops it; `terminate()` stops it too. `RpcClient.getStatus()` returns the same status as a `RpcStatusInfo` and rejects when the node cannot be reached.
+
+```typescript
+const health = await client.checkHealth();
+if (!health.reachable) console.warn(health.error);
+
+const stop = client.monitorHealth({
+  intervalMs: 15_000,
+  onChange: (health) => setOnline(health.reachable),
+});
+stop();
 ```
 
 ### Verify a signBytes signature

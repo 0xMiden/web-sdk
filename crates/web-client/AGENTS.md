@@ -62,11 +62,29 @@ It rejects with "the network's protocol configuration is not known yet" until
 the first sync stores the configuration; a mock client is seeded with its
 chain's.
 
+On testnet and devnet, `accounts.requestFundingNote(account, options?)` and
+`accounts.fundAccount(account, options?)` request the native fee asset from the
+public faucet. `requestFundingNote` returns the faucet receipt
+`{ noteId, transactionId, faucetId, amount }`; `fundAccount` also waits for the
+public P2ID note, consumes it, and returns `{ noteId, transactionId, balance }`.
+Defaults come from the RPC endpoint;
+other networks need `faucetUrl`. The mint request is never retried: after a
+failure that retains a `noteId`, resume that note instead of calling the faucet
+again. See `docs/external/src/web-client/library/funding.md`.
+
 State is split across resources rather than living on the client:
-`accounts`, `transactions`, `notes`, `tags`, `settings`, `keystore`, `compile`
-and `pswap`. Client-level methods cover the lifecycle around them - `sync`,
+`accounts`, `transactions`, `notes`, `tags`, `chain`, `settings`, `keystore`, `compile`,
+`pswap` and `contracts`. Client-level methods cover the lifecycle around them - `sync`,
 `syncChain`, `syncNoteTransport`, `getSyncHeight`, `waitForIdle` and
 `terminate`.
+
+`client.checkHealth()` resolves to `{ reachable: true, version, chainTip,
+genesisCommitment?, blockProducer? }` or `{ reachable: false, error }` and never
+rejects for a node problem, so do not wrap it in `try`.
+`client.monitorHealth({ intervalMs, onChange })` (`intervalMs` at most
+2147483647) calls `onChange` with the first
+result and then only when reachability or the block producer's `status` changes,
+and returns `stop()`; `terminate()` stops it as well.
 
 For an application that manages its own state, construct `RpcClient` directly:
 
@@ -116,6 +134,11 @@ serialization requirements.
 
 ## Rules that are easy to get wrong
 
+When a browser transaction fails on a VM assertion, inspect the optional
+`error.masm` before matching message text. Its `errorCode` is a decimal string.
+Assertion text and source locations can be absent, including after production
+debug info stripping.
+
 **Invitation checks do not reserve codes.** Use
 `client.accounts.isInvitationCodeValid(code)` to check whether a non-empty
 code can register an account. It returns `false` for unknown or used codes,
@@ -146,6 +169,26 @@ local apply fails, so `apply` and the single-transaction `transactions.*` helper
 `transactionId`, `submissionHeight` and the original error as `cause`. A batch whose
 local update fails after the node accepted it rejects with the same `code` and the
 accepted block in its message, without those fields. Do not submit it again.
+`ApplyTransactionAfterSubmitFailed` fields are browser builds only: Node.js errors
+only prefix the message with the code.
+A batch whose admission is indeterminate rejects with
+`code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"`, `transactionIds`, and nothing recorded
+locally, plus `submission` (browser in-thread and Node.js) or `submissionId`
+(browser Web Worker); resend it
+with `transactions.retryProvenBatch(error.submission ?? { submissionId: error.submissionId })`
+and never re-run `batch` / `submitBatch`. A rejected retry records nothing and a
+sync does not insert the records, so look the ids up on the node.
+
+MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`;
+a transaction program that fails in the VM (a failing `assert`) rejects with
+`code: "TRANSACTION_EXECUTION_FAILED"`, the VM diagnostic in the message. Same
+Node.js prefix rule as above.
+
+**Submitting never registers network scripts.** Scripts a request declares
+through `withExpectedNtxScripts` are not registered by any submit path; submit
+`newRegisterNoteScriptsTransactionRequest` first. Nodes added with
+`extendMerkleStore` are stored as given, so each `InnerNodeInfo` value must
+already be the Poseidon2 merge of its children.
 
 **Amounts are always `BigInt`.** Passing a `number` either throws at the WASM
 boundary or silently loses precision above 2^53. Convert at the edges of your
@@ -174,6 +217,17 @@ not default to NoAuth. `"none"` is only valid on a contract; wallet and faucet
 `type` rather than creating a wallet. The legacy `0` / `1` are still faucet
 selectors and equal `AccountType.Private` / `Public`, so never pass a visibility
 value as `type`.
+
+A component, transaction script or note script can also come from a compiled
+package (`.masp`) instead of MASM source: pass `package` (a `Package` or its
+serialized bytes) in place of `code`, for example
+`client.compile.component({ package: bytes, slots })`, then pass the result to
+`accounts.create({ components })` as usual. `compile.txScript` and
+`compile.noteScript` take `{ package }` the same way. `namespace` and
+`libraries` apply to source only, and a package must be the right kind for what
+you build. A component built from a package always gets the fixed metadata name
+`"custom"`, whatever name the package declares, and `supportAllTypes` still
+defaults to `true`. The `Package` you pass stays usable afterward.
 
 ## Read non-fungible assets
 
@@ -252,17 +306,10 @@ decoded.intoNote();
 
 ## Browser storage and note recovery
 
-Browser clients can set `beforeNoteAcquisition` to retain private note files
-before import writes and before the note transport cursor advances. Each call
-receives up to 2 MiB of serialized notes and has 30 seconds to acknowledge
-them. A timeout or rejection prevents the import; a retry can repeat a batch
-that was already acknowledged. The callback must not re-enter the client or
-its store. Node.js rejects this option.
-
 The browser-only `indexedDb` option accepts `durability` (`"default"`,
 `"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
 kind and error name without database names, messages or note data. Node.js
-rejects this option too.
+rejects this option.
 
 Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
 scan. `limit` is an integer from 1 to 256; pass the previous page's last

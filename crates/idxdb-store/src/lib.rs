@@ -115,22 +115,20 @@ pub struct IdxdbStore {
 
 impl IdxdbStore {
     pub async fn new(database_name: String) -> Result<IdxdbStore, JsValue> {
-        Self::new_with_options(database_name, JsValue::UNDEFINED).await
+        Self::new_with_options(database_name, None).await
     }
 
     pub async fn new_with_options(
         database_name: String,
-        options: JsValue,
+        options: Option<JsValue>,
     ) -> Result<IdxdbStore, JsValue> {
         // Built before the open: once the open counts this store as a holder, only `Drop`
         // releases it, so nothing after the open may fail.
-        let smt_forest = AccountForest::new()
-            .map_err(|e| JsValue::from_str(&format!("Failed to create SMT forest: {e:?}")))?;
+        let smt_forest = AccountForest::new().map_err(|e| {
+            JsValue::from(JsError::new(&format!("Failed to create SMT forest: {e:?}")))
+        })?;
 
-        let storage_holder = if options.is_undefined() {
-            JsFuture::from(open_database(&database_name, CLIENT_VERSION)).await?;
-            None
-        } else {
+        let storage_holder = if let Some(options) = options {
             let holder =
                 JsFuture::from(open_database_with_options(&database_name, CLIENT_VERSION, options))
                     .await?;
@@ -139,6 +137,9 @@ impl IdxdbStore {
                     .as_string()
                     .ok_or_else(|| JsValue::from_str("Invalid IndexedDB holder"))?,
             )
+        } else {
+            JsFuture::from(open_database(&database_name, CLIENT_VERSION)).await?;
+            None
         };
 
         Ok(IdxdbStore {
@@ -360,10 +361,7 @@ impl Store for IdxdbStore {
         &self,
         account_id: AccountId,
     ) -> Result<Option<AccountCode>, StoreError> {
-        let Some((header, _)) = self.get_account_header(account_id).await? else {
-            return Ok(None);
-        };
-        Ok(Some(self.get_account_code(header.code_commitment()).await?))
+        self.get_account_code_for_account(account_id).await
     }
 
     async fn get_minimal_partial_account(

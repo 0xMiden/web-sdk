@@ -2,16 +2,21 @@ import { AccountsResource } from "./resources/accounts.js";
 import { TransactionsResource } from "./resources/transactions.js";
 import { NotesResource } from "./resources/notes.js";
 import { TagsResource } from "./resources/tags.js";
+import { ChainResource } from "./resources/chain.js";
 import { SettingsResource } from "./resources/settings.js";
 import { CompilerResource } from "./resources/compiler.js";
 import { KeystoreResource } from "./resources/keystore.js";
 import { PswapResource } from "./resources/pswap.js";
+import { ContractsResource } from "./resources/contracts.js";
 import {
   hashSeed,
   resolveAccountRef,
   validateNoteTransportRetryOptions,
 } from "./utils.js";
 import { validateCallbackTimeoutMs } from "./callbackBridge.js";
+
+// The longest delay setTimeout can hold; a larger one fires at once.
+const MAX_TIMER_MS = 2147483647;
 
 /**
  * MidenClient wraps the existing proxy-wrapped WebClient with a resource-based API.
@@ -31,6 +36,9 @@ export class MidenClient {
   #terminated = false;
   #defaultProver = null;
   #isMock = false;
+  #healthRpc = null;
+  #healthRpcUsers = 0;
+  #healthMonitors = new Set();
 
   constructor(inner, getWasm, defaultProver) {
     this.#inner = inner;
@@ -41,10 +49,12 @@ export class MidenClient {
     this.transactions = new TransactionsResource(inner, getWasm, this);
     this.notes = new NotesResource(inner, getWasm, this);
     this.tags = new TagsResource(inner, getWasm, this);
+    this.chain = new ChainResource(getWasm, this, (fn) => this.#withRpc(fn));
     this.settings = new SettingsResource(inner, getWasm, this);
     this.compile = new CompilerResource(inner, getWasm, this);
     this.keystore = new KeystoreResource(inner, this);
     this.pswap = new PswapResource(inner, getWasm, this);
+    this.contracts = new ContractsResource(getWasm, this);
   }
 
   /**
@@ -77,9 +87,10 @@ export class MidenClient {
    * Re-entrancy: `fn` receives a trusted handle on the client, and only
    * calls made through that handle run inline in the slot `fn` holds;
    * queueing them would deadlock behind `fn` itself. Use the handle, not
-   * another reference to the client, inside `fn`: a call through any
+   * another reference to the client, inside `fn`: a queued call through any
    * other reference queues behind `fn` and never settles while `fn`
-   * awaits it. Calls through the handle run inline, so await them one at a
+   * awaits it. Local reads take no turn, so they run from any reference.
+   * Calls through the handle run inline, so await them one at a
    * time. Once `fn` settles, calls through a kept handle queue like any
    * other.
    *
@@ -467,7 +478,15 @@ export class MidenClient {
    */
   terminate() {
     this.#terminated = true;
-    this.#inner.terminate?.();
+    for (const stop of this.#healthMonitors) stop();
+    this.#releaseHealthRpc();
+    const defaultProver = this.#defaultProver;
+    this.#defaultProver = null;
+    try {
+      this.#inner.terminate?.();
+    } finally {
+      defaultProver?.free?.();
+    }
   }
 
   /** Terminates the client without waiting for the release; see `terminate()`. */
@@ -543,6 +562,145 @@ export class MidenClient {
   endpoint() {
     this.assertNotTerminated();
     return this.#inner.endpoint();
+  }
+
+  /**
+   * Asks the node for its status. Never rejects for a node problem: an
+   * unreachable node, a failed request or a mock client (which has no node)
+   * resolve to `{ reachable: false, error }`. Runs outside the client's call
+   * queue, so it answers while a sync is in flight.
+   *
+   * @returns {Promise<HealthStatus>} The node's health.
+   */
+  async checkHealth() {
+    this.assertNotTerminated();
+    return await this.#probeHealth();
+  }
+
+  /**
+   * Checks the node's health now and then every `intervalMs` after the
+   * previous check settles, and calls `onChange` with the first result and
+   * then whenever reachability or the block producer status changes.
+   * `terminate()` stops it too.
+   *
+   * @param {{ intervalMs: number, onChange: (status: HealthStatus) => void }} options
+   *   `intervalMs` is at most 2147483647, the longest delay a timer can hold.
+   * @returns {() => void} Stops the monitor.
+   */
+  monitorHealth({ intervalMs, onChange } = {}) {
+    this.assertNotTerminated();
+    if (
+      !(
+        Number.isFinite(intervalMs) &&
+        intervalMs > 0 &&
+        intervalMs <= MAX_TIMER_MS
+      )
+    ) {
+      throw new TypeError(
+        `monitorHealth: intervalMs must be a positive number no greater than ${MAX_TIMER_MS}`
+      );
+    }
+    if (typeof onChange !== "function") {
+      throw new TypeError("monitorHealth: onChange must be a function");
+    }
+    let stopped = false;
+    let timer;
+    let lastState;
+    const stop = () => {
+      stopped = true;
+      clearTimeout(timer);
+      this.#healthMonitors.delete(stop);
+    };
+    const tick = async () => {
+      const status = await this.#probeHealth();
+      if (stopped) return;
+      const state = status.reachable
+        ? `up:${status.blockProducer?.status ?? ""}`
+        : "down";
+      if (state !== lastState) {
+        lastState = state;
+        try {
+          onChange(status);
+        } catch (error) {
+          console.error("monitorHealth: onChange threw", error);
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, intervalMs);
+    };
+    this.#healthMonitors.add(stop);
+    tick();
+    return stop;
+  }
+
+  // Frees the cached RPC client once no probe is using it.
+  #releaseHealthRpc() {
+    if (this.#healthRpcUsers > 0 || !this.#healthRpc) return;
+    this.#healthRpc.free?.();
+    this.#healthRpc = null;
+  }
+
+  // Runs `fn` with the cached RPC client, creating it on first use, and keeps it alive until
+  // `fn` settles even if the client is terminated meanwhile.
+  async #withRpc(fn) {
+    let held = false;
+    try {
+      if (!this.#healthRpc) {
+        const endpoint = this.#inner.endpoint();
+        if (!endpoint) throw new Error("A mock client is connected to no node");
+        const wasm = await this.#getWasm();
+        if (this.#terminated) throw new Error("Client terminated");
+        this.#healthRpc ??= new wasm.RpcClient(new wasm.Endpoint(endpoint));
+      }
+      held = true;
+      this.#healthRpcUsers++;
+      return await fn(this.#healthRpc);
+    } finally {
+      if (held) {
+        this.#healthRpcUsers--;
+        if (this.#terminated) this.#releaseHealthRpc();
+      }
+    }
+  }
+
+  async #probeHealth() {
+    try {
+      return await this.#withRpc(async (rpc) => {
+        const status = await rpc.getStatus();
+        const producer = status.blockProducer;
+        const mempool = producer?.mempoolStats;
+        const genesis = status.genesisCommitment;
+        try {
+          return {
+            reachable: true,
+            version: status.version,
+            chainTip: status.chainTip,
+            ...(genesis && { genesisCommitment: genesis.toHex() }),
+            ...(producer && {
+              blockProducer: {
+                version: producer.version,
+                status: producer.status,
+                chainTip: producer.chainTip,
+                ...(mempool && {
+                  mempoolStats: {
+                    unbatchedTransactions: Number(
+                      mempool.unbatchedTransactions
+                    ),
+                    proposedBatches: Number(mempool.proposedBatches),
+                    provenBatches: Number(mempool.provenBatches),
+                  },
+                }),
+              },
+            }),
+          };
+        } finally {
+          for (const wrapper of [mempool, genesis, producer, status]) {
+            wrapper?.free?.();
+          }
+        }
+      });
+    } catch (error) {
+      return { reachable: false, error: error?.message ?? String(error) };
+    }
   }
 
   /**

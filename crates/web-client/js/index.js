@@ -1,4 +1,4 @@
-import loadWasm from "./wasm.js";
+import loadWasm, { resolveWasmUrl } from "./wasm.js";
 import { CallbackType, MethodName, WorkerAction } from "./constants.js";
 import {
   coalesceRun,
@@ -9,7 +9,6 @@ import {
 } from "./syncLock.js";
 import {
   appendAuthError,
-  DEFAULT_CALLBACK_TIMEOUT_MS,
   serializeCallbackError,
   validateCallbackTimeoutMs,
 } from "./callbackBridge.js";
@@ -178,22 +177,22 @@ const WRITE_METHODS = new Set([
   "withFeeAwareAuth",
 ]);
 
-const READ_METHODS = new Set([
+// Safe local read methods backed by `read_client` (or cached read-only
+// metadata) on `WebClient`. They read committed store state without touching
+// `inner`, network RPC, VM execution, or the user `getKey` callback (which
+// clears the auth-error state a concurrent transaction reads), so `createClientProxy` runs them
+// directly via `_runLocalRead` instead of queuing behind `_wasmCallChain`.
+const LOCAL_READ_METHODS = new Set([
   "accountReader",
   "createCodeBuilder",
-  "exportAccountFile",
-  "getAccountAuthByPubKeyCommitment",
-  "getAccountByKeyCommitment",
   "exportNoteFile",
-  "exportStore",
+  "feeFaucetId",
   "getAccount",
+  "getAccountByKeyCommitment",
   "getAccountCode",
   "getAccountStorage",
   "getAccountVault",
   "getAccounts",
-  "getConsumableNotes",
-  "getNoteConsumability",
-  "getNoteConsumabilityForAccount",
   "getInputNote",
   "getInputNotes",
   "getInputNotesPage",
@@ -206,55 +205,37 @@ const READ_METHODS = new Set([
   "getSetting",
   "getSyncHeight",
   "getTransactions",
-  "isAccountAllowed",
-  "isInvitationCodeValid",
   "listSettingKeys",
   "listTags",
-  "executeProgram",
-  "feeFaucetId",
   "protocolConfig",
   "storeIdentifier",
   "trackedAccountWitnesses",
 ]);
 
+const READ_METHODS = new Set([
+  "executeProgram",
+  "exportAccountFile",
+  "exportStore",
+  "getAccountAuthByPubKeyCommitment",
+  "getConsumableNotes",
+  "getNoteConsumability",
+  "getNoteConsumabilityForAccount",
+  "isAccountAllowed",
+  "isInvitationCodeValid",
+]);
+
 const MOCK_STORE_NAME = "mock_client_db";
 
-// SYNC_METHODS is consumed by `createClientProxy`; WRITE_METHODS and
-// READ_METHODS exist solely for the CI lint check
+// SYNC_METHODS and LOCAL_READ_METHODS are consumed by `createClientProxy`;
+// WRITE_METHODS and READ_METHODS exist solely for the CI lint check
 // (scripts/check-method-classification.js); suppress unused-variable
 // warnings for those two.
 void WRITE_METHODS;
 void READ_METHODS;
 
 function clientStorageOptions(options) {
-  const retainNotes = options?.beforeNoteAcquisition;
   const indexedDb = options?.indexedDb;
-  if (retainNotes !== undefined && typeof retainNotes !== "function") {
-    throw new TypeError("beforeNoteAcquisition must be a function");
-  }
-  const beforeNoteAcquisition =
-    retainNotes &&
-    async function (batch) {
-      let timeout;
-      try {
-        const deadline = new Promise((_, reject) => {
-          timeout = setTimeout(() => {
-            reject(new Error("Note retention callback timed out"));
-          }, DEFAULT_CALLBACK_TIMEOUT_MS);
-        });
-        await Promise.race([
-          deadline,
-          Reflect.apply(retainNotes, this, [batch]),
-        ]);
-      } finally {
-        clearTimeout(timeout);
-      }
-    };
-  if (indexedDb === undefined) {
-    return beforeNoteAcquisition === undefined
-      ? undefined
-      : { beforeNoteAcquisition };
-  }
+  if (indexedDb === undefined) return undefined;
   if (!indexedDb || typeof indexedDb !== "object" || Array.isArray(indexedDb)) {
     throw new TypeError("indexedDb must be an options object");
   }
@@ -268,7 +249,7 @@ function clientStorageOptions(options) {
   if (onFailure !== undefined && typeof onFailure !== "function") {
     throw new TypeError("indexedDb.onFailure must be a function");
   }
-  return { beforeNoteAcquisition, indexedDb: { durability, onFailure } };
+  return { durability, onFailure };
 }
 
 const storageErrorKinds = new Map([
@@ -278,6 +259,44 @@ const storageErrorKinds = new Map([
   ["InvalidStateError", "unavailable"],
   ["MissingAPIError", "unavailable"],
 ]);
+
+function wrapObservedCall(fn, opName, observeSensitive, gate) {
+  // Opt-in twice over: with no op name or nobody listening, `fn` runs
+  // directly and no timing work is done at all.
+  if (opName === undefined || !hasObserver()) {
+    return fn;
+  }
+  return async () => {
+    // The deadline already reported this call. The skipped turn still runs,
+    // with no clock and no second observation.
+    if (gate?.emitted) {
+      return fn();
+    }
+    const startedAt = performance.now();
+    try {
+      const value = await fn();
+      emitObservation({
+        op: opName,
+        outcome: "ok",
+        durationMs: performance.now() - startedAt,
+      });
+      return value;
+    } catch (error) {
+      // Built only when the channel is on, and left off the observation
+      // entirely otherwise — not as `undefined`, not as an empty object. A
+      // consumer branching on `"sensitive" in observation` has to be able to
+      // tell "not enabled" from "enabled but nothing to report".
+      const sensitive = observationSensitive(observeSensitive, error);
+      emitObservation({
+        op: opName,
+        outcome: "error",
+        durationMs: performance.now() - startedAt,
+        ...(sensitive !== undefined ? { sensitive } : {}),
+      });
+      throw error;
+    }
+  };
+}
 
 const buildTypedArraysExport = (exportObject) => {
   return Object.entries(exportObject).reduce(
@@ -478,11 +497,11 @@ function createClientProxy(instance) {
         const value = live[prop];
         if (typeof value === "function") {
           // SYNC_METHODS are safe to bind raw (synchronous in JS, or
-          // documented exceptions). Everything else holds the WASM
-          // client's internal RefCell across its awaits, so it MUST join
-          // `_serializeWasmCall` — an unserialized fallback overlapping
-          // any in-flight call panics with "RefCell already borrowed"
-          // and poisons the instance for every later call.
+          // documented exceptions). LOCAL_READ_METHODS read committed state via
+          // the read-only client handle without holding `inner`'s RefCell and
+          // run off `_wasmCallChain` via `_runLocalRead`. Everything else holds
+          // the WASM client's internal RefCell or serializes store mutations, so
+          // it MUST join `_serializeWasmCall`.
           if (typeof prop === "string" && SYNC_METHODS.has(prop)) {
             return (...args) => {
               const result = value.apply(live, args);
@@ -490,6 +509,15 @@ function createClientProxy(instance) {
                 target._trackRawWasmCall(result);
               }
               return result;
+            };
+          }
+          if (typeof prop === "string" && LOCAL_READ_METHODS.has(prop)) {
+            return (...args) => {
+              const call = () => value.apply(target.wasmWebClient, args);
+              if (typeof target._runLocalRead === "function") {
+                return receiver._runLocalRead(call, prop);
+              }
+              return target._serializeWasmCall(call, prop);
             };
           }
           return (...args) =>
@@ -745,7 +773,7 @@ class WebClient {
         }
 
         if (data.action === WorkerAction.INDEXED_DB_FAILURE) {
-          const callback = this._storageOptions?.indexedDb?.onFailure;
+          const callback = this._storageOptions?.onFailure;
           const { phase, kind, errorName } = data.failure ?? {};
           if (
             callback &&
@@ -765,25 +793,24 @@ class WebClient {
 
         if (data.action === WorkerAction.EXECUTE_CALLBACK) {
           const { callbackType, args, requestId } = data;
-          const noteRetention =
-            callbackType === CallbackType.BEFORE_NOTE_ACQUISITION;
           try {
             const callbackMapping = {
               [CallbackType.GET_KEY]: this.getKeyCb,
               [CallbackType.INSERT_KEY]: this.insertKeyCb,
               [CallbackType.SIGN]: this.signCb,
-              [CallbackType.BEFORE_NOTE_ACQUISITION]:
-                this._storageOptions?.beforeNoteAcquisition,
             };
             if (!callbackMapping[callbackType]) {
               throw new Error(`Callback ${callbackType} not available`);
             }
             const callbackFunction = callbackMapping[callbackType];
-            const result = await callbackFunction.apply(this, args);
+            let result = callbackFunction.apply(this, args);
+            if (result instanceof Promise) {
+              result = await result;
+            }
 
-            this.worker?.postMessage({
+            this.worker.postMessage({
               callbackOk: true,
-              callbackResult: noteRetention ? undefined : result,
+              callbackResult: result,
               callbackRequestId: requestId,
             });
           } catch (error) {
@@ -793,15 +820,13 @@ class WebClient {
             // error, including when causes cycle or properties are unreadable.
             const reply = {
               callbackOk: false,
-              callbackError: noteRetention
-                ? { message: "Note retention was refused" }
-                : serializeCallbackError(error, callbackType),
+              callbackError: serializeCallbackError(error, callbackType),
               callbackRequestId: requestId,
             };
             try {
-              this.worker?.postMessage(reply);
+              this.worker.postMessage(reply);
             } catch {
-              this.worker?.postMessage({
+              this.worker.postMessage({
                 callbackOk: false,
                 callbackError: {
                   message: `${callbackType} callback threw an unreadable value`,
@@ -857,8 +882,13 @@ class WebClient {
         this._failWorker("the worker sent a message that could not be read");
       });
 
-      // Once the worker script has loaded, initialize the worker.
-      this.loaded.then(() => this.initializeWorker());
+      // Once the worker script has loaded, initialize the worker. Classic
+      // init is async (resolves the WASM URL on this thread first — #286).
+      this.loaded.then(() => {
+        Promise.resolve(this.initializeWorker()).catch((error) => {
+          this.readyRejecter(error);
+        });
+      });
     } else {
       console.log(
         this.useWorker
@@ -947,45 +977,7 @@ class WebClient {
     if (this._terminated && !trusted) {
       return Promise.reject(new Error("WebClient terminated"));
     }
-    // Opt-in twice over: with no op name or nobody listening, `fn` is
-    // enqueued exactly as before and no timing work is done at all.
-    const observed = opName !== undefined && hasObserver();
-    const wrapped = observed
-      ? async () => {
-          // The deadline already reported this call. The skipped turn still
-          // runs, with no clock and no second observation.
-          if (gate?.emitted) {
-            return fn();
-          }
-          const startedAt = performance.now();
-          try {
-            const value = await fn();
-            emitObservation({
-              op: opName,
-              outcome: "ok",
-              durationMs: performance.now() - startedAt,
-            });
-            return value;
-          } catch (error) {
-            // Built only when the channel is on, and left off the
-            // observation entirely otherwise — not as `undefined`, not as an
-            // empty object. A consumer branching on
-            // `"sensitive" in observation` has to be able to tell "not
-            // enabled" from "enabled but nothing to report".
-            const sensitive = observationSensitive(
-              this._observeSensitive,
-              error
-            );
-            emitObservation({
-              op: opName,
-              outcome: "error",
-              durationMs: performance.now() - startedAt,
-              ...(sensitive !== undefined ? { sensitive } : {}),
-            });
-            throw error;
-          }
-        }
-      : fn;
+    const wrapped = wrapObservedCall(fn, opName, this._observeSensitive, gate);
 
     if (trusted) {
       return Promise.resolve().then(wrapped);
@@ -993,6 +985,30 @@ class WebClient {
     this._queuedCalls += 1;
     const result = this._wasmCallChain.catch(() => {}).then(wrapped);
     this._wasmCallChain = result.catch(() => {});
+    return result;
+  }
+
+  /**
+   * Run a safe local read off `_wasmCallChain` so reads of committed state
+   * complete while sync or proving holds the serialized chain.
+   *
+   * Still enforces `terminate()` (allowing reads through an in-flight
+   * `_withInnerWebClient` handle), emits observability events under `opName`, and
+   * registers the returned promise with `_trackRawWasmCall` so `_freeWasmClient`
+   * waits for all in-flight reads to settle before freeing WASM memory.
+   *
+   * @param {() => Promise<any>} fn - The local read call.
+   * @param {string} [opName] - Operation name to observe this call under.
+   * @returns {Promise<any>} The result of fn.
+   * @private
+   */
+  _runLocalRead(fn, opName) {
+    if (this._terminated && this[TRUSTED_CALLS] !== true) {
+      return Promise.reject(new Error("WebClient terminated"));
+    }
+    const wrapped = wrapObservedCall(fn, opName, this._observeSensitive);
+    const result = Promise.resolve().then(wrapped);
+    this._trackRawWasmCall?.(result);
     return result;
   }
 
@@ -1185,7 +1201,7 @@ class WebClient {
   // TODO: This will soon conflict with some changes in main.
   // More context here:
   // https://github.com/0xMiden/miden-client/pull/1645?notification_referrer_id=NT_kwHOA1yg7NoAJVJlcG9zaXRvcnk7NjU5MzQzNzAyO0lzc3VlOzM3OTY4OTU1Nzk&notifications_query=is%3Aunread#discussion_r2696075480
-  initializeWorker() {
+  async initializeWorker() {
     // Pass `numThreads` to the worker so it can call `wasm.initThreadPool(n)`
     // inside its OWN WASM instance — the SDK worker's instance is separate
     // from the main thread's, and rayon's global pool is per-instance.
@@ -1202,14 +1218,18 @@ class WebClient {
         numThreads = navigator.hardwareConcurrency;
       }
     } catch {}
-    const indexedDb = this._storageOptions?.indexedDb;
-    const storageArgs = this._storageOptions
+    // Classic worker: resolve the hashed WASM URL here. The classic build
+    // rewrites import.meta.url → self.location.href inside the worker, so the
+    // worker cannot trace the bundler's emitted asset itself (#286).
+    let wasmUrl;
+    if (WebClient._shouldUseClassicWorker()) {
+      wasmUrl = await resolveWasmUrl();
+    }
+    const indexedDb = this._storageOptions;
+    const storageArgs = indexedDb
       ? [
           {
-            beforeNoteAcquisition: Boolean(
-              this._storageOptions.beforeNoteAcquisition
-            ),
-            indexedDb: indexedDb && {
+            indexedDb: {
               durability: indexedDb.durability,
               notify: Boolean(indexedDb.onFailure),
             },
@@ -1232,6 +1252,7 @@ class WebClient {
         this._noteTransportMaxRetries,
         this._noteTransportRetryIntervalMs,
         this._callbackTimeoutMs,
+        wasmUrl,
         ...storageArgs,
       ],
     });
@@ -1590,10 +1611,10 @@ class WebClient {
   ) {
     return this._createAccount("newFaucet", (wasm) => {
       const authScheme = resolveAuthScheme(authSchemeId, wasm);
-      // The wasm newFaucet refuses this before its own pre-sync, with a bare
-      // string rather than an Error; this rejects with the same value.
+      // The wasm newFaucet refuses this before its own pre-sync with an Error;
+      // this rejects with the same message before taking the store lock.
       if (nonFungible === true) {
-        throw "Non-fungible faucets are not supported yet";
+        throw new Error("Non-fungible faucets are not supported yet");
       }
       return [
         storageMode,
@@ -1711,6 +1732,45 @@ class WebClient {
       assertBatchItems(items, wasm.BatchItem);
       return await this._dispatchBatch(items);
     }, MethodName.SUBMIT_NEW_TRANSACTION_BATCH);
+  }
+
+  /**
+   * Resubmits an already-proven batch after an indeterminate admission response.
+   *
+   * Pass the `submission` from a batch failure with
+   * `code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"` (browser in-thread), or
+   * `{ submissionId }` / the `submissionId` string from a worker-backed
+   * failure. Does not re-execute or re-prove. Returns the node's chain tip on
+   * acceptance.
+   *
+   * @param {object|string} submission - ProvenBatchSubmission handle, or a
+   *   worker `submissionId` / `{ submissionId }` from the unknown-outcome error.
+   * @returns {Promise<number>}
+   */
+  async retryProvenBatch(submission) {
+    return this._serializeWasmCall(async () => {
+      if (this.worker) {
+        const submissionId =
+          typeof submission === "string"
+            ? submission
+            : submission?.submissionId;
+        if (!submissionId) {
+          throw new Error(
+            "retryProvenBatch under a worker needs submission.submissionId from the BATCH_SUBMISSION_OUTCOME_UNKNOWN error"
+          );
+        }
+        return await this.callMethodWithWorker(
+          MethodName.RETRY_PROVEN_BATCH,
+          String(submissionId)
+        );
+      }
+      const wasmWebClient = await this.getWasmWebClient();
+      const handle =
+        submission?.submission !== undefined
+          ? submission.submission
+          : submission;
+      return await wasmWebClient.retryProvenBatch(handle);
+    }, MethodName.RETRY_PROVEN_BATCH);
   }
 
   /**
@@ -2273,7 +2333,16 @@ class MockWebClient extends WebClient {
       }
     } catch {}
     this.mockChainReady.then(
-      ([serializedMockChain, serializedMockNoteTransportNode]) => {
+      async ([serializedMockChain, serializedMockNoteTransportNode]) => {
+        let wasmUrl;
+        if (WebClient._shouldUseClassicWorker()) {
+          try {
+            wasmUrl = await resolveWasmUrl();
+          } catch (error) {
+            this.readyRejecter(error);
+            return;
+          }
+        }
         this.worker.postMessage({
           action: WorkerAction.INIT_MOCK,
           args: [
@@ -2283,6 +2352,7 @@ class MockWebClient extends WebClient {
             serializedMockChain,
             serializedMockNoteTransportNode,
             this.storeName,
+            wasmUrl,
           ],
         });
       }

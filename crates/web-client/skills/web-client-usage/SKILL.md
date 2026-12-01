@@ -1,6 +1,6 @@
 ---
 name: web-client-usage
-description: Conventions for writing JavaScript/TypeScript code that uses the Miden web SDK (`@miden-sdk/miden-sdk`). Use when building apps on Miden, writing integration tests, or calling MidenClient or RpcClient methods - covers initialization, the resource-based API (accounts, transactions, notes, tags, settings, compile, keystore, pswap), stateless RPC queries and submission, sync ordering, type conversions, transaction flows, fees, batching, named storage slots, custom contracts, foreign accounts, private note transport, mock-chain testing, observability, and pitfalls.
+description: Conventions for writing JavaScript/TypeScript code that uses the Miden web SDK (`@miden-sdk/miden-sdk`). Use when building apps on Miden, writing integration tests, or calling MidenClient or RpcClient methods - covers initialization, the resource-based API (accounts, transactions, notes, tags, chain, settings, compile, keystore, pswap, contracts), stateless RPC queries and submission, sync ordering, type conversions, transaction flows, fees, batching, named storage slots, custom contracts, foreign accounts, private note transport, mock-chain testing, observability, and pitfalls.
 ---
 
 # Web SDK Usage Patterns
@@ -22,9 +22,11 @@ The SDK exposes a top-level `MidenClient` whose state is split across typed
 | Resource             | What it covers                                                                                                                                                                 |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `client.accounts`    | Wallets, faucets, custom contracts, listing, import/export, addresses                                                                                                          |
-| `client.transactions` | `send` / `mint` / `bridge` / `withdrawUsdcx` / `consume` / `consumeAll` / `swap` / `pswapCreate` / `pswapConsume` / `pswapCancel` / `createNetworkNote` / `execute` / `executeProgram` / `batch` / `submitBatch` / `preview` / `captureAnchor` / `executeRequest` / `submit` / `submitProven` / `list` / `waitFor` |
+| `client.contracts`   | `deploy`: a contract from compiled components with a generated seed and auth                                                                                                   |
+| `client.transactions` | `send` / `mint` / `bridge` / `withdrawUsdcx` / `claimAggLayerDeposit` / `consume` / `consumeAll` / `swap` / `pswapCreate` / `pswapConsume` / `pswapCancel` / `createNetworkNote` / `execute` / `executeProgram` / `batch` / `submitBatch` / `retryProvenBatch` / `preview` / `captureAnchor` / `executeRequest` / `submit` / `submitProven` / `list` / `waitFor` |
 | `client.notes`       | Listing, fetching, importing/exporting, private-note transport                                                                                                                 |
 | `client.tags`        | Note-tag subscriptions                                                                                                                                                         |
+| `client.chain`       | Block headers with MMR proofs and nullifier commit heights, read from the node                                                                                                 |
 | `client.settings`    | Persistent client settings                                                                                                                                                     |
 | `client.compile`     | Compiling MASM into account components, tx scripts, note scripts                                                                                                               |
 | `client.keystore`    | Inserting / fetching / removing secret keys                                                                                                                                    |
@@ -43,12 +45,13 @@ const summary = await client._withInnerWebClient(async (inner) => {
 });
 ```
 
-The call chain serializes the callback against every other caller: an SDK
+The call chain serializes the callback against every other queued call: such a
 call that an unrelated task makes during one of `fn`'s `await`s queues behind
-`fn`. `inner` is a trusted handle, and only calls made through it run inline in
+`fn`. Local reads (`getAccounts`, `getInputNotes`, `getTransactions`,
+`getSyncHeight` and the like) take no turn, so they run without waiting. `inner` is a trusted handle, and only calls made through it run inline in
 the slot `fn` holds - that is what stops `fn` deadlocking against itself. So
-inside `fn`, call the SDK only through `inner`: a call through `client` or any
-other reference queues behind `fn` and never settles while `fn` awaits it.
+inside `fn`, call the SDK only through `inner`: a queued call through `client` or
+any other reference queues behind `fn` and never settles while `fn` awaits it.
 Calls through `inner` run inline, so await them one at a time. The raw-bound
 accessors (`lastAuthError()`, the `keystore` getter, and on mock clients
 `proveBlock()` and `serializeMock*()`) never queue, so do not call them from
@@ -238,6 +241,19 @@ lives every other open of its store throws. `terminate()` releases the store.
 `"https://rpc.testnet.miden.io"` when `rpcUrl` was omitted; a `createMock()`
 client returns `undefined`. Build a standalone `RpcClient` against the same node
 with `new RpcClient(new Endpoint(client.endpoint()!))`.
+
+`await client.checkHealth()` reports the node's health without throwing:
+`{ reachable: true, version, chainTip, genesisCommitment?, blockProducer? }`,
+where `blockProducer` has `version`, `status`, `chainTip` and `mempoolStats`
+(`unbatchedTransactions`, `proposedBatches`, `provenBatches`, as numbers), or
+`{ reachable: false, error }` for an unreachable node or a mock client. It does
+not queue behind a sync. For a connection indicator use
+`const stop = client.monitorHealth({ intervalMs, onChange })` (`intervalMs` at most 2147483647): checks never
+overlap, `onChange` fires for the first result and then only when reachability
+or the block producer's `status` changes (not on every new chain tip), and
+`stop()` or `terminate()` ends it. `rpc.getStatus()` on a standalone
+`RpcClient` returns the raw `RpcStatusInfo` and rejects when the node is
+unreachable.
 
 `noteTransportMaxRetries` (an integer from 0 to 10, default 3) and
 `noteTransportRetryIntervalMs` (0 to 60000, default 250, doubling for each
@@ -590,17 +606,10 @@ decoded.intoNote();
 
 ## Browser Storage and Note Recovery
 
-Browser clients can set `beforeNoteAcquisition` to retain private note files
-before import writes and before the note transport cursor advances. Each call
-receives up to 2 MiB of serialized notes and has 30 seconds to acknowledge
-them. A timeout or rejection prevents the import; a retry can repeat a batch
-that was already acknowledged. The callback must not re-enter the client or
-its store. Node.js rejects this option.
-
 The browser-only `indexedDb` option accepts `durability` (`"default"`,
 `"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
 kind and error name without database names, messages or note data. Node.js
-rejects this option too.
+rejects this option.
 
 Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
 scan. `limit` is an integer from 1 to 256; pass the previous page's last
@@ -756,11 +765,27 @@ const noAuthContract = await client.accounts.create({
 });
 ```
 
+`client.contracts.deploy({ components })` does the same without the boilerplate:
+it generates the `seed` and a Falcon `auth` key when omitted, keeps
+`accounts.create`'s `public` storage default, and resolves to
+`{ account, seed, auth }`. It throws without `components`.
+
 `compile.component` only turns exports marked `@account_procedure` or
 `@auth_script` into account procedures. A component with none logs a
 `[miden-sdk]` console warning but is still returned, because a storage-only
 component is legitimate beside one that has procedures; nothing can call into
 it on its own.
+
+A component, transaction script or note script can also come from a compiled
+package (`.masp`) instead of MASM source: pass `package` (a `Package` or its
+serialized bytes) in place of `code`, for example
+`client.compile.component({ package: bytes, slots })`, then pass the result to
+`accounts.create({ components })` as usual. `compile.txScript` and
+`compile.noteScript` take `{ package }` the same way. `namespace` and
+`libraries` apply to source only, and a package must be the right kind for what
+you build. A component built from a package always gets the fixed metadata name
+`"custom"`, whatever name the package declares, and `supportAllTypes` still
+defaults to `true`. The `Package` you pass stays usable afterward.
 
 A contract is whatever `accounts.create()` call carries `components` - the
 string forms `type: "MutableContract"` / `"ImmutableContract"` also route to a
@@ -904,6 +929,11 @@ builder - do not reach for one.
 The transactions API is option-bag-based and accepts any account ref
 (`Account`, `AccountHeader`, hex string, `AccountId`).
 
+Browser transaction assertion errors can carry `error.masm` with a decimal
+`errorCode` string, optional `assertionMessage`, and an optional source `file`
+URI with `span: { start, end }` byte offsets. Worker errors carry the same fields.
+Handle missing fields because production builds can strip text and locations.
+
 ### Send
 
 ```typescript
@@ -1004,7 +1034,17 @@ const leaf = new ClaimLeafData(
 const note = Note.createClaimNote(proof, leaf, 10, bridgeAccountId, senderId);
 ```
 
-A scale above 18, or a scaled amount above the maximum fungible amount, throws. Submit the note as an own output note of a transaction, for example through `feeAwareTransactionRequestBuilder(sender)` and `withOwnOutputNotes`. It is a network note targeting the bridge account, so the transaction must also declare that account with `withForeignAccounts`, as for any network note.
+A scale above 18, or a scaled amount above the maximum fungible amount, throws. Submit it with `client.transactions.claimAggLayerDeposit(...)`, which builds the same note, sends it as an own output note of the sender and declares the bridge account as a foreign account. It returns `{ txId, note, result }`; a `scale` that is not an integer from 0 to 18 throws before any WASM call.
+
+```typescript
+const { txId, note } = await client.transactions.claimAggLayerDeposit({
+  account: wallet, // sender, the executing account
+  bridgeAccount: bridgeAccountId, // public bridge; consumes the note and mints the deposit
+  proof,
+  leaf,
+  scale: 10, // the faucet's decimal scale
+});
+```
 
 ### Withdraw USDCx (Circle xReserve)
 
@@ -1268,6 +1308,13 @@ await client.submitNewTransaction(sender, register);
 
 `buildAccountCodeUpgrade(code)` finalizes a request that upgrades the executing account to `code`. The account needs the `UpgradeManager` component with `AuthControlled` authority, and `code` must keep the storage layout. It replaces any custom script and script argument, and fails when own output notes or an expiration delta are set. `withAccountCodeUpgrade(code)` only places the code in the advice map, and `request.accountCodeUpgrade()` returns it.
 
+`extendMerkleStore(nodes)` adds Merkle tree nodes to the store the transaction executes with, so its scripts can read Merkle paths through them. Each `InnerNodeInfo(value, left, right)` is stored as given: `value` must be the Poseidon2 merge of `left` and `right`, and it is not checked. `request.merkleStoreInnerNodes()` returns the added nodes, without the empty-subtree nodes every store starts with.
+
+```typescript
+const nodes = new InnerNodeInfoArray([new InnerNodeInfo(value, left, right)]);
+const request = new TransactionRequestBuilder().extendMerkleStore(nodes).build();
+```
+
 ### Staged transaction lifecycle
 
 `transactions.submit(account, request, options?)` runs execute, prove, submit
@@ -1336,7 +1383,17 @@ The result is `{ blockNumber }` only - the Rust V1 batch API returns no
 per-transaction ids, and the number is the node's chain tip as of submission,
 not the block the batch commits in. `waitForConfirmation: true` resolves the
 call once every transaction of the batch is committed, and rejects if the node
-discards one or `timeout` (default 60 s) runs out. A
+discards one or `timeout` (default 60 s) runs out.
+
+If submit fails with `code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"`, do not call
+`batch` / `submitBatch` again. Pass `error.submission` (browser in-thread or
+Node.js) or `{ submissionId: error.submissionId }` (browser worker) to
+`transactions.retryProvenBatch(...)` so the same proven bytes go out without a
+new prove. Confirm with `waitFor` / `list` for `error.transactionIds`. A conflict on retry usually means the original attempt landed, but a rejected retry records nothing locally and a sync does not insert the missing records, so look the ids up on the node, not in the local store.
+`ApplyTransactionAfterSubmitFailed` means the node already accepted the batch:
+sync, do not resubmit or retry.
+
+A
 `custom` operation carries a request you built, so the fee rules above apply to
 it: use `client.feeAwareTransactionRequestBuilder(account)`, or
 `client.withFeeAwareAuth(request, account)` for a finished request you did not
@@ -1404,12 +1461,27 @@ change most likely to pass unnoticed.
 replaced `accountDelta()` and return the absolute-valued `AccountPatch` /
 `AccountStoragePatch` / `AccountVaultPatch` models.
 
+To fold a patch into a copy of the account you already hold, call
+`account.applyPatch(patch)`. It returns a new `Account` and leaves the
+receiver unchanged; it throws for a patch of another account, a nonce that does
+not increase, or changes that do not apply to the account's state.
+
+### Cycle counts
+
+`ExecutedTransaction.measurements()` returns a `TransactionMeasurements` with the VM
+cycles of each phase: `prologue`, `notesProcessing`, `noteExecution` (an array of
+`{ noteId, cycles }`), `txScriptProcessing`, `epilogue`, `authProcedure` and
+`totalCycles` (prologue, notes, script and epilogue; `authProcedure` is reported
+separately and is not added in). Cycle counts only; there are no wall-clock timings.
+
 ### Listing transactions
 
 ```typescript
 await client.transactions.list(); // every stored transaction
 await client.transactions.list({ status: "uncommitted" });
 await client.transactions.list({ ids: [txId, "0xabc..."] });
+// Newest first; only `limit` records reach JavaScript. Not combinable with `ids`.
+await client.transactions.list({ account: wallet, status: "committed", limit: 20 });
 ```
 
 `TransactionFilter.expiredBefore()` and the `{ expiredBefore }` query were
@@ -1441,6 +1513,7 @@ call runs this same loop.
 await client.notes.list(); // all input notes
 await client.notes.list({ status: "committed" }); // "consumed" | "committed" | "expected" | "processing" | "unverified"
 await client.notes.list({ scriptRoots: [noteScript.root()] }); // hex strings or Word instances
+await client.notes.list({ nullifiers: [record.nullifier()] }); // hex strings or Word instances; nullifier() is undefined for a partial note, so guard it
 await client.notes.get(noteId); // single record
 await client.notes.listSent(); // output notes
 await client.notes.listAvailable({ account: wallet }); // payments the account can consume now
@@ -1513,6 +1586,11 @@ await client.accounts.getBalance(account, token); // single-asset balance, retur
 await client.accounts.addAddress(ref, address); // track / untrack an address
 await client.accounts.removeAddress(ref, address);
 
+// Development faucets (testnet / devnet): native fee asset for a fresh wallet
+await client.accounts.requestFundingNote(wallet); // { noteId, transactionId, faucetId, amount }
+await client.accounts.fundAccount(wallet); // request → wait → consume → confirm → { noteId, transactionId, balance }
+await client.accounts.fundAccount(wallet, { faucetUrl, amount, timeout, pollInterval });
+
 await client.accounts.import(ref); // by id - fetches state from the network
 await client.accounts.import({ file }); // from an exported AccountFile
 await client.accounts.import({ seed, auth }); // rebuild a PUBLIC account from its seed
@@ -1583,6 +1661,10 @@ the wrapper, not the raw `AccountStorage`:
 
 - `getItem(slotName)` - a `StorageResult`, for a value slot or a map slot alike
 - `getMapItem(slotName, key)` / `getMapEntries(slotName)` - map reads
+- `getMapEntriesPage(slotName, offset, limit)` - at most `limit` map entries from
+  `offset`, in `getMapEntries` order; `getMapEntries` copies the whole map on
+  every call, so page large maps (`limit` of at least 1) and stop at the first page
+  shorter than `limit`
 - `getCommitment(slotName)` - the slot's raw protocol value, which for a map
   slot is its Merkle root (useful for proving state did not change)
 - `getSlotNames()` - every slot name on the account
@@ -1660,6 +1742,11 @@ await client.compile.component({
 });
 await client.compile.txScript({ code, libraries });
 await client.compile.noteScript({ code, libraries });
+
+// From a compiled package (a `Package` or its `.masp` bytes) instead of source:
+await client.compile.component({ package, slots });
+await client.compile.txScript({ package });
+await client.compile.noteScript({ package });
 ```
 
 `namespace` on `component()` is the module path procedure identities are derived
@@ -1686,6 +1773,16 @@ helper library whose procedures are not installed on any account has to be
 `{ namespace, code, linking: "static" }`, never as a pre-built `Library`. With
 `"dynamic"` such a script still compiles, then fails at execution with
 `procedure with root digest 0x...`.
+
+### MASM failure codes
+
+MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`
+(from `compile.*` and `CodeBuilder`), and a transaction program that fails in the
+VM, such as a failing `assert`, rejects with
+`code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM
+diagnostic, so branch on `error.code` and show `error.message`. Browser builds
+set `code` on the error; Node.js errors only prefix the message with
+`"<CODE>: "`. Procedure and span fields are not structured yet.
 
 ### MASM shape
 
