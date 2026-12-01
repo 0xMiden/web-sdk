@@ -222,6 +222,81 @@ describe("requestNoteFromFaucet", () => {
     });
   }
 
+  function mockModernFaucet(senderId, mint) {
+    return mockFetch([
+      {
+        match: (u) => u.includes("/get_metadata"),
+        response: () =>
+          Response.json({
+            version: "0.17.1",
+            id: senderId,
+            decimals: 6,
+            ["base_amount"]: 100_000_000,
+          }),
+      },
+      {
+        match: (u) => u.includes("/pow"),
+        response: () =>
+          new Response('{"challenge":"0102","target":"18446744073709551615"}'),
+      },
+      {
+        match: (u) => u.includes("/get_tokens"),
+        response: () => Response.json(mint),
+      },
+    ]);
+  }
+
+  it("accepts modern metadata whose sender differs from the fee asset", async () => {
+    const senderId = "mtst1ap8xldq06tm2252qmuky9ha4kunjzkhn";
+    const senderHex = "0x4e6fb40fd2f6a55140df2c42dfb5b7";
+    const fetchFn = mockModernFaucet(senderId, {
+      ["note_id"]: noteId,
+      ["tx_id"]: txId,
+    });
+
+    await expect(
+      requestNoteFromFaucet({
+        faucetUrl: "http://127.0.0.1:9/api",
+        accountIdHex: accountHex,
+        feeFaucetIdHex: faucetHex,
+        network: "testnet",
+        amount: null,
+        wasm: {
+          AccountId: {
+            ...wasm.AccountId,
+            fromBech32: () => ({ toString: () => senderHex }),
+          },
+        },
+        fetch: fetchFn,
+      })
+    ).resolves.toMatchObject({
+      noteId,
+      faucetId: faucetHex,
+      amount: 100_000_000n,
+    });
+
+    const tokensUrl = new URL(fetchFn.mock.calls[2][0]);
+    expect(tokensUrl.pathname).toBe("/api/get_tokens");
+    expect(tokensUrl.searchParams.has("is_private_note")).toBe(false);
+  });
+
+  it("accepts a modern mint response containing only a note id", async () => {
+    const fetchFn = mockModernFaucet(faucetHex, { ["note_id"]: noteId });
+
+    const request = requestNoteFromFaucet({
+      faucetUrl: "http://127.0.0.1:9/api",
+      accountIdHex: accountHex,
+      feeFaucetIdHex: faucetHex,
+      network: "testnet",
+      amount: null,
+      wasm,
+      fetch: fetchFn,
+    });
+
+    await expect(request).resolves.toMatchObject({ noteId });
+    expect((await request).transactionId ?? null).toBeNull();
+  });
+
   it("preserves large integer amounts and endpoint paths", async () => {
     // Above Number.MAX_SAFE_INTEGER: faucets that need this should send a string.
     const baseAmount = 9_007_199_254_740_993n;
