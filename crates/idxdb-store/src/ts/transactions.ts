@@ -36,7 +36,8 @@ export async function getTransactions(dbId: string, filter: string) {
 
         if (filter === "Uncommitted") {
           transactionRecords = await db.transactions
-            .filter((tx) => tx.statusVariant === STATUS_PENDING_VARIANT)
+            .where("statusVariant")
+            .equals(STATUS_PENDING_VARIANT)
             .toArray();
         } else if (filter.startsWith(IDS_FILTER_PREFIX)) {
           const idsString = filter.substring(IDS_FILTER_PREFIX.length);
