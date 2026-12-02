@@ -27,6 +27,79 @@ describe("Node optional RPC results", () => {
   });
 });
 
+// Option<T> methods that napi-rs resolves to null for None, where the browser
+// build and the generated declarations give undefined.
+describe("Node Option methods", () => {
+  it.each([
+    ["Account", "networkNoteAllowlist"],
+    ["AccountProof", "accountCode"],
+    ["AccountProof", "accountHeader"],
+    ["AccountProof", "getStorageMapEntries"],
+    ["AccountProof", "getStorageMapSlotNames"],
+    ["AccountProof", "getStorageSlotValue"],
+    ["AccountProof", "hasStorageMapTooManyEntries"],
+    ["AccountProof", "numStorageSlots"],
+    ["AccountProof", "vaultFungibleAssets"],
+    ["AccountStatus", "seed"],
+    ["AdviceInputs", "mappedValues"],
+    ["FetchedAccount", "account"],
+    ["FetchedNote", "asInputNote"],
+    ["InputNote", "location"],
+    ["InputNote", "proof"],
+    ["InputNoteRecord", "commitment"],
+    ["InputNoteRecord", "consumerTransactionId"],
+    ["InputNoteRecord", "id"],
+    ["InputNoteRecord", "inclusionProof"],
+    ["InputNoteRecord", "metadata"],
+    ["InputNoteRecord", "nullifier"],
+    ["InputNoteRecord", "recoveryNoteFile"],
+    ["MintNote", "recipientDigest"],
+    ["MintNote", "recipientScriptRoot"],
+    ["MintNote", "recipientSerialNumber"],
+    ["MintNote", "recipientStorage"],
+    ["NoteFile", "afterBlockNum"],
+    ["NoteFile", "detailsCommitment"],
+    ["NoteFile", "inclusionProof"],
+    ["NoteFile", "note"],
+    ["NoteFile", "noteDetails"],
+    ["NoteFile", "noteId"],
+    ["NoteFile", "noteTag"],
+    ["NoteFile", "nullifier"],
+    ["NoteSyncInfo", "blockHeader"],
+    ["NoteSyncInfo", "mmrPath"],
+    ["OutputNote", "assets"],
+    ["OutputNote", "intoFull"],
+    ["OutputNoteRecord", "inclusionProof"],
+    ["OutputNoteRecord", "nullifier"],
+    ["OutputNoteRecord", "recipient"],
+    ["StorageMapWitness", "get"],
+    ["TransactionArgs", "getNoteArgs"],
+    ["TransactionArgs", "txScript"],
+    ["TransactionProver", "endpoint"],
+    ["TransactionRequest", "accountCodeUpgrade"],
+    ["TransactionStatus", "getBlockNum"],
+    ["TransactionStatus", "getCommitTimestamp"],
+  ])("%s.%s returns undefined for None", (name, method) => {
+    class Native {
+      result = null;
+    }
+    const nativeMethod = vi.fn(function () {
+      return this.result;
+    });
+    Native.prototype[method] = nativeMethod;
+    createSdkWrapper({ [name]: Native });
+    const value = new Native();
+
+    expect(value[method]("arg")).toBeUndefined();
+    expect(nativeMethod).toHaveBeenLastCalledWith("arg");
+    const some = {};
+    value.result = some;
+    expect(value[method]()).toBe(some);
+    value.result = 0;
+    expect(value[method]()).toBe(0);
+  });
+});
+
 // napi-rs puts a getter on the prototype as an enumerable, configurable
 // accessor and returns null for Option::None, where wasm-bindgen returns
 // undefined.
