@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useTransaction } from "../../hooks/useTransaction";
 import { useMiden } from "../../context/MidenProvider";
@@ -728,4 +729,23 @@ describe("useTransaction", () => {
       expect(result.current.error).toBeNull();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useTransaction,
+  invoke: (hook) =>
+    hook.execute({
+      accountId: "0xaccount",
+      request: createMockTransactionRequest(),
+    }),
+  configureClient: () => ({
+    executeTransaction: vi
+      .fn()
+      .mockResolvedValue(createMockTransactionResult("0xfirst")),
+    proveTransaction: vi.fn().mockResolvedValue({}),
+    applyTransaction: vi.fn().mockResolvedValue({}),
+  }),
+  submission: "submitProvenTransaction",
+  success: 100,
+  overlap: false,
 });

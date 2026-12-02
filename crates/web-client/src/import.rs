@@ -18,11 +18,11 @@ use crate::{WebClient, js_error_with_context};
 #[js_export]
 impl WebClient {
     #[js_export(js_name = "importAccountFile")]
-    pub async fn import_account_file(&self, account_file: AccountFile) -> Result<String, JsErr> {
+    pub async fn import_account_file(&self, account_file: &AccountFile) -> Result<String, JsErr> {
         let keystore = self.get_keystore().await?;
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let account_data: NativeAccountFile = account_file.into();
+        let account_data: NativeAccountFile = account_file.clone().into();
         let account_id = account_data.account().id().to_string();
         let (account, auth_secret_keys) = account_data.into_parts();
 
@@ -99,10 +99,10 @@ impl WebClient {
     /// metadata-less imports have no note ID; this method recovers the `NoteId`
     /// from the note file when one is available.
     #[js_export(js_name = "importNoteFile")]
-    pub async fn import_note_file(&self, note_file: NoteFile) -> Result<String, JsErr> {
+    pub async fn import_note_file(&self, note_file: &NoteFile) -> Result<String, JsErr> {
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let native_note_file: NativeNoteFile = note_file.into();
+        let native_note_file: NativeNoteFile = note_file.clone().into();
         let identity = match &native_note_file {
             NativeNoteFile::NoteId(id) => id.to_string(),
             NativeNoteFile::Committed { note, .. } => note.id().to_string(),

@@ -360,3 +360,87 @@ test.describe("import public account by id", () => {
     expect(result.restoredAccountCommitment).toEqual(result.initialCommitment);
   });
 });
+
+test.describe("import files", () => {
+  test("importAccountFile and importNoteFile leave the file usable for another import", async ({
+    run,
+  }) => {
+    const result = await run(async ({ sdk, helpers }) => {
+      const source = await helpers.createFreshMockClient();
+      const wallet = await source.newWallet(
+        sdk.AccountStorageMode.private(),
+        sdk.AuthScheme.AuthRpoFalcon512,
+        new Uint8Array(32).fill(3)
+      );
+      const faucet = await source.newFaucet(
+        sdk.AccountStorageMode.private(),
+        false,
+        "DAG",
+        "DAG",
+        8,
+        sdk.u64(10000000),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      const accountFile = await source.exportAccountFile(wallet.id());
+      const note = sdk.Note.createP2IDNote(
+        faucet.id(),
+        wallet.id(),
+        new sdk.NoteAssets([new sdk.FungibleAsset(faucet.id(), sdk.u64(1))]),
+        sdk.NoteType.Private,
+        new sdk.NoteAttachment()
+      );
+      const noteFile = sdk.NoteFile.fromNoteDetails(
+        new sdk.NoteDetails(note.assets(), note.recipient())
+      );
+
+      // A call that receives a freed handle never settles, so bound each one
+      // to report that instead of hanging the test.
+      const settle = (promise, label) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`${label} did not settle in 20 s`)),
+              20000
+            )
+          ),
+        ]);
+
+      // Import the very same file objects into two clients, as a retry or a
+      // restore into a second store would: the second import must not see
+      // freed handles.
+      const imported = [];
+      for (let i = 0; i < 2; i++) {
+        const target = await helpers.createFreshMockClient();
+        await settle(
+          target.importAccountFile(accountFile),
+          `importAccountFile #${i + 1}`
+        );
+        const noteRef = await settle(
+          target.importNoteFile(noteFile),
+          `importNoteFile #${i + 1}`
+        );
+        const account = await target.getAccount(wallet.id());
+        imported.push({
+          accountId: account?.id().toString() ?? null,
+          noteRef,
+        });
+      }
+
+      return {
+        wallet: wallet.id().toString(),
+        imported,
+        fileAccountId: accountFile.accountId().toString(),
+        fileNoteType: noteFile.noteType(),
+      };
+    });
+
+    expect(result.imported).toHaveLength(2);
+    for (const entry of result.imported) {
+      expect(entry.accountId).toBe(result.wallet);
+      expect(entry.noteRef).toBe(result.imported[0].noteRef);
+    }
+    expect(result.fileAccountId).toBe(result.wallet);
+    expect(typeof result.fileNoteType).toBe("string");
+  });
+});

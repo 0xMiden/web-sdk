@@ -41,6 +41,7 @@ export function mutationStateCases<Hook extends MutationState>({
   submission?:
     | "submitNewTransaction"
     | "submitNewTransactionBatch"
+    | "submitProvenTransaction"
     | "executeProgram";
   success?: unknown;
   overlap?: boolean;
@@ -89,6 +90,39 @@ export function mutationStateCases<Hook extends MutationState>({
     expect(result.current.error).toBe(failure);
     expect(result.current.result).toBeNull();
   });
+
+  // A single call and a reset, so it applies to hooks that refuse overlapping calls too.
+  it.each(["success", "failure"] as const)(
+    "keeps state reset when an already submitted call ends in %s",
+    async (outcome) => {
+      const { result, submit } = setup();
+      const pending = deferred<unknown>();
+      submit.mockReturnValueOnce(pending.promise);
+      let action!: Promise<unknown>;
+
+      await act(async () => {
+        action = invoke(result.current);
+      });
+      act(() => result.current.reset());
+      const resetStage = result.current.stage;
+      await act(async () => {
+        if (outcome === "success") {
+          pending.resolve(success);
+          await expect(action).resolves.not.toBeNull();
+        } else {
+          const failure = new Error("submitted action failed");
+          const rejection = expect(action).rejects.toBe(failure);
+          pending.reject(failure);
+          await rejection;
+        }
+      });
+
+      expect(result.current.result).toBeNull();
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.stage).toBe(resetStage);
+    }
+  );
 
   if (!overlap) return;
 
@@ -139,25 +173,4 @@ export function mutationStateCases<Hook extends MutationState>({
       expect(result.current.isLoading).toBe(false);
     }
   );
-
-  it("keeps state reset when an already submitted call completes", async () => {
-    const { result, submit } = setup();
-    const pending = deferred<unknown>();
-    submit.mockReturnValueOnce(pending.promise);
-    let action!: Promise<unknown>;
-
-    await act(async () => {
-      action = invoke(result.current);
-    });
-    act(() => result.current.reset());
-    await act(async () => {
-      pending.resolve(success);
-      await expect(action).resolves.not.toBeNull();
-    });
-
-    expect(result.current.result).toBeNull();
-    expect(result.current.error).toBeNull();
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.stage).toBe("idle");
-  });
 }
