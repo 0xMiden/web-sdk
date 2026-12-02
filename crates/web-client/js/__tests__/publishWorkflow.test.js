@@ -14,7 +14,7 @@ const jobs = workflow.jobs;
 const coreBuild = "pnpm --filter @miden-sdk/miden-sdk run build";
 const reactBuild = "pnpm --filter @miden-sdk/react run build";
 const [buildId, build] = Object.entries(jobs).find(([, job]) =>
-  job.steps.some((step) => step.run?.includes(coreBuild))
+  job.steps?.some((step) => step.run?.includes(coreBuild))
 );
 const publish = jobs.publish;
 const needsOf = (job) => [job.needs].flat();
@@ -63,6 +63,7 @@ function scenario({
   musl = "skipped",
   artifacts = "success",
   check = "success",
+  release = "success",
 } = {}) {
   return {
     "check-version": {
@@ -77,6 +78,7 @@ function scenario({
     "build-native-nodejs": { result: native },
     "build-native-nodejs-musl": { result: musl },
     [buildId]: { result: artifacts },
+    "release-e2e": { result: release },
   };
 }
 
@@ -92,6 +94,7 @@ describe("release publication contracts", () => {
         buildId,
         "build-native-nodejs",
         "build-native-nodejs-musl",
+        "release-e2e",
       ])
     );
     expect(commands(publish)).not.toContain(coreBuild);
@@ -230,14 +233,50 @@ describe("release publication contracts", () => {
       true,
       false,
     ],
+    ["failed E2E", { react: "true", release: "failure" }, true, false],
+    [
+      "skipped E2E",
+      { vite: "true", artifacts: "skipped", release: "skipped" },
+      false,
+      false,
+    ],
+    ["cancelled E2E", { adopted: "1", release: "cancelled" }, true, false],
   ])("gates %s", (_, options, wantBuild, wantPublish) => {
     const needs = scenario(options);
     expect(enabled(build.if, needs)).toBe(wantBuild);
+    expect(enabled(jobs["release-e2e"].if, needs)).toBe(
+      Object.entries(needs["check-version"].outputs).some(([key, value]) =>
+        key === "adopted_count" ? value !== "0" : value === "true"
+      )
+    );
     // Jobs with failed/skipped dependencies have implicit success() == false.
     const success = needsOf(publish).every(
       (id) => needs[id]?.result === "success"
     );
     expect(enabled(publish.if, needs, { success })).toBe(wantPublish);
+  });
+
+  it("runs the same read-only release gate for npm publication and manual qualification", () => {
+    const gate = jobs["release-e2e"];
+    expect(needsOf(gate)).toEqual(["check-version"]);
+    expect(gate.uses).toBe("./.github/workflows/release-e2e.yml");
+    expect(gate.with).toBeUndefined();
+    expect(gate.permissions).toEqual({
+      contents: "read",
+      "pull-requests": "read",
+    });
+    const release = parse(fs.readFileSync(path.join(root, gate.uses), "utf8"));
+    expect(release.on).toHaveProperty("workflow_call");
+    expect(release.on).toHaveProperty("workflow_dispatch");
+    const test = release.jobs.qualify;
+    expect(test.uses).toBe("./.github/workflows/test.yml");
+    expect(test.with).toEqual({ release: true });
+  });
+
+  it("blocks publication when release E2E has no result", () => {
+    const needs = scenario({ react: "true" });
+    delete needs["release-e2e"];
+    expect(enabled(publish.if, needs)).toBe(false);
   });
 
   it("blocks publication on cancellation or a failed version check", () => {
