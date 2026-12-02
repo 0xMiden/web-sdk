@@ -1506,10 +1506,11 @@ export interface AccountsResource {
   ): Promise<FundingNote>;
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note, wait until it is committed locally, verify that it contains the
-   * native fee asset, consume it, and wait for confirmation. A fresh wallet
-   * can pay its first fee from this note. After a failure that retains a note
-   * id, resume that note instead of requesting funds again.
+   * note, wait until it is committed locally, verify that it carries at least
+   * the confirmed amount of the native fee asset, consume it, and wait for
+   * confirmation. A fresh wallet can pay its first fee from this note. After
+   * a failure that retains a note id, resume that note instead of requesting
+   * funds again.
    *
    * @param account - Tracked account to fund.
    * @param options - Faucet URL, amount, and per-stage timeouts.

@@ -3,8 +3,8 @@
 On testnet and devnet, new wallets need the native fee asset before they can
 submit their first transaction. `accounts.requestFundingNote` asks a development
 faucet for a public P2ID note, and `accounts.fundAccount` also waits for that
-note, verifies it contains the chain's native fee asset, consumes it, and
-waits for confirmation.
+note, verifies it carries at least the confirmed amount of the chain's native
+fee asset, consumes it, and waits for confirmation.
 
 ```typescript
 import { MidenClient } from "@miden-sdk/miden-sdk";

@@ -9,10 +9,15 @@ const CONSUME_TX = "0x".padEnd(66, "c");
 const P2ID_ROOT = "0xp2id";
 const OTHER_ROOT = "0xother";
 
-function noteRecord(state, root = P2ID_ROOT, issuers = [FEE]) {
+function noteRecord(
+  state,
+  root = P2ID_ROOT,
+  issuers = [FEE],
+  amount = 1_000_000n
+) {
   const assets = issuers.map((issuer) => {
     const faucetId = { toString: () => issuer, free: vi.fn() };
-    return { faucetId: () => faucetId, free: vi.fn() };
+    return { faucetId: () => faucetId, amount: () => amount, free: vi.fn() };
   });
   const noteAssets = { fungibleAssets: () => assets, free: vi.fn() };
   const details = {
@@ -245,6 +250,42 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
     for (const wrapper of [record, details, noteAssets, asset, issuer]) {
       expect(wrapper.free).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it("fundAccount never consumes a note carrying less than the confirmed amount", async () => {
+    const { resource, client, fetchFn } = setup(happyFetch);
+    client.notes.get.mockResolvedValue(
+      noteRecord("Committed", P2ID_ROOT, [FEE], 1n)
+    );
+
+    await expect(
+      resource.fundAccount(ACC, {
+        fetch: fetchFn,
+        timeout: 5_000,
+        pollInterval: 1,
+      })
+    ).rejects.toMatchObject({
+      code: "FundingAfterRequest",
+      noteId: NOTE,
+      transactionId: null,
+      sourceCode: "FundingInvalid",
+      cause: { message: expect.stringContaining("less than the 1000000") },
+    });
+    expect(client.transactions.consume).not.toHaveBeenCalled();
+  });
+
+  it("fundAccount consumes a modern faucet note carrying the confirmed amount next to other assets", async () => {
+    const { resource, client, fetchFn } = setup(modernFetch);
+    client.notes.get.mockResolvedValue(
+      noteRecord("Committed", P2ID_ROOT, ["0xother", FEE], 1_000_000n)
+    );
+
+    await resource.fundAccount(ACC, {
+      fetch: fetchFn,
+      timeout: 5_000,
+      pollInterval: 1,
+    });
+    expect(client.transactions.consume).toHaveBeenCalledTimes(1);
   });
 
   it("fundAccount keeps the consumption transaction id when confirmation times out", async () => {
