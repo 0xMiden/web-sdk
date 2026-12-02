@@ -8,12 +8,14 @@ import {
   upsertNoteScript,
   getInputNoteAfter,
   getInputNotes,
+  getInputNotesInConsumptionOrder,
   getInputNotesFromIds,
   getInputNotesFromNullifiers,
   getInputNotesFromScriptRoots,
   getOutputNotes,
   getOutputNotesFromIds,
   getOutputNotesFromNullifiers,
+  getOutputNotesFromScriptRoots,
   getUnspentInputNoteNullifiers,
   getNoteScript,
 } from "./notes.js";
@@ -837,6 +839,105 @@ describe("getInputNotes", () => {
 });
 
 // ================================================================================================
+// getInputNotesInConsumptionOrder
+// ================================================================================================
+
+async function consumedLabels(dbId: string): Promise<string[]> {
+  const notes = await getInputNotesInConsumptionOrder(dbId, CONSUMED_STATES);
+  return notes!.map((note) => note.createdAt);
+}
+
+describe("getInputNotesInConsumptionOrder", () => {
+  it("orders by block height, then tx order", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 3, consumedTxOrder: 0 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 1, consumedTxOrder: 1 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 2, consumedTxOrder: 0 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("orders notes of one block by tx order", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 5, consumedTxOrder: 2 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 5, consumedTxOrder: 0 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 5, consumedTxOrder: 1 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("puts a note without a tx order last within its block", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 5 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 5, consumedTxOrder: 0 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 6, consumedTxOrder: 0 });
+    await insertNote(dbId, "d", { consumedBlockHeight: 5, consumedTxOrder: 1 });
+    await insertNote(dbId, "e", { consumedBlockHeight: 5 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "d", "a", "e", "c"]);
+  });
+
+  it("puts a note without a block height first", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 1, consumedTxOrder: 0 });
+    await insertNote(dbId, "b");
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "a"]);
+  });
+
+  it("orders across the consumed states, not by state", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", {
+      stateDiscriminant: STATE_CONSUMED_AUTHENTICATED_LOCAL,
+      consumedBlockHeight: 9,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "b", {
+      stateDiscriminant: STATE_CONSUMED_EXTERNAL,
+      consumedBlockHeight: 1,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "c", {
+      stateDiscriminant: STATE_CONSUMED_UNAUTHENTICATED_LOCAL,
+      consumedBlockHeight: 4,
+      consumedTxOrder: 0,
+    });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("breaks a tie within one transaction on detailsCommitment", async () => {
+    const dbId = await openTestDb();
+    // The states make the store read them as second, third, first.
+    for (const [label, detailsCommitment, stateDiscriminant] of [
+      ["first", "0xaa", STATE_CONSUMED_EXTERNAL],
+      ["second", "0xbb", STATE_CONSUMED_AUTHENTICATED_LOCAL],
+      ["third", "0xcc", STATE_CONSUMED_UNAUTHENTICATED_LOCAL],
+    ] as const) {
+      await insertNote(dbId, label, {
+        consumedBlockHeight: 2,
+        consumedTxOrder: 0,
+        detailsCommitment,
+        stateDiscriminant,
+      });
+    }
+
+    expect(await consumedLabels(dbId)).toEqual(["first", "second", "third"]);
+  });
+
+  it("returns only notes in the requested states", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "consumed", {
+      consumedBlockHeight: 1,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "committed", { stateDiscriminant: STATE_COMMITTED });
+
+    expect(await consumedLabels(dbId)).toEqual(["consumed"]);
+  });
+});
+
+// ================================================================================================
 // getInputNotesFromIds
 // ================================================================================================
 
@@ -1212,6 +1313,69 @@ describe("getOutputNotes", () => {
 // getOutputNotesFromIds
 // ================================================================================================
 
+describe("getOutputNotesFromScriptRoots", () => {
+  it("returns [] and does not open a read for an empty script-root list", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a", SCRIPT_A);
+    const db = getDatabase(dbId);
+    const txSpy = vi.spyOn(db.dexie, "transaction");
+    const filterSpy = vi.spyOn(db.outputNotes, "filter");
+
+    try {
+      expect(await getOutputNotesFromScriptRoots(dbId, [])).toEqual([]);
+      expect(txSpy).not.toHaveBeenCalled();
+      expect(filterSpy).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+      filterSpy.mockRestore();
+    }
+  });
+
+  it("rejects an empty script-root list when the database was never opened", async () => {
+    await expect(
+      getOutputNotesFromScriptRoots(uniqueDbName(), [])
+    ).rejects.toThrow(/Database not found/);
+  });
+
+  it("returns the sent notes whose script root matches, with their script", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a", SCRIPT_A);
+    await insertOutputNoteWithScript(dbId, "out-b", "root-b", SCRIPT_B);
+    await insertOutputNoteWithScript(dbId, "out-c", "root-c");
+
+    const notes = await getOutputNotesFromScriptRoots(dbId, [
+      "root-a",
+      "root-b",
+    ]);
+
+    expect(
+      notes!
+        .map((note) => [note.recipientDigest, note.serializedNoteScript])
+        .sort()
+    ).toEqual([
+      ["out-a", SCRIPT_A_BASE64],
+      ["out-b", uint8ArrayToBase64(SCRIPT_B)],
+    ]);
+  });
+
+  it("returns no notes for a root no sent note has", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a");
+
+    expect(await getOutputNotesFromScriptRoots(dbId, ["root-x"])).toEqual([]);
+  });
+
+  it("never matches a sent note whose recipient, and so script root, is unknown", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-partial");
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a");
+
+    const notes = await getOutputNotesFromScriptRoots(dbId, ["root-a"]);
+
+    expect(notes!.map((note) => note.recipientDigest)).toEqual(["out-a"]);
+  });
+});
+
 describe("getOutputNotesFromIds", () => {
   it("returns output notes matching the given IDs", async () => {
     const dbId = await openTestDb();
@@ -1472,9 +1636,21 @@ describe("error paths: unregistered dbId re-throws", () => {
     await expect(getInputNotesFromIds(BAD_DB, ["id1"])).rejects.toThrow();
   });
 
+  it("getInputNotesInConsumptionOrder rejects on bad dbId", async () => {
+    await expect(
+      getInputNotesInConsumptionOrder(BAD_DB, CONSUMED_STATES)
+    ).rejects.toThrow();
+  });
+
   it("getInputNotesFromNullifiers rejects on bad dbId", async () => {
     await expect(
       getInputNotesFromNullifiers(BAD_DB, ["null1"])
+    ).rejects.toThrow();
+  });
+
+  it("getOutputNotesFromScriptRoots rejects on bad dbId", async () => {
+    await expect(
+      getOutputNotesFromScriptRoots(BAD_DB, ["root-a"])
     ).rejects.toThrow();
   });
 

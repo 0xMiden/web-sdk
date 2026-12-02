@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import {
+  beginConsumedNotesRead,
   useMidenStore,
   useNotesStore,
   useSyncStateStore,
@@ -98,6 +99,8 @@ export function useNoteStream(
     const isCurrent = captureClientReadGuard(client);
     if (!isCurrent()) return;
 
+    const consumedReadTicket =
+      status === "consumed" ? beginConsumedNotesRead() : undefined;
     const request = ++latestRequestRef.current;
     setIsLoading(true);
     setError(null);
@@ -107,7 +110,11 @@ export function useNoteStream(
       const filter = new NoteFilter(filterType);
       const fetched = await client.getInputNotes(filter);
       if (!isCurrent()) return;
-      setNotesIfChanged(fetched, status);
+      if (status === "consumed") {
+        setNotesIfChanged(fetched, status, consumedReadTicket);
+      } else {
+        setNotesIfChanged(fetched, status);
+      }
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;
       setError(err instanceof Error ? err : new Error(String(err)));

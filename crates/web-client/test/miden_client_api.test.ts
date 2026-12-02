@@ -1058,6 +1058,42 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     }
   );
 
+  mockTest(
+    "notes.listSent filters sent notes by script root",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const client = await window.MidenClient.createMock();
+        const wallet = await client.accounts.create();
+        const faucet = await client.accounts.create({
+          type: window.FaucetType.FungibleFaucet,
+          symbol: "DAG",
+          decimals: 8,
+          maxSupply: 10_000_000n,
+        });
+
+        await client.transactions.mint({
+          account: faucet,
+          to: wallet,
+          amount: 500n,
+        });
+        client.proveBlock();
+        await client.sync();
+
+        // The mint sends a P2ID note, so it matches the P2ID root and not P2IDE's.
+        const p2id = await client.notes.listSent({
+          scriptRoots: [window.NoteScript.p2id().root()],
+        });
+        const p2ide = await client.notes.listSent({
+          scriptRoots: [window.NoteScript.p2ide().root().toHex()],
+        });
+        return { p2idCount: p2id.length, p2ideCount: p2ide.length };
+      });
+
+      expect(result.p2idCount).toBe(1);
+      expect(result.p2ideCount).toBe(0);
+    }
+  );
+
   mockTest("notes.listAvailable returns consumable notes", async ({ page }) => {
     const result = await page.evaluate(async () => {
       const client = await window.MidenClient.createMock();
@@ -1588,6 +1624,30 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
       expect(result.hasNote).toBe(true);
       expect(result.hasId).toBe(true);
       expect(result.hasAssets).toBe(true);
+    }
+  );
+
+  mockTest(
+    "keystore.get returns null for a commitment with no key",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const client = await window.MidenClient.createMock();
+        const wallet = await client.accounts.create();
+        const [commitment] = await client.keystore.getCommitments(wallet.id());
+        const held = await client.keystore.get(commitment);
+        const unknown = await client.keystore.get(
+          window.Word.fromHex("0x" + "ab".repeat(32))
+        );
+        await client.keystore.remove(commitment);
+        const removed = await client.keystore.get(commitment);
+        return {
+          held: held instanceof window.AuthSecretKey,
+          unknown: unknown === null,
+          removed: removed === null,
+        };
+      });
+
+      expect(result).toEqual({ held: true, unknown: true, removed: true });
     }
   );
 

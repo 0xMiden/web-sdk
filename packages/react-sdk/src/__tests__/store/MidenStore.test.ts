@@ -546,6 +546,11 @@ describe("MidenStore", () => {
 
       // Should be the same reference (no update triggered)
       expect(useMidenStore.getState().notesByFilter.get("all")!).toBe(firstRef);
+
+      useMidenStore
+        .getState()
+        .setNotesIfChanged([note2b, note1b] as any, "all");
+      expect(useMidenStore.getState().notesByFilter.get("all")!).toBe(firstRef);
     });
 
     it("should track firstSeen for new notes", () => {

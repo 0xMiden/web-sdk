@@ -219,8 +219,13 @@ pub(crate) trait NoteFilterExt {
 impl NoteFilterExt for NoteFilter {
     fn to_input_notes_promise(&self, db_id: &str) -> Promise {
         match self {
+            // `Store::get_input_notes` returns consumed notes in on-chain execution order.
+            NoteFilter::Consumed => {
+                let states = input_note_state_discriminants(self)
+                    .expect("state-based filters always return Some");
+                js_bindings::idxdb_get_input_notes_in_consumption_order(db_id, states)
+            },
             NoteFilter::All
-            | NoteFilter::Consumed
             | NoteFilter::Committed
             | NoteFilter::Expected
             | NoteFilter::Processing
@@ -288,8 +293,13 @@ impl NoteFilterExt for NoteFilter {
 
                 idxdb_get_output_notes(db_id, states)
             },
-            NoteFilter::Processing | NoteFilter::ScriptRoots(_) | NoteFilter::Unverified => {
+            NoteFilter::Processing | NoteFilter::Unverified => {
                 Promise::resolve(&JsValue::from(Array::new()))
+            },
+            NoteFilter::ScriptRoots(script_roots) => {
+                let script_roots_as_str: Vec<String> =
+                    script_roots.iter().map(NoteScriptRoot::to_hex).collect();
+                js_bindings::idxdb_get_output_notes_from_script_roots(db_id, script_roots_as_str)
             },
             NoteFilter::List(ids) => {
                 let note_ids_as_str: Vec<String> =

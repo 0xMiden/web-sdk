@@ -60,6 +60,11 @@ describe("KeystoreResource", () => {
       ks.get.mockRejectedValue(new Error("get fail"));
       await expect(resource.get("c")).rejects.toThrow("get fail");
     });
+
+    it("returns null when the keystore has no key for the commitment", async () => {
+      ks.get.mockResolvedValue(undefined);
+      await expect(resource.get("c")).resolves.toBeNull();
+    });
   });
 
   describe("remove", () => {
