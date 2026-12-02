@@ -15,8 +15,7 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
     let walletId = process.env.TEST_MIDEN_GENESIS_FUNDING_ACCOUNT_ID;
     let faucetId = getFeeFaucetId();
     const useGenesis = walletId !== undefined && faucetId !== undefined;
-    // The vault RPC only needs a public funded account. Read the CI fixture at genesis.
-    const blockNum = useGenesis ? 0 : undefined;
+    // The local funding account is unchanged at the tip in this browser suite.
     const expectedAmount = useGenesis ? 100_000_000_000 : 1000;
     if (!useGenesis) {
       const wallet = await createNewWallet(page, {
@@ -30,7 +29,7 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
     }
 
     const proofResults = await page.evaluate(
-      async ({ walletId, faucetId, blockNum }) => {
+      async ({ walletId, faucetId }) => {
         const endpoint = new window.Endpoint(window.rpcUrl);
         const rpcClient = new window.RpcClient(endpoint);
         const accountId = window.AccountId.fromHex(walletId!);
@@ -41,7 +40,7 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
         const proof1 = await rpcClient.getAccountProof(
           accountId,
           undefined,
-          blockNum,
+          undefined,
           emptyWord
         );
         const vaultCommitment = proof1.accountHeader()!.vaultCommitment();
@@ -56,16 +55,12 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
         const proof2 = await rpcClient.getAccountProof(
           accountId,
           undefined,
-          blockNum,
+          undefined,
           vaultCommitment
         );
 
         // Query 3: undefined — vault data not requested
-        const proof3 = await rpcClient.getAccountProof(
-          accountId,
-          undefined,
-          blockNum
-        );
+        const proof3 = await rpcClient.getAccountProof(accountId);
 
         return {
           numVaultAssetsQuery1: vaultAssets.length,
@@ -76,7 +71,7 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
           numVaultAssetsQuery3: proof3.vaultFungibleAssets()?.length ?? null,
         };
       },
-      { walletId, faucetId, blockNum }
+      { walletId, faucetId }
     );
 
     // EMPTY_WORD: always fetches vault data with correct content (fee asset may also be present)
