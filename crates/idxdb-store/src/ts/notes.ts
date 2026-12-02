@@ -280,6 +280,42 @@ export async function getOutputNotesFromIds(dbId: string, noteIds: string[]) {
   }
 }
 
+// A sent note stores its script root only once its recipient is known, so a note
+// without one never matches, as in the SQLite store. Output notes have no index on
+// the root, so this reads the table through a filter.
+export async function getOutputNotesFromScriptRoots(
+  dbId: string,
+  scriptRoots: string[]
+) {
+  try {
+    const db = getDatabase(dbId);
+    if (scriptRoots.length === 0) {
+      return [];
+    }
+    const roots = new Set(scriptRoots);
+    const { notes, scripts } = await db.dexie.transaction(
+      "r",
+      [db.outputNotes, db.notesScripts],
+      async () => {
+        const notes = await db.outputNotes
+          .filter(
+            (note) =>
+              note.scriptRoot !== undefined && roots.has(note.scriptRoot)
+          )
+          .toArray();
+        const scripts = await getNoteScripts(
+          dbId,
+          notes.map((note) => note.scriptRoot)
+        );
+        return { notes, scripts };
+      }
+    );
+    return processOutputNotes(notes, scripts);
+  } catch (err) {
+    logWebStoreError(err, "Failed to get output notes from script roots");
+  }
+}
+
 // Expected, Unverified, Committed, ProcessingAuthenticated and ProcessingUnauthenticated.
 const UNSPENT_STATE_DISCRIMINANTS = [0, 1, 2, 4, 5];
 

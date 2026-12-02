@@ -1547,9 +1547,11 @@ the file carries metadata, or the note's details commitment for a details-only
 file that cannot have an id yet. Pass it to `NoteId.fromHex` when a `NoteId`
 instance is required.
 
-`{ scriptRoots }` narrows at the store level, without loading and screening
-unrelated notes. It is a received-note filter: `listSent` returns an empty list
-for it.
+`notes.list({ scriptRoots })` uses the received-note script-root index to
+avoid reading unrelated notes. For `notes.listSent({ scriptRoots })`,
+IndexedDB scans stored output notes for a nonempty root list. An empty list
+matches nothing. A sent note without a known recipient has no script root
+and never matches.
 
 ### Private-note transport
 
