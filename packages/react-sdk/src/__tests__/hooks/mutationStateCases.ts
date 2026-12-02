@@ -92,27 +92,37 @@ export function mutationStateCases<Hook extends MutationState>({
   });
 
   // A single call and a reset, so it applies to hooks that refuse overlapping calls too.
-  it("keeps state reset when an already submitted call completes", async () => {
-    const { result, submit } = setup();
-    const pending = deferred<unknown>();
-    submit.mockReturnValueOnce(pending.promise);
-    let action!: Promise<unknown>;
+  it.each(["success", "failure"] as const)(
+    "keeps state reset when an already submitted call ends in %s",
+    async (outcome) => {
+      const { result, submit } = setup();
+      const pending = deferred<unknown>();
+      submit.mockReturnValueOnce(pending.promise);
+      let action!: Promise<unknown>;
 
-    await act(async () => {
-      action = invoke(result.current);
-    });
-    act(() => result.current.reset());
-    const resetStage = result.current.stage;
-    await act(async () => {
-      pending.resolve(success);
-      await expect(action).resolves.not.toBeNull();
-    });
+      await act(async () => {
+        action = invoke(result.current);
+      });
+      act(() => result.current.reset());
+      const resetStage = result.current.stage;
+      await act(async () => {
+        if (outcome === "success") {
+          pending.resolve(success);
+          await expect(action).resolves.not.toBeNull();
+        } else {
+          const failure = new Error("submitted action failed");
+          const rejection = expect(action).rejects.toBe(failure);
+          pending.reject(failure);
+          await rejection;
+        }
+      });
 
-    expect(result.current.result).toBeNull();
-    expect(result.current.error).toBeNull();
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.stage).toBe(resetStage);
-  });
+      expect(result.current.result).toBeNull();
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.stage).toBe(resetStage);
+    }
+  );
 
   if (!overlap) return;
 
