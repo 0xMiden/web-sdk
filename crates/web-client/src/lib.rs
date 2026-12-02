@@ -1125,9 +1125,9 @@ pub(crate) const TRANSACTION_EXECUTION_FAILED: &str = "TRANSACTION_EXECUTION_FAI
 /// Help for [`TRANSACTION_EXECUTION_FAILED`], in place of miden-client's hint, which asks for a
 /// transaction debug mode that miden-client and this SDK no longer have.
 const TRANSACTION_EXECUTION_FAILED_HELP: &str = "The transaction program failed in the VM, for \
-     example on a failing assert. The VM diagnostic in the message gives the error code and, when \
-     known, the source location. In the browser, error.masm carries the same code, with the \
-     assertion message and the source span when the build keeps them.";
+     example on a failing assert. Check the VM diagnostic in the message for the failure and any \
+     source location. In the browser, a failing assertion can also carry error.masm with its \
+     numeric assertion code and, when available, its message and source span.";
 
 /// [`TRANSACTION_EXECUTION_FAILED`] for a failed transaction program. `Unauthorized` is the
 /// signing flow rather than a failure, so it keeps no code.
