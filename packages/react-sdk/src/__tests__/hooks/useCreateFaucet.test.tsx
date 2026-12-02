@@ -702,3 +702,78 @@ describe("useCreateFaucet client ownership", () => {
     }
   );
 });
+
+describe("useCreateFaucet latest call", () => {
+  const options = { tokenSymbol: "TEST", maxSupply: 1000n };
+
+  function setup(newFaucet: ReturnType<typeof vi.fn>) {
+    const client = createMockWebClient({ newFaucet });
+    const lock = new AsyncLock();
+    mockUseMiden.mockReturnValue({
+      client,
+      isReady: true,
+      runExclusive: lock.runExclusive.bind(lock),
+    });
+    useMidenStore.getState().setClient(client as never);
+    return renderHook(() => useCreateFaucet());
+  }
+
+  it.each(["resolve", "reject"] as const)(
+    "keeps state reset when a call that was already running settles (%s)",
+    async (outcome) => {
+      const pending = deferred<ReturnType<typeof createMockAccount>>();
+      const { result } = setup(vi.fn().mockReturnValue(pending.promise));
+      let call!: Promise<unknown>;
+      act(() => {
+        call = result.current
+          .createFaucet(options)
+          .catch((error: Error) => error);
+      });
+      expect(result.current.isCreating).toBe(true);
+
+      act(() => result.current.reset());
+      const failure = new Error("creation failed");
+      await act(async () => {
+        if (outcome === "resolve") pending.resolve(createMockAccount());
+        else pending.reject(failure);
+        await call;
+      });
+
+      if (outcome === "reject") expect(await call).toBe(failure);
+      expect(result.current.faucet).toBeNull();
+      expect(result.current.error).toBeNull();
+      expect(result.current.isCreating).toBe(false);
+    }
+  );
+
+  it("does not publish an earlier call's error over the latest call's faucet", async () => {
+    const first = deferred<ReturnType<typeof createMockAccount>>();
+    const latest = createMockAccount();
+    const failure = new Error("first creation failed");
+    const { result } = setup(
+      vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(latest)
+    );
+    let callA!: Promise<unknown>;
+    let callB!: Promise<unknown>;
+    act(() => {
+      callA = result.current
+        .createFaucet(options)
+        .catch((error: Error) => error);
+    });
+    act(() => {
+      callB = result.current.createFaucet(options);
+    });
+
+    await act(async () => {
+      first.reject(failure);
+      await callA;
+      await callB;
+    });
+
+    expect(await callA).toBe(failure);
+    expect(await callB).toBe(latest);
+    expect(result.current.faucet).toBe(latest);
+    expect(result.current.error).toBeNull();
+    expect(result.current.isCreating).toBe(false);
+  });
+});
