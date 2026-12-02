@@ -763,7 +763,7 @@ jobs:
     name: vite-plugin consumer (Vite ${{ matrix.vite }})
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.vite_compatibility == 'true'
+    if: inputs.release || needs.changes.outputs.vite_compatibility == 'true'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -1629,6 +1629,7 @@ jobs:
       - integration-tests-remote-prover-web-client
       - test-web-client-nodejs
       - test-react-sdk-integration
+      - test-vite-plugin-compatibility
     runs-on: ubuntu-24.04
     steps:
       - name: Reject skipped or failed release jobs
