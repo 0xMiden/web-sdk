@@ -1057,6 +1057,15 @@ fn hint_from_error(err: &(dyn Error + 'static)) -> Option<String> {
         );
     }
     if let Some(client_error) = err.downcast_ref::<ClientError>() {
+        // miden-client's hint for this variant asks for a debug mode that no longer exists.
+        if matches!(
+            client_error,
+            ClientError::TransactionExecutorError(
+                TransactionExecutorError::TransactionProgramExecutionFailed(_)
+            )
+        ) {
+            return Some(TRANSACTION_EXECUTION_FAILED_HELP.to_string());
+        }
         return Option::<ErrorHint>::from(client_error).map(ErrorHint::into_help_message);
     }
 
@@ -1112,6 +1121,13 @@ pub(crate) const MASM_COMPILE_FAILED: &str = "MASM_COMPILE_FAILED";
 /// Code for a transaction whose program failed in the VM, for example a failing `assert`. The
 /// message carries the VM diagnostic. Wider cause and span detail is tracked in #192.
 pub(crate) const TRANSACTION_EXECUTION_FAILED: &str = "TRANSACTION_EXECUTION_FAILED";
+
+/// Help for [`TRANSACTION_EXECUTION_FAILED`], in place of miden-client's hint, which asks for a
+/// transaction debug mode that miden-client and this SDK no longer have.
+const TRANSACTION_EXECUTION_FAILED_HELP: &str = "The transaction program failed in the VM, for \
+     example on a failing assert. Check the VM diagnostic in the message for the failure and any \
+     source location. In the browser, a failing assertion can also carry error.masm with its \
+     numeric assertion code and, when available, its message and source span.";
 
 /// [`TRANSACTION_EXECUTION_FAILED`] for a failed transaction program. `Unauthorized` is the
 /// signing flow rather than a failure, so it keeps no code.
