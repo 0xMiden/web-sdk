@@ -289,6 +289,9 @@ export async function getOutputNotesFromScriptRoots(
 ) {
   try {
     const db = getDatabase(dbId);
+    if (scriptRoots.length === 0) {
+      return [];
+    }
     const roots = new Set(scriptRoots);
     const { notes, scripts } = await db.dexie.transaction(
       "r",
