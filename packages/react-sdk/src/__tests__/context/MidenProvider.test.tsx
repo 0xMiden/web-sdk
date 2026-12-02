@@ -8,7 +8,10 @@ import {
 } from "@miden-sdk/miden-sdk";
 import { MidenProvider, useMiden } from "../../context/MidenProvider";
 import { useLocalStoreContext } from "../../context/LocalStoreContext";
-import { SignerContext } from "../../context/SignerContext";
+import {
+  SignerContext,
+  type SignerContextValue,
+} from "../../context/SignerContext";
 import { useMidenStore } from "../../store/MidenStore";
 import { useAccounts } from "../../hooks/useAccounts";
 import { useAssetMetadata } from "../../hooks/useAssetMetadata";
@@ -95,6 +98,54 @@ describe("MidenProvider sync ownership", () => {
 describe("MidenProvider local workspaces", () => {
   const workspaceA = { storeName: "workspace:a", autoSyncInterval: 0 };
   const workspaceB = { storeName: "workspace:b", autoSyncInterval: 0 };
+
+  it("isolates a named local workspace when a connected signer replaces it", async () => {
+    const observations: { client: WebClient | null; accounts: number }[] = [];
+    function Consumer() {
+      const { client, hasSigner } = useMiden();
+      const { accounts } = useAccounts();
+      useLayoutEffect(() => {
+        if (hasSigner) observations.push({ client, accounts: accounts.length });
+      });
+      return null;
+    }
+    function Tree({ signer }: { signer: SignerContextValue | null }) {
+      return (
+        <SignerContext.Provider value={signer}>
+          <MidenProvider config={workspaceA}>
+            <Consumer />
+          </MidenProvider>
+        </SignerContext.Provider>
+      );
+    }
+    const { rerender } = render(<Tree signer={null} />);
+    await waitFor(() => expect(useMidenStore.getState().isReady).toBe(true));
+    const oldClient = useMidenStore.getState().client!;
+    act(() => {
+      useMidenStore
+        .getState()
+        .setAccounts([createMockAccountHeader() as unknown as AccountHeader]);
+    });
+    const signer = createMockSignerContext();
+    let finishCreate!: (client: WebClient) => void;
+    vi.mocked(WebClient.createClientWithExternalKeystore).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+      })
+    );
+    rerender(<Tree signer={signer} />);
+    await waitFor(() =>
+      expect(WebClient.createClientWithExternalKeystore).toHaveBeenCalledTimes(
+        1
+      )
+    );
+    expect(observations[0]).toEqual({ client: null, accounts: 0 });
+    expect(oldClient.terminate).not.toHaveBeenCalled();
+
+    const signerClient = { ...oldClient } as unknown as WebClient;
+    await act(async () => finishCreate(signerClient));
+    expect(useMidenStore.getState().client).toBe(signerClient);
+  });
 
   it.each(["same-name remount", "A-to-B switch"])(
     "isolates outgoing state during a named workspace %s",
