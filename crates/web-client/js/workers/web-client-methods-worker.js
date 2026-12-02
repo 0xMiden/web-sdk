@@ -204,11 +204,11 @@ const runAuthAttempt = async (run) => {
   let before;
   let sawBefore = false;
   try {
-    before = wasmWebClient.lastAuthError();
+    before = wasmWebClient?.lastAuthError?.();
     sawBefore = true;
     return await run();
   } catch (error) {
-    const authError = wasmWebClient.lastAuthError();
+    const authError = wasmWebClient?.lastAuthError?.();
     if (typeof error === "string") throw appendAuthError(error, authError);
     if (error instanceof Error) {
       error.message = appendAuthError(error.message, authError);
