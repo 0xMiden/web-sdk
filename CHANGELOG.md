@@ -9,6 +9,10 @@
 * [FEATURE][web] Use `notes.listPage` for bounded browser input-note reads and `notes.list({ detailsCommitments })` for exact matches. `InputNoteRecord.recoveryNoteFile()` preserves the stored scan hint or inclusion proof of an unspent note. Browser construction also accepts `indexedDb` for write durability and storage failure reporting ([#548](https://github.com/0xMiden/web-sdk/pull/548)).
 * [FEATURE][react] `MidenConfig.network` (`"mainnet" | "testnet" | "devnet"`) sets the bech32 prefix of account addresses and wins over the network inferred from `rpcUrl`. Without it, an `rpcUrl` naming no network, such as `https://rpc.cedar.miden.io`, now formats mainnet (`mm1`) addresses instead of returning the hex ID; testnet, devnet and local URLs keep their prefixes ([#478](https://github.com/0xMiden/web-sdk/issues/478)).
 
+### Changes
+
+* [CHANGE][web] Upgraded `miden-client` to 0.18.3 (from 0.18.2), which adopts protocol 0.19.0 and node proto 0.18.4 and raises its MSRV to 1.100.1, moving the pinned nightly to `nightly-2026-11-06`. A sync follows the validator quorum changes of the network through the node's `SyncChainMmrV2` endpoint, and an SDK before this version cannot sync after the first change. A node that does not serve `SyncChainMmrV2`, such as 0.18.3, still works: the client falls back to `SyncChainMmr` (client [#2849](https://github.com/0xMiden/rust-sdk/pull/2849)).
+
 ### Fixes
 
 * [FIX][web] IndexedDB reads only the requested storage maps for filtered account storage reads, so Guardian transaction history no longer slows lookups of unrelated maps ([#686](https://github.com/0xMiden/web-sdk/issues/686)).

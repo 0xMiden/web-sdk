@@ -67,7 +67,7 @@ pub const NATIVE_FAUCET_FILE: &str = "native_faucet.mac";
 /// account `miden-faucet init --import` takes to dispense the native asset on this chain.
 pub const FAUCET_OPERATOR_FILE: &str = "faucet_operator.mac";
 
-/// File name of the public funding account for `miden-validator genesis`.
+/// File name of the public funding account for `miden-genesis build`.
 pub const FUNDING_ACCOUNT_FILE: &str = "funding_account.mac";
 
 /// File name of the serialized signing key for the funding service.
@@ -90,7 +90,7 @@ const TST_FAUCET_MAX_SUPPLY: u64 = 1_000_000_000_000;
 /// Balance, in base units of the native fee asset, held by every genesis account that transacts.
 const GENESIS_ACCOUNT_FEE_BALANCE: u64 = 1_000_000_000;
 
-/// Writes the genesis fixtures into `output_dir` for `miden-validator genesis`, which takes the
+/// Writes the genesis fixtures into `output_dir` for `miden-genesis build`, which takes the
 /// native faucet and the funding account through `--native-faucet` and `--funding-account`, and the
 /// remaining accounts through `--accounts-config <output_dir>/accounts.toml`.
 ///
@@ -105,7 +105,7 @@ const GENESIS_ACCOUNT_FEE_BALANCE: u64 = 1_000_000_000;
 /// `num_funder_wallets` declares that many `[[wallet]]` entries holding [`FUNDER_WALLET_BALANCE`].
 /// The node writes each to its accounts directory as `wallet_<index>.mac`, secret key included.
 ///
-/// The fee parameters and the genesis timestamp are not fixtures: `miden-validator genesis` takes
+/// The fee parameters and the genesis timestamp are not fixtures: `miden-genesis build` takes
 /// them on the command line.
 ///
 /// The agglayer genesis accounts (bridge admin, GER manager, bridge, and faucet) are emitted too,
@@ -181,7 +181,7 @@ pub fn write_genesis_config(output_dir: &Path, num_funder_wallets: u32) -> Resul
         account_files.push(file_name.to_string());
     }
 
-    // The validator set is not part of this config: `miden-validator genesis` takes the set's
+    // The validator set is not part of this config: `miden-genesis build` takes the set's
     // public keys on the command line, and `start-test-node.sh` passes the validator public key
     // alongside the matching signing key.
     let config = AccountsConfig {
@@ -214,11 +214,11 @@ pub fn write_genesis_config(output_dir: &Path, num_funder_wallets: u32) -> Resul
 // ACCOUNTS CONFIG
 // ================================================================================================
 
-/// File name of the additional accounts config `miden-validator genesis` loads through
+/// File name of the additional accounts config `miden-genesis build` loads through
 /// `--accounts-config`.
 pub const ACCOUNTS_CONFIG_FILE: &str = "accounts.toml";
 
-/// The `accounts.toml` that `miden-validator genesis` loads through `--accounts-config`.
+/// The `accounts.toml` that `miden-genesis build` loads through `--accounts-config`.
 #[derive(Serialize)]
 struct AccountsConfig {
     /// Rendered as `[[account]]` entries, each naming a `.mac` file the node loads verbatim.
