@@ -63,7 +63,7 @@ miden-standards           = { default-features = false, version = "=0.19.0" }
 # Declared here only so crates/web-client can depend on it and turn `std` on.
 # No code imports it, and this stanza does not enable the feature itself; the
 # rationale and blast radius are in crates/web-client/Cargo.toml.
-# 0.36.3 is the version already locked via the miden-client =0.18.3 (VM 0.36) graph.
+# 0.36.3 is the version already locked via the miden-client =0.19.0 (VM 0.36) graph.
 miden-precompiles-air = { default-features = false, version = "0.36.3" }
 
 # External dependencies
