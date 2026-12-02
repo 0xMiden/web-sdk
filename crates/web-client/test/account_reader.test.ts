@@ -83,7 +83,7 @@ test.describe("AccountReader tests", () => {
         .build();
       await client.addAccountSecretKeyToWebStore(account.id(), key);
       await client.newAccount(account, false);
-      const expectedRoot = account.storage().getItem(target).toHex();
+      const expectedRoot = account.storage().getMapEntries(target)[0].root;
       const reader = await client.accountReader(account.id());
       const reads = [];
       const restore = [];
