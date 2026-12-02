@@ -2120,11 +2120,11 @@ export interface NotesResource {
   get(noteId: NoteInput): Promise<InputNoteRecord | null>;
 
   /**
-   * List sent (output) notes, optionally filtered by status, IDs or nullifiers.
-   * A script root query returns an empty list, since script roots are only
-   * tracked for received notes.
+   * List sent (output) notes, optionally filtered by status, IDs, script roots,
+   * nullifiers or details commitments. A sent note without a known recipient
+   * has no script root and never matches a script-root filter.
    *
-   * @param query - Optional filter by note status, note IDs or nullifiers.
+   * @param query - Optional note filter.
    */
   listSent(query?: NoteQuery): Promise<OutputNoteRecord[]>;
 
