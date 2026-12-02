@@ -19,8 +19,10 @@ export async function getAccountAuthByPubKeyCommitment(dbId, pubKeyCommitmentHex
         .where("pubKeyCommitmentHex")
         .equals(pubKeyCommitmentHex)
         .first();
+    // No key for this commitment is an answer, not a failure: the Rust keystore reads it as
+    // `None`, as `getAccountIdByKeyCommitment` does for a missing mapping.
     if (!accountSecretKey) {
-        throw new Error("Account auth not found in cache.");
+        return null;
     }
     const data = {
         secretKey: accountSecretKey.secretKeyHex,
