@@ -144,6 +144,22 @@ function sameNoteKeys<T>(
   );
 }
 
+// Consumed notes come back in on-chain execution order, so a list that only
+// changed order is new. The other note filters define no order, and comparing
+// them as sets keeps a reordered refetch from re-rendering.
+const ORDERED_NOTE_FILTERS = new Set(["consumed"]);
+
+function sameNoteKeysInOrder<T>(
+  prev: readonly T[],
+  next: readonly T[],
+  keyOf: (item: T) => string | null
+): boolean {
+  return (
+    prev.length === next.length &&
+    prev.every((item, index) => keyOf(item) === keyOf(next[index]))
+  );
+}
+
 function consumableNoteKey(record: ConsumableNoteRecord): string | null {
   try {
     return noteKey(record.inputNoteRecord());
@@ -267,9 +283,12 @@ export const useMidenStore = create<MidenStoreState>()((set, get) => ({
   setNotesIfChanged: (notes, filterKey) =>
     set((state) => {
       const prevNotes = state.notesByFilter.get(filterKey) ?? [];
+      const sameNotes = ORDERED_NOTE_FILTERS.has(filterKey)
+        ? sameNoteKeysInOrder
+        : sameNoteKeys;
       if (
         state.notesByFilter.has(filterKey) &&
-        sameNoteKeys(prevNotes, notes, noteKey)
+        sameNotes(prevNotes, notes, noteKey)
       ) {
         return {};
       }
