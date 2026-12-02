@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import React, { useLayoutEffect } from "react";
 import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
 import { MidenProvider, useMiden } from "../../context/MidenProvider";
+import { useLocalStoreContext } from "../../context/LocalStoreContext";
 import { SignerContext } from "../../context/SignerContext";
 import { useMidenStore } from "../../store/MidenStore";
 import { useSessionAccount } from "../../hooks/useSessionAccount";
@@ -131,7 +132,10 @@ describe("MidenProvider local workspaces", () => {
         );
         const oldClient = useMidenStore.getState().client!;
         vi.mocked(oldClient.syncState).mockClear();
-        const nextClient = { ...oldClient, terminate: vi.fn() } as WebClient;
+        const nextClient = {
+          ...oldClient,
+          terminate: vi.fn(),
+        } as unknown as WebClient;
         let finishCreate!: (client: WebClient) => void;
         vi.mocked(WebClient.createClient).mockReturnValueOnce(
           new Promise((resolve) => {
@@ -168,8 +172,9 @@ describe("MidenProvider local workspaces", () => {
         expect(oldClient.terminate).toHaveBeenCalledTimes(remount ? 1 : 0);
 
         await act(async () => finishCreate(nextClient));
-        expect(observations.at(-1)?.client).toBe(nextClient);
-        expect(observations.at(-1)?.isReady).toBe(true);
+        const committed = observations[observations.length - 1];
+        expect(committed?.client).toBe(nextClient);
+        expect(committed?.isReady).toBe(true);
       } finally {
         vi.unstubAllGlobals();
       }
@@ -179,7 +184,7 @@ describe("MidenProvider local workspaces", () => {
   it("restores the session for each named local store when switching A to B to A", async () => {
     const pendingSessions: (string | null)[] = [];
     function Session() {
-      const { isLocalStorePending } = useMiden();
+      const { isLocalStorePending } = useLocalStoreContext();
       const { sessionAccountId } = useSessionAccount({
         fund: async () => {},
         assetId: "0x1234",

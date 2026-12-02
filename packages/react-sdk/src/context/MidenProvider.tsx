@@ -18,6 +18,7 @@ import { resolveRpcUrl } from "../utils/network";
 import { resolveTransactionProver } from "../utils/prover";
 import { useSigner } from "./SignerContext";
 import { initializeSignerAccount } from "../utils/signerAccount";
+import { LocalStoreContext } from "./LocalStoreContext";
 
 interface MidenContextValue {
   client: WebClient | null;
@@ -37,10 +38,6 @@ interface MidenContextValue {
    * keys. Signer selection alone does not change it; local clients use null.
    */
   clientStoreName: string | null;
-  /** Store name of the committed local client, or null for the default store. */
-  clientLocalStoreName: string | null;
-  /** A configured local workspace is waiting for its client to commit. */
-  isLocalStorePending: boolean;
   /** Whether the external signer is connected (null = no signer provider) */
   signerConnected: boolean | null;
 }
@@ -76,10 +73,10 @@ export function MidenProvider({
   errorComponent,
 }: MidenProviderProps) {
   const {
-    client,
+    client: committedClient,
     clientStoreName,
     clientLocalStoreName,
-    isReady,
+    isReady: isCommittedClientReady,
     isInitializing,
     initError,
     signerConnected,
@@ -118,6 +115,12 @@ export function MidenProvider({
     [config]
   );
   const localStoreName = resolvedConfig.storeName ?? null;
+  const isLocalStorePending =
+    signerContext === null &&
+    (localStoreName !== clientLocalStoreName ||
+      (localStoreName !== null && !isInitializedRef.current));
+  const client = isLocalStorePending ? null : committedClient;
+  const isReady = !isLocalStorePending && isCommittedClientReady;
   // Resolving a prover constructs WASM objects (TransactionProver), which
   // is only safe after the WASM module has initialized. On the lazy
   // entries no top-level await precedes first render, so resolving in a
@@ -263,7 +266,8 @@ export function MidenProvider({
       const store = useMidenStore.getState();
       if (
         store.client !== null &&
-        (store.clientStoreName !== null ||
+        (localStoreName !== null ||
+          store.clientStoreName !== null ||
           store.clientLocalStoreName !== localStoreName)
       ) {
         store.resetInMemoryState();
@@ -523,17 +527,18 @@ export function MidenProvider({
     prover: defaultProver,
     signerAccountId,
     clientStoreName,
-    clientLocalStoreName,
-    isLocalStorePending:
-      signerIsConnected === null && localStoreName !== clientLocalStoreName,
     hasSigner: signerContext !== null,
     signerConnected,
   };
 
   return (
-    <MidenContext.Provider value={contextValue}>
-      {children}
-    </MidenContext.Provider>
+    <LocalStoreContext.Provider
+      value={{ clientLocalStoreName, isLocalStorePending }}
+    >
+      <MidenContext.Provider value={contextValue}>
+        {children}
+      </MidenContext.Provider>
+    </LocalStoreContext.Provider>
   );
 }
 

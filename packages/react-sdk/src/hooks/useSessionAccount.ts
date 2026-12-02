@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import { useMidenStore } from "../store/MidenStore";
+import { useLocalStoreContext } from "../context/LocalStoreContext";
 import { captureClientReadGuard } from "../store/clientReadGuard";
 import {
   AccountStorageMode,
@@ -55,11 +56,10 @@ export function useSessionAccount(
     isReady,
     sync,
     clientStoreName = null,
-    clientLocalStoreName = null,
-    isLocalStorePending = false,
     signerConnected = null,
     hasSigner,
   } = useMiden();
+  const { clientLocalStoreName, isLocalStorePending } = useLocalStoreContext();
   const setAccounts = useMidenStore((state) => state.setAccounts);
 
   const [sessionAccountId, setSessionAccountId] = useState<string | null>(null);
