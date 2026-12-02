@@ -85,6 +85,13 @@ function scenario({
 const paths = (step) => step.with.path.trim().split(/\s+/);
 
 describe("release publication contracts", () => {
+  it("queues publishing workflows before qualification", () => {
+    expect(workflow.concurrency).toEqual({
+      group: "web-sdk-publish",
+      queue: "max",
+    });
+  });
+
   it("builds canonical WASM independently of native binaries and publication", () => {
     expect(buildId).not.toBe("publish");
     expect(needsOf(build)).toEqual(["check-version"]);
