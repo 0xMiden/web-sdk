@@ -119,8 +119,11 @@ export function MidenProvider({
     signerContext === null &&
     (localStoreName !== clientLocalStoreName ||
       (localStoreName !== null && !isInitializedRef.current));
-  const client = isLocalStorePending ? null : committedClient;
-  const isReady = !isLocalStorePending && isCommittedClientReady;
+  const isWorkspaceTransitionPending =
+    isLocalStorePending ||
+    (signerContext?.isConnected === true && clientLocalStoreName !== null);
+  const client = isWorkspaceTransitionPending ? null : committedClient;
+  const isReady = !isWorkspaceTransitionPending && isCommittedClientReady;
   // Resolving a prover constructs WASM objects (TransactionProver), which
   // is only safe after the WASM module has initialized. On the lazy
   // entries no top-level await precedes first render, so resolving in a
@@ -506,7 +509,7 @@ export function MidenProvider({
 
   // Child hooks share the outgoing cache until initialization clears it.
   if (
-    (isLocalStorePending && committedClient !== null) ||
+    (isWorkspaceTransitionPending && committedClient !== null) ||
     (isInitializing && loadingComponent)
   ) {
     return <>{loadingComponent}</>;
