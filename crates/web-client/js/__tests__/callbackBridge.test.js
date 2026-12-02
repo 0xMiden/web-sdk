@@ -246,6 +246,76 @@ describe("the production WebClient worker bridge", () => {
     expect(deliveryErrors).toEqual([]);
   });
 
+  it("returns Para review metadata through both worker hops without logging it", async () => {
+    vi.stubGlobal("Worker", RecordingWorker);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const review = {
+      transactionReviewUrl: "https://review.example/pending-1",
+      pendingTransactionId: "pending-1",
+    };
+    const sign = () => {
+      throw Object.assign(new Error("transaction review required"), review, {
+        name: "TransactionReviewRequired",
+      });
+    };
+
+    let workerAuthError;
+    class WorkerWebClient {
+      async createClientWithExternalKeystore(...args) {
+        this.sign = args[7];
+      }
+      lastAuthError() {
+        return workerAuthError;
+      }
+      async executeTransaction() {
+        try {
+          await this.sign("pk", "inputs");
+        } catch (error) {
+          workerAuthError = error;
+          throw Object.assign(new Error("authentication failed"), {
+            code: "AUTH",
+            help: "unlock wallet",
+          });
+        }
+      }
+    }
+
+    const { client, worker } = createClient({ sign });
+    const { deliveryErrors } = await connectWorker(worker, {
+      WebClient: WorkerWebClient,
+      AccountId: { fromHex: (value) => value },
+      TransactionRequest: { deserialize: () => ({}) },
+    });
+    const received = await client
+      .callMethodWithWorker(
+        MethodName.EXECUTE_TRANSACTION,
+        "account",
+        new Uint8Array()
+      )
+      .catch((error) => error);
+
+    expect(deliveryErrors).toEqual([]);
+    expect(received).toMatchObject({
+      message: "authentication failed: transaction review required",
+      code: "AUTH",
+      help: "unlock wallet",
+    });
+    expect.soft(workerAuthError).toMatchObject({
+      name: "TransactionReviewRequired",
+      ...review,
+    });
+    expect.soft(received).toMatchObject(review);
+
+    expect(errorLog.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const entry of errorLog.mock.calls.flat()) {
+      expect(entry?.transactionReviewUrl).toBeUndefined();
+      expect(entry?.pendingTransactionId).toBeUndefined();
+      expect(String(entry)).not.toContain(review.transactionReviewUrl);
+      expect(String(entry)).not.toContain(review.pendingTransactionId);
+    }
+  });
+
   it("preserves structured MASM diagnostics across a worker execution error", async () => {
     vi.stubGlobal("Worker", RecordingWorker);
     vi.spyOn(console, "log").mockImplementation(() => {});
