@@ -391,13 +391,6 @@ const methodHandlers = {
         submission.free?.();
         throw error;
       }
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") {
-        throw appendAuthError(error, authError);
-      }
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
       throw stashProvenBatchSubmission(error, String(submissionId));
     }
   },

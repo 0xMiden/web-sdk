@@ -697,7 +697,7 @@ describe("the production WebClient worker bridge", () => {
       .catch((error) => error);
     expect(retried.transactionReviewUrl).toBeUndefined();
     expect(retried.pendingTransactionId).toBeUndefined();
-    expect(retried.message).toContain("transaction review required");
+    expect(retried.message).toBe("network down");
     expectLogOmitsReview(errorLog);
 
     errorLog.mockClear();
