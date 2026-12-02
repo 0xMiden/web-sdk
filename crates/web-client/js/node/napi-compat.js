@@ -286,11 +286,27 @@ function patchSdkPrototypes(rawSdk) {
 
   // null -> undefined for Option<T> return methods
   for (const [cls, methods] of [
+    [rawSdk.Account, ["networkNoteAllowlist"]],
     [rawSdk.AccountPatch, ["finalNonce"]],
+    [
+      rawSdk.AccountProof,
+      [
+        "accountCode",
+        "accountHeader",
+        "getStorageMapEntries",
+        "getStorageMapSlotNames",
+        "getStorageSlotValue",
+        "hasStorageMapTooManyEntries",
+        "numStorageSlots",
+        "vaultFungibleAssets",
+      ],
+    ],
+    [rawSdk.AccountStatus, ["seed"]],
     [
       rawSdk.AccountStorage,
       ["getItem", "getMapEntries", "getMapEntriesPage", "getMapItem"],
     ],
+    [rawSdk.AdviceInputs, ["mappedValues"]],
     [rawSdk.AdviceMap, ["get", "insert"]],
     // The optional token metadata is unset on every faucet `newFaucet` creates.
     [
@@ -303,14 +319,61 @@ function patchSdkPrototypes(rawSdk) {
     // local chain, so the "no fee note" reading has to be the same on both bindings.
     [rawSdk.ExecutedTransaction, ["feeNote"]],
     [rawSdk.FeeSponsorshipNote, ["reclaimHeight"]],
+    [rawSdk.FetchedAccount, ["account"]],
+    [rawSdk.FetchedNote, ["asInputNote"]],
+    [rawSdk.InputNote, ["location", "proof"]],
+    [
+      rawSdk.InputNoteRecord,
+      [
+        "commitment",
+        "consumerTransactionId",
+        "id",
+        "inclusionProof",
+        "metadata",
+        "nullifier",
+        "recoveryNoteFile",
+      ],
+    ],
+    [
+      rawSdk.MintNote,
+      [
+        "recipientDigest",
+        "recipientScriptRoot",
+        "recipientSerialNumber",
+        "recipientStorage",
+      ],
+    ],
     [rawSdk.NoteConsumptionStatus, ["consumableAfterBlock"]],
+    [
+      rawSdk.NoteFile,
+      [
+        "afterBlockNum",
+        "detailsCommitment",
+        "inclusionProof",
+        "note",
+        "noteDetails",
+        "noteId",
+        "noteTag",
+        "nullifier",
+      ],
+    ],
+    [rawSdk.NoteSyncInfo, ["blockHeader", "mmrPath"]],
+    [rawSdk.OutputNote, ["assets", "intoFull"]],
+    [rawSdk.OutputNoteRecord, ["inclusionProof", "nullifier", "recipient"]],
     [rawSdk.P2ideNote, ["reclaimHeight", "timelockHeight"]],
+    [rawSdk.StorageMapWitness, ["get"]],
     [rawSdk.SwapNote, ["paybackTarget", "paybackRecipient"]],
+    [rawSdk.TransactionArgs, ["getNoteArgs", "txScript"]],
+    [rawSdk.TransactionProver, ["endpoint"]],
     // `authArg` and `feeConversionSalt` are how a caller checks what a request
     // declared about paying its fee, so they have to read the same on both
     // bindings — the salt tests in `fee_conversion_salt.test.ts` compare with
     // `== null` for exactly this reason.
-    [rawSdk.TransactionRequest, ["authArg", "feeConversionSalt", "scriptArg"]],
+    [
+      rawSdk.TransactionRequest,
+      ["accountCodeUpgrade", "authArg", "feeConversionSalt", "scriptArg"],
+    ],
+    [rawSdk.TransactionStatus, ["getBlockNum", "getCommitTimestamp"]],
   ]) {
     if (!cls?.prototype) continue;
     for (const method of methods) {
