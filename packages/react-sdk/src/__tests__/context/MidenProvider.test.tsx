@@ -1,13 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import React, { useLayoutEffect } from "react";
-import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
+import {
+  type AccountHeader,
+  type InputNoteRecord,
+  WasmWebClient as WebClient,
+} from "@miden-sdk/miden-sdk";
 import { MidenProvider, useMiden } from "../../context/MidenProvider";
 import { useLocalStoreContext } from "../../context/LocalStoreContext";
 import { SignerContext } from "../../context/SignerContext";
 import { useMidenStore } from "../../store/MidenStore";
+import { useAccounts } from "../../hooks/useAccounts";
+import { useAssetMetadata } from "../../hooks/useAssetMetadata";
+import { useNotes } from "../../hooks/useNotes";
+import { useNoteStream } from "../../hooks/useNoteStream";
 import { useSessionAccount } from "../../hooks/useSessionAccount";
 import { useSyncState } from "../../hooks/useSyncState";
+import {
+  createMockAccountHeader,
+  createMockInputNoteRecord,
+} from "../mocks/miden-sdk";
 import { createMockSignerContext } from "../mocks/signer-context";
 
 beforeEach(() => {
@@ -85,18 +97,25 @@ describe("MidenProvider local workspaces", () => {
   const workspaceB = { storeName: "workspace:b", autoSyncInterval: 0 };
 
   it.each(["same-name remount", "A-to-B switch"])(
-    "hides the old client during a named workspace %s",
+    "isolates outgoing state during a named workspace %s",
     async (transition) => {
       const remount = transition === "same-name remount";
+      const outgoingAssets: string[] = [];
+      const incomingAssets = ["0x1234"];
       const observations: {
         client: WebClient | null;
         isReady: boolean;
         sessionAccountId: string | null;
         committedClient: WebClient | null;
+        cachedCounts: number[];
       }[] = [];
       let observeTransition = false;
       function Consumer() {
         const { client, isReady } = useMiden();
+        const { accounts } = useAccounts();
+        const { notes } = useNotes();
+        const { notes: streamedNotes } = useNoteStream({ status: "all" });
+        useAssetMetadata(observeTransition ? incomingAssets : outgoingAssets);
         const { sync } = useSyncState();
         const { sessionAccountId } = useSessionAccount({
           fund: async () => {},
@@ -109,6 +128,7 @@ describe("MidenProvider local workspaces", () => {
             isReady,
             sessionAccountId,
             committedClient: useMidenStore.getState().client,
+            cachedCounts: [accounts.length, notes.length, streamedNotes.length],
           });
           if (observations.length === 1) void sync();
         });
@@ -116,7 +136,7 @@ describe("MidenProvider local workspaces", () => {
       }
       const workspace = (config: typeof workspaceA) => (
         <MidenProvider config={config}>
-          <Consumer />
+          <Consumer key={config.storeName} />
         </MidenProvider>
       );
       vi.stubGlobal("localStorage", {
@@ -132,8 +152,20 @@ describe("MidenProvider local workspaces", () => {
         );
         const oldClient = useMidenStore.getState().client!;
         vi.mocked(oldClient.syncState).mockClear();
+        vi.mocked(oldClient.endpoint).mockClear();
+        act(() => {
+          const store = useMidenStore.getState();
+          store.setAccounts([
+            createMockAccountHeader() as unknown as AccountHeader,
+          ]);
+          store.setNotes(
+            [createMockInputNoteRecord() as unknown as InputNoteRecord],
+            "all"
+          );
+        });
         const nextClient = {
           ...oldClient,
+          endpoint: vi.fn(() => "https://rpc.workspace-b.example"),
           terminate: vi.fn(),
         } as unknown as WebClient;
         let finishCreate!: (client: WebClient) => void;
@@ -155,12 +187,21 @@ describe("MidenProvider local workspaces", () => {
           expect(WebClient.createClient).toHaveBeenCalledTimes(2)
         );
 
+        expect({
+          cachedCounts: observations[0].cachedCounts,
+          endpointCalls: vi.mocked(oldClient.endpoint).mock.calls.length,
+          hasOutgoingClient: observations[0].committedClient === oldClient,
+        }).toEqual({
+          cachedCounts: [0, 0, 0],
+          endpointCalls: 0,
+          hasOutgoingClient: false,
+        });
         expect(observations[0]).toMatchObject({
           client: null,
           isReady: false,
           sessionAccountId: null,
+          committedClient: null,
         });
-        expect(observations[0].committedClient).toBe(oldClient);
         expect(
           observations.every(
             ({ sessionAccountId }) => sessionAccountId === null
@@ -175,11 +216,51 @@ describe("MidenProvider local workspaces", () => {
         const committed = observations[observations.length - 1];
         expect(committed?.client).toBe(nextClient);
         expect(committed?.isReady).toBe(true);
+        expect(nextClient.endpoint).toHaveBeenCalled();
       } finally {
         vi.unstubAllGlobals();
       }
     }
   );
+
+  it("shows a configured loader before clearing the old workspace and until replacement is ready", async () => {
+    const loadingClients: (WebClient | null)[] = [];
+    function Loading() {
+      useLayoutEffect(() => {
+        loadingClients.push(useMidenStore.getState().client);
+      }, []);
+      return <span>Opening workspace</span>;
+    }
+    const workspace = (config: typeof workspaceA) => (
+      <MidenProvider config={config} loadingComponent={<Loading />}>
+        <StatusDisplay />
+      </MidenProvider>
+    );
+    const { rerender } = render(workspace(workspaceA));
+    await waitFor(() =>
+      expect(screen.getByTestId("ready").textContent).toBe("true")
+    );
+    const oldClient = useMidenStore.getState().client!;
+    const nextClient = { ...oldClient } as unknown as WebClient;
+    loadingClients.length = 0;
+    let finishCreate!: (client: WebClient) => void;
+    vi.mocked(WebClient.createClient).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishCreate = resolve;
+      })
+    );
+
+    rerender(workspace(workspaceB));
+    await waitFor(() =>
+      expect(WebClient.createClient).toHaveBeenCalledTimes(2)
+    );
+    expect(screen.getByText("Opening workspace")).toBeTruthy();
+    expect(loadingClients[0]).toBe(oldClient);
+    expect(useMidenStore.getState().client).toBeNull();
+    await act(async () => finishCreate(nextClient));
+    expect(screen.queryByText("Opening workspace")).toBeNull();
+    expect(screen.getByTestId("ready").textContent).toBe("true");
+  });
 
   it("restores the session for each named local store when switching A to B to A", async () => {
     const pendingSessions: (string | null)[] = [];
