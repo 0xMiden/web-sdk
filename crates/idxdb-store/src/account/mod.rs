@@ -42,6 +42,8 @@ use miden_client::store::{
 };
 use miden_client::{AccountError, Felt, Word};
 use miden_client_proto::{decode_unchecked, encode};
+use serde::Serialize;
+use wasm_bindgen::JsValue;
 
 use super::IdxdbStore;
 use crate::account::js_bindings::idxdb_get_account_addresses;
@@ -100,7 +102,7 @@ fn missing_code_error(code_root: &str) -> StoreError {
 
 /// The account components one snapshot read loads alongside the header.
 #[derive(Clone, Copy)]
-enum SnapshotParts {
+enum SnapshotParts<'a> {
     /// Code, storage with its maps, and the vault.
     Full,
     /// Code and storage slot headers only.
@@ -110,10 +112,10 @@ enum SnapshotParts {
     /// The account code only.
     Code,
     /// Storage slots and their maps.
-    Storage,
+    Storage(&'a AccountStorageFilter),
 }
 
-impl SnapshotParts {
+impl SnapshotParts<'_> {
     /// Returns `(code, storage, maps, assets)` in the order the JS snapshot reader takes them.
     fn flags(self) -> (bool, bool, bool, bool) {
         match self {
@@ -121,9 +123,16 @@ impl SnapshotParts {
             Self::Minimal => (true, true, false, false),
             Self::Vault => (false, false, false, true),
             Self::Code => (true, false, false, false),
-            Self::Storage => (false, true, true, false),
+            Self::Storage(_) => (false, true, true, false),
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum SnapshotMapFilter<'a> {
+    MapRoot { map_root: String },
+    SlotNames { slot_names: Vec<&'a str> },
 }
 
 impl IdxdbStore {
@@ -256,9 +265,29 @@ impl IdxdbStore {
     async fn get_account_snapshot(
         &self,
         account_id: AccountId,
-        parts: SnapshotParts,
+        parts: SnapshotParts<'_>,
     ) -> Result<Option<AccountSnapshotIdxdbObject>, StoreError> {
         let (code, storage, maps, assets) = parts.flags();
+        let map_filter = match parts {
+            SnapshotParts::Storage(AccountStorageFilter::Root(root)) => {
+                Some(SnapshotMapFilter::MapRoot { map_root: root.to_hex() })
+            },
+            SnapshotParts::Storage(AccountStorageFilter::SlotName(name)) => {
+                Some(SnapshotMapFilter::SlotNames { slot_names: alloc::vec![name.as_str()] })
+            },
+            SnapshotParts::Storage(AccountStorageFilter::SlotNames(names)) => {
+                Some(SnapshotMapFilter::SlotNames {
+                    slot_names: names.iter().map(StorageSlotName::as_str).collect(),
+                })
+            },
+            _ => None,
+        };
+        let map_filter = match map_filter {
+            Some(filter) => serde_wasm_bindgen::to_value(&filter).map_err(|err| {
+                StoreError::DatabaseError(format!("failed to serialize storage filter: {err:?}"))
+            })?,
+            None => JsValue::UNDEFINED,
+        };
         await_js(
             idxdb_get_account_snapshot(
                 self.db_id(),
@@ -267,6 +296,7 @@ impl IdxdbStore {
                 storage,
                 maps,
                 assets,
+                map_filter,
             ),
             "failed to fetch account snapshot",
         )
@@ -585,7 +615,7 @@ impl IdxdbStore {
         filter: AccountStorageFilter,
     ) -> Result<AccountStorage, StoreError> {
         let snapshot = self
-            .get_account_snapshot(account_id, SnapshotParts::Storage)
+            .get_account_snapshot(account_id, SnapshotParts::Storage(&filter))
             .await?
             .ok_or(StoreError::AccountDataNotFound(account_id))?;
         let account_storage_idxdb = snapshot.storage;

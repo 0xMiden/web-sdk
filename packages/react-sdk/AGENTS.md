@@ -48,6 +48,7 @@ rejects `feeFaucetId()` and asks you to sync first.
   config={{
     rpcUrl: "testnet",          // "mainnet" | "devnet" | "testnet" | "localhost" | "local" | custom URL
     network: "mainnet",         // optional: "mainnet" | "testnet" | "devnet", address prefix; wins over the rpcUrl inference
+    storeName: "workspace-alice", // optional: named store for a local keystore
     feeFaucetId: FEE_FAUCET,    // optional: what feeFaucetId() reports before the first sync
     prover: "testnet",          // "local" | "localhost" | "mainnet" | "devnet" | "testnet" | URL
                                 //   | { url, timeoutMs }
@@ -79,6 +80,11 @@ Keep the `config` object's identity stable: define it outside the component,
 or memoize it with `useMemo` when the component that renders `MidenProvider`
 re-renders. Without a signer provider, each new `config` object makes
 `MidenProvider` re-create its client and leave the replaced one running.
+
+`storeName` selects a named local store. A connected signer selects its own
+store. `useSessionAccount` keeps a separate session for each named local store.
+Before you reopen or delete a workspace store, stop work that uses its client,
+unmount the provider, and call `terminate()` on that client.
 
 `errorComponent` accepts either a static element or a function. Only the
 function form is handed the `Error`, so use it whenever you want to show what

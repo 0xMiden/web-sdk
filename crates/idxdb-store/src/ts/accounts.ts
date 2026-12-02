@@ -5,6 +5,7 @@ import {
   JsStorageSlot,
   JsVaultAsset,
   MidenDatabase,
+  STORAGE_SLOT_TYPE_MAP,
 } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 
@@ -85,7 +86,8 @@ export async function getAccountSnapshot(
   includeCode: boolean,
   includeStorage: boolean,
   maps: boolean,
-  assets: boolean
+  assets: boolean,
+  mapFilter?: { mapRoot: string } | { slotNames: string[] }
 ) {
   const db = getDatabase(dbId);
   const tables = [
@@ -99,10 +101,39 @@ export async function getAccountSnapshot(
   return db.dexie.transaction("r", tables, async () => {
     const header = await getAccountHeader(dbId, accountId);
     if (!header) return null;
+    const storageRead = includeStorage
+      ? getAccountStorage(dbId, accountId, [])
+      : Promise.resolve([]);
+    const readMaps = async () => {
+      if (!maps) return [];
+      if (!mapFilter) return getAccountStorageMaps(dbId, accountId);
+
+      const slots = (await storageRead) ?? [];
+      const mapSlots = slots.filter(
+        (slot) => slot.slotType === STORAGE_SLOT_TYPE_MAP
+      );
+      const selected =
+        "mapRoot" in mapFilter
+          ? mapSlots
+              .filter((slot) => slot.slotValue === mapFilter.mapRoot)
+              .slice(0, 1)
+          : mapSlots.filter((slot) =>
+              mapFilter.slotNames.includes(slot.slotName)
+            );
+      const entries = await Promise.all(
+        selected.map((slot) =>
+          db.latestStorageMapEntries
+            .where("[accountId+slotName]")
+            .equals([accountId, slot.slotName])
+            .toArray()
+        )
+      );
+      return entries.flat();
+    };
     const [code, storage, mapEntries, vaultAssets] = await Promise.all([
       includeCode ? getAccountCode(dbId, header.codeRoot) : undefined,
-      includeStorage ? getAccountStorage(dbId, accountId, []) : [],
-      maps ? getAccountStorageMaps(dbId, accountId) : [],
+      storageRead,
+      readMaps(),
       assets ? getAccountVaultAssets(dbId, accountId, []) : [],
     ]);
     return {
