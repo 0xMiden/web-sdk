@@ -4,7 +4,7 @@ import { useNotes } from "../../hooks/useNotes";
 import { useNoteStream } from "../../hooks/useNoteStream";
 import { useMiden } from "../../context/MidenProvider";
 import { useMidenStore } from "../../store/MidenStore";
-import { Address } from "@miden-sdk/miden-sdk";
+import { Address, type InputNoteRecord } from "@miden-sdk/miden-sdk";
 import {
   createMockWebClient,
   createMockInputNoteRecord,
@@ -80,7 +80,7 @@ describe("consumed order publish", () => {
     mockUseMiden.mockReturnValue({ client, isReady: true });
     useMidenStore.getState().setClient(client as never);
 
-    const seededNotes = [second, first];
+    const seededNotes = [second, first] as unknown as InputNoteRecord[];
     if (seedOrder) {
       const now = vi.spyOn(Date, "now").mockReturnValue(1000);
       try {
