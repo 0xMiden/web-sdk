@@ -1325,10 +1325,10 @@ export type NoteQuery =
     }
   | { ids: (string | NoteId)[] }
   /**
-   * Filter received notes by note script root, given as hex strings or Word
-   * instances (e.g. from `NoteScript.root()`). Notes match regardless of their
-   * state. Only supported by `notes.list`; `notes.listSent` returns an empty
-   * list for this query.
+   * Filter by note script root, given as hex strings or Word instances (e.g.
+   * from `NoteScript.root()`). Notes match regardless of their state. With
+   * `notes.listSent`, a sent note whose recipient is not known has no script
+   * root and never matches.
    */
   | { scriptRoots: (string | Word)[] }
   /**

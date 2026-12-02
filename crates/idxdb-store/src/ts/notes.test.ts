@@ -14,6 +14,7 @@ import {
   getOutputNotes,
   getOutputNotesFromIds,
   getOutputNotesFromNullifiers,
+  getOutputNotesFromScriptRoots,
   getUnspentInputNoteNullifiers,
   getNoteScript,
 } from "./notes.js";
@@ -1212,6 +1213,46 @@ describe("getOutputNotes", () => {
 // getOutputNotesFromIds
 // ================================================================================================
 
+describe("getOutputNotesFromScriptRoots", () => {
+  it("returns the sent notes whose script root matches, with their script", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a", SCRIPT_A);
+    await insertOutputNoteWithScript(dbId, "out-b", "root-b", SCRIPT_B);
+    await insertOutputNoteWithScript(dbId, "out-c", "root-c");
+
+    const notes = await getOutputNotesFromScriptRoots(dbId, [
+      "root-a",
+      "root-b",
+    ]);
+
+    expect(
+      notes!
+        .map((note) => [note.recipientDigest, note.serializedNoteScript])
+        .sort()
+    ).toEqual([
+      ["out-a", SCRIPT_A_BASE64],
+      ["out-b", uint8ArrayToBase64(SCRIPT_B)],
+    ]);
+  });
+
+  it("returns no notes for a root no sent note has", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a");
+
+    expect(await getOutputNotesFromScriptRoots(dbId, ["root-x"])).toEqual([]);
+  });
+
+  it("never matches a sent note whose recipient, and so script root, is unknown", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-partial");
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a");
+
+    const notes = await getOutputNotesFromScriptRoots(dbId, ["root-a"]);
+
+    expect(notes!.map((note) => note.recipientDigest)).toEqual(["out-a"]);
+  });
+});
+
 describe("getOutputNotesFromIds", () => {
   it("returns output notes matching the given IDs", async () => {
     const dbId = await openTestDb();
@@ -1475,6 +1516,12 @@ describe("error paths: unregistered dbId re-throws", () => {
   it("getInputNotesFromNullifiers rejects on bad dbId", async () => {
     await expect(
       getInputNotesFromNullifiers(BAD_DB, ["null1"])
+    ).rejects.toThrow();
+  });
+
+  it("getOutputNotesFromScriptRoots rejects on bad dbId", async () => {
+    await expect(
+      getOutputNotesFromScriptRoots(BAD_DB, ["root-a"])
     ).rejects.toThrow();
   });
 

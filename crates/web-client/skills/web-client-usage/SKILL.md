@@ -1548,8 +1548,8 @@ file that cannot have an id yet. Pass it to `NoteId.fromHex` when a `NoteId`
 instance is required.
 
 `{ scriptRoots }` narrows at the store level, without loading and screening
-unrelated notes. It is a received-note filter: `listSent` returns an empty list
-for it.
+unrelated notes. `listSent` takes it too; a sent note whose recipient is not
+known has no script root and never matches.
 
 ### Private-note transport
 
