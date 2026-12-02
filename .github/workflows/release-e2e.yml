@@ -1,0 +1,22 @@
+name: Release E2E
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-e2e.yml
+      - .github/workflows/coverage-badge.yml
+      - .github/workflows/test.yml
+      - .github/workflows/publish-web-sdk.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  qualify:
+    name: Qualify the SDK release
+    uses: ./.github/workflows/test.yml
+    with:
+      release: true
