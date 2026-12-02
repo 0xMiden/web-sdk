@@ -1,5 +1,21 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, afterEach, afterAll } from "vitest";
-vi.mock("../../Cargo.toml", () => ({}));
+const { BatchItem } = vi.hoisted(() => {
+  class BatchItem {
+    accountId() {
+      return { toString: () => "account" };
+    }
+    request() {
+      return { serialize: () => new Uint8Array([1]) };
+    }
+  }
+  return { BatchItem };
+});
+vi.mock("../../Cargo.toml", () => ({ BatchItem }));
+vi.mock("../wasm.js", () => ({
+  default: async () => ({ BatchItem }),
+  resolveWasmUrl: async () => undefined,
+}));
 import { WasmWebClient } from "../index.js";
 import { CallbackType, MethodName, WorkerAction } from "../constants.js";
 import {
@@ -11,6 +27,43 @@ import {
   serializeCallbackError,
   validateCallbackTimeoutMs,
 } from "../callbackBridge.js";
+
+const REVIEW_URL = "https://review.example/pending-1";
+const REVIEW_ID = "pending-1";
+
+function walkLogged(value, seen = new Set()) {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value === null || value === undefined ? "" : String(value);
+  }
+  if (seen.has(value)) return "";
+  seen.add(value);
+  const parts = [];
+  if (typeof value.message === "string") parts.push(value.message);
+  if (typeof value.stack === "string") parts.push(value.stack);
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (key === "message" || key === "stack") continue;
+    let prop;
+    try {
+      prop = value[key];
+    } catch {
+      continue;
+    }
+    if (typeof prop === "string") parts.push(prop);
+    else if (prop !== null && typeof prop === "object") {
+      parts.push(walkLogged(prop, seen));
+    }
+  }
+  return parts.join("\n");
+}
+
+function expectLogOmitsReview(errorLog) {
+  for (const entry of errorLog.mock.calls.flat()) {
+    const text = walkLogged(entry);
+    expect(text).not.toContain(REVIEW_URL);
+    expect(text).not.toContain(REVIEW_ID);
+  }
+}
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -45,6 +98,135 @@ function bridgeTo(callback, { timeoutMs } = {}) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("Para review handoff across a sign callback", () => {
+  const reviewError = () =>
+    Object.assign(new Error("transaction review required"), {
+      name: "TransactionReviewRequired",
+      transactionReviewUrl: REVIEW_URL,
+      pendingTransactionId: REVIEW_ID,
+    });
+
+  it("round-trips the two own strings for sign only", () => {
+    const thrown = reviewError();
+    expect(thrown.message).not.toContain(REVIEW_URL);
+    expect(thrown.message).not.toContain(REVIEW_ID);
+
+    const revived = deserializeCallbackError(
+      structuredClone(serializeCallbackError(thrown, "sign"))
+    );
+    expect(revived.name).toBe("TransactionReviewRequired");
+    expect(revived.message).toBe("transaction review required");
+    expect(revived.transactionReviewUrl).toBe(REVIEW_URL);
+    expect(revived.pendingTransactionId).toBe(REVIEW_ID);
+
+    for (const callbackType of ["getKey", "insertKey"]) {
+      const serialized = serializeCallbackError(thrown, callbackType);
+      expect(serialized.transactionReviewUrl).toBeUndefined();
+      expect(serialized.pendingTransactionId).toBeUndefined();
+    }
+  });
+
+  it("omits empty, non-string, inherited, throwing, and extra fields", () => {
+    const empty = Object.assign(new Error("transaction review required"), {
+      name: "TransactionReviewRequired",
+      transactionReviewUrl: "",
+      pendingTransactionId: "",
+    });
+    const emptySerialized = serializeCallbackError(empty, "sign");
+    expect(emptySerialized.transactionReviewUrl).toBeUndefined();
+    expect(emptySerialized.pendingTransactionId).toBeUndefined();
+
+    const nonString = Object.assign(new Error("transaction review required"), {
+      name: "TransactionReviewRequired",
+      transactionReviewUrl: { href: REVIEW_URL },
+      pendingTransactionId: 1,
+    });
+    const nonStringSerialized = serializeCallbackError(nonString, "sign");
+    expect(nonStringSerialized.transactionReviewUrl).toBeUndefined();
+    expect(nonStringSerialized.pendingTransactionId).toBeUndefined();
+    expect(JSON.stringify(nonStringSerialized)).not.toContain(REVIEW_URL);
+
+    const inherited = Object.assign(
+      Object.create({
+        transactionReviewUrl: REVIEW_URL,
+        pendingTransactionId: REVIEW_ID,
+      }),
+      {
+        message: "transaction review required",
+        name: "TransactionReviewRequired",
+      }
+    );
+    const inheritedSerialized = serializeCallbackError(inherited, "sign");
+    expect(inheritedSerialized.transactionReviewUrl).toBeUndefined();
+    expect(inheritedSerialized.pendingTransactionId).toBeUndefined();
+
+    const throwing = Object.assign(new Error("transaction review required"), {
+      name: "TransactionReviewRequired",
+      pendingTransactionId: REVIEW_ID,
+    });
+    Object.defineProperty(throwing, "transactionReviewUrl", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error(REVIEW_URL);
+      },
+    });
+    const throwingSerialized = serializeCallbackError(throwing, "sign");
+    expect(throwingSerialized.message).toBe("transaction review required");
+    expect(throwingSerialized.transactionReviewUrl).toBeUndefined();
+    expect(throwingSerialized.pendingTransactionId).toBe(REVIEW_ID);
+    expect(() => structuredClone(throwingSerialized)).not.toThrow();
+
+    const extra = Object.assign(reviewError(), { noteId: "note-secret" });
+    const extraSerialized = serializeCallbackError(extra, "sign");
+    expect(extraSerialized.noteId).toBeUndefined();
+    expect(extraSerialized.transactionReviewUrl).toBe(REVIEW_URL);
+    const extraRevived = deserializeCallbackError(
+      structuredClone(extraSerialized)
+    );
+    expect(extraRevived.noteId).toBeUndefined();
+    expect(extraRevived.transactionReviewUrl).toBe(REVIEW_URL);
+    expect(extraRevived.pendingTransactionId).toBe(REVIEW_ID);
+
+    const rebuilt = deserializeCallbackError({
+      message: "transaction review required",
+      name: "TransactionReviewRequired",
+      transactionReviewUrl: "",
+      pendingTransactionId: REVIEW_ID,
+      noteId: "note-secret",
+    });
+    expect(rebuilt.transactionReviewUrl).toBeUndefined();
+    expect(rebuilt.pendingTransactionId).toBe(REVIEW_ID);
+    expect(rebuilt.noteId).toBeUndefined();
+  });
+
+  it("does not copy a cause that owns both strings", () => {
+    const cause = reviewError();
+    cause.message = "nested";
+    const thrown = Object.assign(reviewError(), { cause });
+    const serialized = serializeCallbackError(thrown, "sign");
+    expect(serialized.transactionReviewUrl).toBe(REVIEW_URL);
+    expect(serialized.pendingTransactionId).toBe(REVIEW_ID);
+    expect(serialized.cause.transactionReviewUrl).toBeUndefined();
+    expect(serialized.cause.pendingTransactionId).toBeUndefined();
+    expect(JSON.stringify(serialized.cause)).not.toContain(REVIEW_URL);
+    expect(JSON.stringify(serialized.cause)).not.toContain(REVIEW_ID);
+  });
+
+  it("documents the default browser worker on the handoff changelog line", () => {
+    const changelog = readFileSync(
+      new URL("../../../../CHANGELOG.md", import.meta.url),
+      "utf8"
+    );
+    const handoffLine = changelog
+      .split("\n")
+      .find((line) => line.includes("TransactionReviewRequired"));
+    expect(handoffLine).toContain("default browser worker");
+    expect(handoffLine).not.toContain("noteTransportUrl");
+    expect(handoffLine).not.toContain("/rpc.Api");
+  });
 });
 
 describe("the production WebClient worker bridge", () => {
@@ -314,6 +496,224 @@ describe("the production WebClient worker bridge", () => {
       expect(String(entry)).not.toContain(review.transactionReviewUrl);
       expect(String(entry)).not.toContain(review.pendingTransactionId);
     }
+  });
+
+  it("keeps Para review fields on signing rejections and off logs, retries, and stale auth", async () => {
+    vi.stubGlobal("Worker", RecordingWorker);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    let phase = "sign";
+    let authError = null;
+    const retryThrows = [];
+    const reused = Object.assign(new Error("authentication failed"), {
+      code: "AUTH",
+      help: "unlock wallet",
+    });
+    class WorkerWebClient {
+      async createClientWithExternalKeystore(...args) {
+        this.sign = args[7];
+      }
+      lastAuthError() {
+        return authError;
+      }
+      async rejectSigning() {
+        try {
+          await this.sign("pk", "inputs");
+        } catch (error) {
+          authError = error;
+          throw Object.assign(new Error("authentication failed"), {
+            code: "AUTH",
+            help: "unlock wallet",
+          });
+        }
+      }
+      async executeTransaction() {
+        if (phase === "uninitialized") {
+          throw new Error("Client not initialized");
+        }
+        if (phase === "reuse") {
+          try {
+            await this.sign("pk", "inputs");
+          } catch (error) {
+            authError = error;
+            throw reused;
+          }
+        }
+        if (phase === "reuse-again") throw reused;
+        await this.rejectSigning();
+      }
+      async executeTransactionAt() {
+        await this.rejectSigning();
+      }
+      async submitNewTransactionBatch() {
+        if (phase === "unknown") {
+          throw Object.assign(new Error("outcome unknown"), {
+            code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN",
+            submission: {
+              free() {},
+              transactionIds: () => [{ toHex: () => "tx-1" }],
+            },
+          });
+        }
+        await this.rejectSigning();
+      }
+      async retryProvenBatch() {
+        throw retryThrows.shift();
+      }
+    }
+
+    const sign = () => {
+      throw Object.assign(new Error("transaction review required"), {
+        name: "TransactionReviewRequired",
+        transactionReviewUrl: REVIEW_URL,
+        pendingTransactionId: REVIEW_ID,
+      });
+    };
+    const { client, worker } = createClient({ sign });
+    const { deliveryErrors } = await connectWorker(worker, {
+      WebClient: WorkerWebClient,
+      AccountId: { fromHex: (value) => value },
+      TransactionRequest: { deserialize: () => ({}) },
+      TransactionProver: { deserialize: () => ({}) },
+      ChainAnchor: { deserialize: () => ({ free() {} }) },
+      BatchItem: class {},
+    });
+    const account = { toString: () => "account" };
+    const request = { serialize: () => new Uint8Array([1]) };
+    const anchor = { serialize: () => new Uint8Array([2]) };
+    const prover = { serialize: () => new Uint8Array([3]) };
+    const calls = [
+      [
+        "executeTransaction",
+        () => client.executeTransaction(account, request),
+        "INDEX.JS: Error in executeTransaction:",
+      ],
+      [
+        "executeTransactionAt",
+        () => client.executeTransactionAt(account, request, anchor),
+        "INDEX.JS: Error in executeTransactionAt:",
+      ],
+      [
+        "submitNewTransaction",
+        () => client.submitNewTransaction(account, request),
+        "INDEX.JS: Error in submitNewTransaction:",
+      ],
+      [
+        "submitNewTransactionWithProver",
+        () => client.submitNewTransactionWithProver(account, request, prover),
+        "INDEX.JS: Error in submitNewTransactionWithProver:",
+      ],
+      [
+        "submitNewTransactionBatch",
+        () => client.submitNewTransactionBatch([new BatchItem()]),
+        "INDEX.JS: Error in submitNewTransactionBatch (worker):",
+      ],
+    ];
+
+    for (const [methodName, call, outerLabel] of calls) {
+      errorLog.mockClear();
+      const received = await call().catch((error) => error);
+      expect(received).toMatchObject({
+        message: "authentication failed: transaction review required",
+        code: "AUTH",
+        help: "unlock wallet",
+        transactionReviewUrl: REVIEW_URL,
+        pendingTransactionId: REVIEW_ID,
+      });
+      const labels = errorLog.mock.calls.map((entry) => entry[0]);
+      expect(labels).toContain("WORKER: Error occurred - %s");
+      expect(labels).toContain(
+        `WebClient: Error from worker in ${methodName}:`
+      );
+      expect(labels).toContain(outerLabel);
+      for (const entry of errorLog.mock.calls) {
+        if (
+          entry[0] === `WebClient: Error from worker in ${methodName}:` ||
+          entry[0] === outerLabel
+        ) {
+          expect(entry[1]).toMatchObject({
+            message: "authentication failed: transaction review required",
+            code: "AUTH",
+            help: "unlock wallet",
+          });
+          expect(entry[1].transactionReviewUrl).toBeUndefined();
+          expect(entry[1].pendingTransactionId).toBeUndefined();
+          expect(entry[1]).not.toBe(received);
+        }
+      }
+      expectLogOmitsReview(errorLog);
+    }
+
+    errorLog.mockClear();
+    phase = "reuse";
+    const firstReuse = await client
+      .executeTransaction(account, request)
+      .catch((error) => error);
+    expect(firstReuse.pendingTransactionId).toBe(REVIEW_ID);
+    expectLogOmitsReview(errorLog);
+
+    errorLog.mockClear();
+    phase = "reuse-again";
+    const secondReuse = await client
+      .executeTransaction(account, request)
+      .catch((error) => error);
+    expect(secondReuse.transactionReviewUrl).toBeUndefined();
+    expect(secondReuse.pendingTransactionId).toBeUndefined();
+    expect(secondReuse.message).toBe(
+      "authentication failed: transaction review required"
+    );
+    expectLogOmitsReview(errorLog);
+
+    errorLog.mockClear();
+    phase = "uninitialized";
+    const uninitialized = await client
+      .executeTransaction(account, request)
+      .catch((error) => error);
+    expect(uninitialized.message).toBe(
+      "Client not initialized: transaction review required"
+    );
+    expect(uninitialized.transactionReviewUrl).toBeUndefined();
+    expect(uninitialized.pendingTransactionId).toBeUndefined();
+    expectLogOmitsReview(errorLog);
+
+    phase = "sign";
+    await client.executeTransaction(account, request).catch((error) => error);
+
+    errorLog.mockClear();
+    phase = "unknown";
+    const unknown = await client
+      .submitNewTransactionBatch([new BatchItem()])
+      .catch((error) => error);
+    expect(unknown.code).toBe("BATCH_SUBMISSION_OUTCOME_UNKNOWN");
+    expect(unknown.transactionReviewUrl).toBeUndefined();
+    expect(unknown.pendingTransactionId).toBeUndefined();
+    expect(unknown.submissionId).toEqual(expect.any(String));
+    expectLogOmitsReview(errorLog);
+
+    errorLog.mockClear();
+    retryThrows.push(new Error("network down"));
+    const retried = await client
+      .retryProvenBatch(unknown.submissionId)
+      .catch((error) => error);
+    expect(retried.transactionReviewUrl).toBeUndefined();
+    expect(retried.pendingTransactionId).toBeUndefined();
+    expect(retried.message).toContain("transaction review required");
+    expectLogOmitsReview(errorLog);
+
+    errorLog.mockClear();
+    retryThrows.push(
+      Object.assign(new Error("applying to the store failed"), {
+        code: "ApplyTransactionAfterSubmitFailed",
+      })
+    );
+    const applied = await client
+      .retryProvenBatch(unknown.submissionId)
+      .catch((error) => error);
+    expect(applied.transactionReviewUrl).toBeUndefined();
+    expect(applied.pendingTransactionId).toBeUndefined();
+    expect(applied.message).toBe("applying to the store failed");
+    expectLogOmitsReview(errorLog);
+    expect(deliveryErrors).toEqual([]);
   });
 
   it("preserves structured MASM diagnostics across a worker execution error", async () => {
@@ -1449,6 +1849,40 @@ describe("transaction authentication error detail", () => {
 });
 
 describe("executeTransaction auth error boundaries", () => {
+  it("keeps an in-thread rejection free of Para handoff fields", async () => {
+    const review = Object.assign(new Error("transaction review required"), {
+      name: "TransactionReviewRequired",
+      transactionReviewUrl: REVIEW_URL,
+      pendingTransactionId: REVIEW_ID,
+    });
+    const error = Object.assign(new Error("authentication failed"), {
+      code: "AUTH",
+      help: "unlock wallet",
+    });
+    const wasmWebClient = {
+      executeTransaction: async () => {
+        throw error;
+      },
+      lastAuthError: () => review,
+    };
+    const client = Object.assign(Object.create(WasmWebClient.prototype), {
+      worker: null,
+      wasmWebClient,
+      getWasmWebClient: async () => wasmWebClient,
+      _wasmCallChain: Promise.resolve(),
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(client.executeTransaction({}, {})).rejects.toBe(error);
+      expect(wasmWebClient.lastAuthError()).toBe(review);
+      expect(error.transactionReviewUrl).toBeUndefined();
+      expect(error.pendingTransactionId).toBeUndefined();
+      expectLogOmitsReview(log);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each(["wallet locked", new Error("wallet locked")])(
     "enriches direct errors while preserving the native code and identity",
     async (detail) => {

@@ -1,6 +1,10 @@
 import loadWasm from "../../dist/wasm.js";
 import { CallbackType, MethodName, WorkerAction } from "../constants.js";
-import { appendAuthError, createCallbackForwarder } from "../callbackBridge.js";
+import {
+  appendAuthError,
+  createCallbackForwarder,
+  transactionReviewHandoff,
+} from "../callbackBridge.js";
 
 let wasmModule = null;
 /** Optional WASM URL from the main thread (classic worker path, #286). */
@@ -70,8 +74,25 @@ const stashProvenBatchSubmission = (error, reuseId) => {
   return error;
 };
 
+// Off the Error: the worker logs that object, and a later throw must not replay it.
+const reviewHandoffs = new WeakMap();
+
+const noteReviewHandoff = (error, before, after) => {
+  if (before === after) return;
+  const handoff = transactionReviewHandoff(after);
+  if (
+    handoff.transactionReviewUrl === undefined &&
+    handoff.pendingTransactionId === undefined
+  ) {
+    return;
+  }
+  reviewHandoffs.set(error, handoff);
+};
+
 const serializeError = (error) => {
   if (error instanceof Error) {
+    const handoff = reviewHandoffs.get(error);
+    if (handoff) reviewHandoffs.delete(error);
     return {
       name: error.name,
       message: error.message,
@@ -85,6 +106,7 @@ const serializeError = (error) => {
       masm: error.masm,
       submissionId: error.submissionId,
       transactionIds: error.transactionIds,
+      ...handoff,
     };
   }
 
@@ -177,6 +199,25 @@ const callbackProxies = {
     callbackForwarder.forward(CallbackType.SIGN, [pubKey, signingInputs]),
 };
 
+// Wraps a call whose Rust entry clears auth state before it can sign.
+const runAuthAttempt = async (run) => {
+  let before;
+  let sawBefore = false;
+  try {
+    before = wasmWebClient.lastAuthError();
+    sawBefore = true;
+    return await run();
+  } catch (error) {
+    const authError = wasmWebClient.lastAuthError();
+    if (typeof error === "string") throw appendAuthError(error, authError);
+    if (error instanceof Error) {
+      error.message = appendAuthError(error.message, authError);
+      if (sawBefore) noteReviewHandoff(error, before, authError);
+    }
+    throw error;
+  }
+};
+
 // Define a mapping from method names to handler functions.
 const methodHandlers = {
   [MethodName.SYNC_STATE]: async () => {
@@ -217,22 +258,9 @@ const methodHandlers = {
     const transactionRequest = wasm.TransactionRequest.deserialize(
       transactionRequestBytes
     );
-    let result;
-    try {
-      result = await wasmWebClient.executeTransaction(
-        accountId,
-        transactionRequest
-      );
-    } catch (error) {
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") {
-        throw appendAuthError(error, authError);
-      }
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
-      throw error;
-    }
+    const result = await runAuthAttempt(() =>
+      wasmWebClient.executeTransaction(accountId, transactionRequest)
+    );
     const serializedResult = result.serialize();
     return serializedResult.buffer;
   },
@@ -247,22 +275,14 @@ const methodHandlers = {
       new Uint8Array(serializedAnchor)
     );
     try {
-      const result = await wasmWebClient.executeTransactionAt(
-        accountId,
-        transactionRequest,
-        anchor
-      );
-      const serializedResult = result.serialize();
-      return serializedResult.buffer;
-    } catch (error) {
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") {
-        throw appendAuthError(error, authError);
-      }
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
-      throw error;
+      return await runAuthAttempt(async () => {
+        const result = await wasmWebClient.executeTransactionAt(
+          accountId,
+          transactionRequest,
+          anchor
+        );
+        return result.serialize().buffer;
+      });
     } finally {
       // Rebuilt from bytes on every anchored execution and the largest
       // transient here, since it carries a partial blockchain. The binding
@@ -301,20 +321,9 @@ const methodHandlers = {
       transactionRequestBytes
     );
 
-    let result;
-    try {
-      result = await wasmWebClient.executeTransaction(
-        accountId,
-        transactionRequest
-      );
-    } catch (error) {
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") throw appendAuthError(error, authError);
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
-      throw error;
-    }
+    const result = await runAuthAttempt(() =>
+      wasmWebClient.executeTransaction(accountId, transactionRequest)
+    );
 
     const transactionId = result.id().toHex();
 
@@ -352,15 +361,11 @@ const methodHandlers = {
         )
     );
     try {
-      return await wasmWebClient.submitNewTransactionBatch(items);
+      return await runAuthAttempt(() =>
+        wasmWebClient.submitNewTransactionBatch(items)
+      );
     } catch (error) {
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") {
-        throw appendAuthError(error, authError);
-      }
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
+      if (typeof error === "string") throw error;
       throw stashProvenBatchSubmission(error);
     }
   },
@@ -412,20 +417,9 @@ const methodHandlers = {
       ? wasm.TransactionProver.deserialize(proverPayload)
       : undefined;
 
-    let result;
-    try {
-      result = await wasmWebClient.executeTransaction(
-        accountId,
-        transactionRequest
-      );
-    } catch (error) {
-      const authError = wasmWebClient.lastAuthError();
-      if (typeof error === "string") throw appendAuthError(error, authError);
-      if (error instanceof Error) {
-        error.message = appendAuthError(error.message, authError);
-      }
-      throw error;
-    }
+    const result = await runAuthAttempt(() =>
+      wasmWebClient.executeTransaction(accountId, transactionRequest)
+    );
 
     const transactionId = result.id().toHex();
 
