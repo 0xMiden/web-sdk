@@ -272,9 +272,6 @@ impl IdxdbStore {
             SnapshotParts::Storage(AccountStorageFilter::Root(root)) => {
                 Some(SnapshotMapFilter::MapRoot { map_root: root.to_hex() })
             },
-            SnapshotParts::Storage(AccountStorageFilter::SlotName(name)) => {
-                Some(SnapshotMapFilter::SlotNames { slot_names: alloc::vec![name.as_str()] })
-            },
             SnapshotParts::Storage(AccountStorageFilter::SlotNames(names)) => {
                 Some(SnapshotMapFilter::SlotNames {
                     slot_names: names.iter().map(StorageSlotName::as_str).collect(),
