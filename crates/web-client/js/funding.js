@@ -214,7 +214,7 @@ export async function solvePow(challengeHex, target, signal) {
  * @param {{ AccountId: { fromHex: Function, fromBech32: Function } }} args.wasm
  * @param {typeof fetch} args.fetch
  * @param {AbortSignal} [args.signal] Cancels pending requests and the PoW search.
- * @returns {Promise<{ noteId: string, transactionId: string, faucetId: string, amount: bigint }>}
+ * @returns {Promise<import("./types/api-types.js").FundingNote>}
  */
 export async function requestNoteFromFaucet({
   faucetUrl,
@@ -240,8 +240,9 @@ export async function requestNoteFromFaucet({
     throw fundingInvalid("invalid faucet metadata response");
   }
 
+  const modern = hasFundingService(metadata.version);
   const actualIdHex = resolveFaucetAccountIdHex(metadata.id, network, wasm);
-  if (normalizeHex(actualIdHex) !== normalizeHex(feeFaucetIdHex)) {
+  if (!modern && normalizeHex(actualIdHex) !== normalizeHex(feeFaucetIdHex)) {
     throw fundingInvalid(
       `faucet issues ${actualIdHex}, but the chain's fee asset is ${feeFaucetIdHex}`
     );
@@ -281,7 +282,9 @@ export async function requestNoteFromFaucet({
 
   const tokensUrl = joinUrl(base, "get_tokens");
   tokensUrl.searchParams.set("account_id", accountIdHex);
-  tokensUrl.searchParams.set("is_private_note", "false");
+  if (!modern) {
+    tokensUrl.searchParams.set("is_private_note", "false");
+  }
   tokensUrl.searchParams.set("asset_amount", resolvedAmount.toString());
   tokensUrl.searchParams.set("challenge", challengeBody.challenge);
   tokensUrl.searchParams.set("nonce", nonce.toString());
@@ -289,14 +292,14 @@ export async function requestNoteFromFaucet({
   if (
     mint == null ||
     typeof mint.note_id !== "string" ||
-    typeof mint.tx_id !== "string"
+    (typeof mint.tx_id !== "string" && !(modern && mint.tx_id === undefined))
   ) {
     throw fundingInvalid("invalid faucet get_tokens response");
   }
 
   return {
     noteId: mint.note_id,
-    transactionId: mint.tx_id,
+    transactionId: mint.tx_id ?? null,
     faucetId: feeFaucetIdHex,
     amount: resolvedAmount,
   };
@@ -525,12 +528,40 @@ async function getJson(fetchFn, url, signal, parse) {
   }
 }
 
+function hasFundingService(version) {
+  if (typeof version !== "string") return false;
+  const parts =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(
+      version
+    );
+  if (!parts) return false;
+  const [, major, minor, patch, prerelease] = parts;
+  if (
+    prerelease
+      ?.slice(1)
+      .split(".")
+      .some((part) => /^0\d+$/.test(part))
+  ) {
+    return false;
+  }
+  // Faucet 0.17.0 moved issuance to the funding service; metadata now identifies the sender.
+  return (
+    major !== "0" ||
+    Number(minor) > 17 ||
+    (minor === "17" && (patch !== "0" || !prerelease))
+  );
+}
+
 function resolveFaucetAccountIdHex(id, network, wasm) {
   if (id.startsWith("0x") || id.startsWith("0X")) {
     // Validate via wasm when present.
     if (wasm?.AccountId?.fromHex) {
       const parsed = wasm.AccountId.fromHex(id);
-      return typeof parsed.toString === "function" ? parsed.toString() : id;
+      try {
+        return typeof parsed.toString === "function" ? parsed.toString() : id;
+      } finally {
+        parsed.free?.();
+      }
     }
     return id;
   }
@@ -542,9 +573,13 @@ function resolveFaucetAccountIdHex(id, network, wasm) {
     throw fundingInvalid("cannot decode faucet bech32 address");
   }
   const parsed = wasm.AccountId.fromBech32(id);
-  return typeof parsed.toString === "function"
-    ? parsed.toString()
-    : String(parsed);
+  try {
+    return typeof parsed.toString === "function"
+      ? parsed.toString()
+      : String(parsed);
+  } finally {
+    parsed.free?.();
+  }
 }
 
 function normalizeHex(hex) {

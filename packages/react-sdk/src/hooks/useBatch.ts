@@ -4,6 +4,7 @@ import { useMiden } from "../context/MidenProvider";
 import type { BatchOptions, BatchResult, TransactionStage } from "../types";
 import { parseAccountId } from "../utils/accountParsing";
 import { MidenError, assertSignerConnected } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 
 export interface UseBatchResult {
   /** Submit a multi-transaction batch atomically. */
@@ -72,6 +73,7 @@ export function useBatch(): UseBatchResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const batch = useCallback(
     async (options: BatchOptions): Promise<BatchResult> => {
@@ -92,6 +94,7 @@ export function useBatch(): UseBatchResult {
       }
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
@@ -116,7 +119,7 @@ export function useBatch(): UseBatchResult {
           return new BatchItem(accountId, item.request as never);
         });
 
-        setStage("submitting");
+        if (current(epoch)) setStage("submitting");
         const blockNumber = await (
           client as unknown as {
             submitNewTransactionBatch: (items: BatchItem[]) => Promise<number>;
@@ -124,30 +127,31 @@ export function useBatch(): UseBatchResult {
         ).submitNewTransactionBatch(wasmItems);
 
         const summary: BatchResult = { blockNumber };
-        setStage("complete");
-        setResult(summary);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(summary);
 
         await sync();
         return summary;
       } catch (err) {
         const e = err instanceof Error ? err : new Error(String(err));
-        setError(e);
-        setStage("idle");
+        if (current(epoch)) setError(e);
+        if (current(epoch)) setStage("idle");
         throw e;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
         isBusyRef.current = false;
       }
     },
-    [client, isReady, signerConnected, sync]
+    [client, isReady, signerConnected, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return { batch, result, isLoading, stage, error, reset };
 }

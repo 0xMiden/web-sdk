@@ -17,7 +17,7 @@ export default defineConfig({
 });
 ```
 
-**Vite 5 or 6.** `@miden-sdk/vite-plugin` declares `peerDependencies.vite: "^5.0.0 || ^6.0.0"`. A fresh `npm create vite` scaffold is on Vite 7 and will not satisfy that peer, so pin Vite to 6 for now, and read the plugin's own `peerDependencies` before assuming a newer major works.
+**Vite 5 through 8.** Check the installed plugin's peer range and use the Node.js version required by your Vite release.
 
 `midenVitePlugin` is exported both as a named export and as the default export, so `import midenVitePlugin from "@miden-sdk/vite-plugin"` works too. It declares `enforce: "pre"`, so its `config` hook runs ahead of other plugins'.
 

@@ -3,7 +3,8 @@
 On testnet and devnet, new wallets need the native fee asset before they can
 submit their first transaction. `accounts.requestFundingNote` asks a development
 faucet for a public P2ID note, and `accounts.fundAccount` also waits for that
-note, consumes it, and waits for confirmation.
+note, verifies it contains the chain's native fee asset, consumes it, and
+waits for confirmation.
 
 ```typescript
 import { MidenClient } from "@miden-sdk/miden-sdk";
@@ -19,6 +20,11 @@ const receipt = await client.accounts.requestFundingNote(wallet);
 const funded = await client.accounts.fundAccount(wallet);
 // { noteId, transactionId, balance }
 ```
+
+The request-only receipt is available before on-chain verification.
+`receipt.faucetId` is the expected fee asset issuer. `receipt.transactionId`
+is the mint transaction ID when the faucet provides it, or `null` on current
+public faucets. `funded.transactionId` identifies the consumption transaction.
 
 Defaults:
 

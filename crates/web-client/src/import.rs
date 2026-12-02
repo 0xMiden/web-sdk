@@ -18,11 +18,11 @@ use crate::{WebClient, js_error_with_context};
 #[js_export]
 impl WebClient {
     #[js_export(js_name = "importAccountFile")]
-    pub async fn import_account_file(&self, account_file: AccountFile) -> Result<String, JsErr> {
+    pub async fn import_account_file(&self, account_file: &AccountFile) -> Result<String, JsErr> {
         let keystore = self.get_keystore().await?;
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let account_data: NativeAccountFile = account_file.into();
+        let account_data: NativeAccountFile = account_file.clone().into();
         let account_id = account_data.account().id().to_string();
         let (account, auth_secret_keys) = account_data.into_parts();
 
@@ -99,30 +99,20 @@ impl WebClient {
     /// metadata-less imports have no note ID; this method recovers the `NoteId`
     /// from the note file when one is available.
     #[js_export(js_name = "importNoteFile")]
-    pub async fn import_note_file(&self, note_file: NoteFile) -> Result<String, JsErr> {
+    pub async fn import_note_file(&self, note_file: &NoteFile) -> Result<String, JsErr> {
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let native_note_file: NativeNoteFile = note_file.into();
-        let note_id = match &native_note_file {
-            NativeNoteFile::NoteId(id) => Some(id.to_string()),
-            NativeNoteFile::Committed { note, .. } => Some(note.id().to_string()),
-            NativeNoteFile::ExpectedNote { .. } => None,
+        let native_note_file: NativeNoteFile = note_file.clone().into();
+        let identity = match &native_note_file {
+            NativeNoteFile::NoteId(id) => id.to_string(),
+            NativeNoteFile::Committed { note, .. } => note.id().to_string(),
+            NativeNoteFile::ExpectedNote { details, .. } => details.commitment().to_hex(),
         };
-        let commitments = client
+        client
             .import_notes(&[native_note_file])
             .await
-            .map_err(|err| js_error_with_context(err, "failed to import note"))?;
-        match note_id {
-            Some(id) => Ok(id),
-            // Only reached for the `ExpectedNote` variant, which `import_notes`
-            // always imports (details are self-contained), so the vec is
-            // non-empty here. Guard against an empty result regardless rather
-            // than index blindly.
-            None => commitments
-                .first()
-                .map(miden_client::note::NoteDetailsCommitment::to_hex)
-                .ok_or_else(|| from_str_err("import produced no note commitment")),
-        }
+            .map(|_| identity)
+            .map_err(|err| js_error_with_context(err, "failed to import note"))
     }
 }
 
@@ -137,12 +127,12 @@ impl WebClient {
 pub async fn import_store(store_name: &str, store_dump: &str) -> Result<(), JsValue> {
     let store = idxdb_store::IdxdbStore::new(store_name.into())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to open store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to open store: {err:?}")))?;
 
     store
         .import_store(store_dump.to_string())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to import store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to import store: {err:?}")))?;
 
     Ok(())
 }

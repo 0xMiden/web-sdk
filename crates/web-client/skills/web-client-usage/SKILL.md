@@ -45,18 +45,20 @@ const summary = await client._withInnerWebClient(async (inner) => {
 });
 ```
 
-**You must hold your own mutex around this.** The call chain serializes the
-callback against external callers, but it does not make the callback atomic.
-While `fn` runs, the client's re-entrancy depth is raised so that calls made
-*by* `fn` run inline instead of queueing - that is what stops `fn` deadlocking
-against itself. The consequence is the trap: if an unrelated task runs during
-one of `fn`'s `await`s and calls into the SDK, it also sees a raised depth,
-also runs inline, and races wasm-bindgen's borrow check. The chain will not
-save you there; only your own mutex around the whole `_withInnerWebClient`
-call will.
+The call chain serializes the callback against every other queued call: such a
+call that an unrelated task makes during one of `fn`'s `await`s queues behind
+`fn`. Local reads (`getAccounts`, `getInputNotes`, `getTransactions`,
+`getSyncHeight` and the like) take no turn, so they run without waiting. `inner` is a trusted handle, and only calls made through it run inline in
+the slot `fn` holds - that is what stops `fn` deadlocking against itself. So
+inside `fn`, call the SDK only through `inner`: a queued call through `client` or
+any other reference queues behind `fn` and never settles while `fn` awaits it.
+Calls through `inner` run inline, so await them one at a time. The raw-bound
+accessors (`lastAuthError()`, the `keystore` getter, and on mock clients
+`proveBlock()` and `serializeMock*()`) never queue, so do not call them from
+another task while `fn` runs.
 
-Do not let the `inner` reference escape the callback either - it is only valid
-for the duration of `fn`.
+Do not let the `inner` reference escape the callback either - once `fn` settles,
+calls through it queue like any other call.
 
 It is marked `@internal`: pin the SDK version if you depend on it, and re-test
 the low-level surface on every upgrade.
@@ -620,6 +622,22 @@ decoded.tag();
 decoded.serialNumber();
 decoded.intoNote();
 ```
+
+## Browser Storage and Note Recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ## Decode Standard Notes
 
@@ -1783,10 +1801,8 @@ VM, such as a failing `assert`, rejects with
 `code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM
 diagnostic, so branch on `error.code` and show `error.message`. Browser builds
 set `code` on the error; Node.js errors only prefix the message with
-`"<CODE>: "`. Procedure and span fields are not structured yet.
-In the browser, a library that fails to build (`buildLibrary`, including an inline
-`{ namespace, code }` library of `compile.txScript` or `compile.noteScript`) rejects with a bare
-string that has no `code`.
+`"<CODE>: "`. In the browser a failing assertion can also carry `error.masm`,
+described above; the procedure and cause chain are not structured yet.
 
 ### MASM shape
 

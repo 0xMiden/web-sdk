@@ -710,6 +710,10 @@ const { noteId, transactionId, balance } =
 const receipt = await client.accounts.requestFundingNote(wallet);
 ```
 
+The request-only receipt reports a mint `transactionId` of `null` on faucets
+that omit it. `fundAccount` verifies the committed payment note contains the
+chain's fee asset before consuming it and returns the consumption transaction ID.
+
 Defaults use `https://faucet-api.testnet.miden.io` /
 `https://faucet-api.devnet.miden.io` from the RPC endpoint. Other networks need
 `faucetUrl`. The mint request is never retried: after a failure that retains a
@@ -796,6 +800,22 @@ for (const record of all) {
   }
 }
 ```
+
+### Browser Storage and Note Recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ### Decode Standard Notes
 
@@ -1180,9 +1200,6 @@ MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`, 
 transaction program that fails in the VM (for example a failing `assert`) rejects with
 `code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM diagnostic.
 Node.js errors prefix the message with `"<CODE>: "` instead of setting `code`.
-In the browser, a library that fails to build (`buildLibrary`, including an inline
-`{ namespace, code }` library of `compile.txScript` or `compile.noteScript`) rejects with a bare
-string that has no `code`.
 
 ```ts
 try {
@@ -1435,6 +1452,21 @@ const heights = await client.chain.getNullifierCommitHeights([nullifierHex]);
 // RpcClient.getNullifierCommitHeights(words, blockFrom) is the standalone form
 // and returns NullifierUpdates for the consumed ones. Free headers, proofs and
 // updates yourself; passed Words are consumed on the browser entries.
+```
+
+### Check the Node's Health
+
+`client.checkHealth()` asks the node for its status and never rejects for a node problem: it resolves to `{ reachable: true, version, chainTip, genesisCommitment?, blockProducer? }`, where `blockProducer` carries the block producer's `version`, `status`, `chainTip` and `mempoolStats` (`unbatchedTransactions`, `proposedBatches`, `provenBatches`), or to `{ reachable: false, error }`. A mock client reports unreachable. The request runs outside the client's call queue, so it answers during a sync. `client.monitorHealth({ intervalMs, onChange })` checks every `intervalMs` (at most 2147483647) after the previous check settles, calls `onChange` with the first result and then only when reachability or the block producer's `status` changes, and returns a function that stops it; `terminate()` stops it too. `RpcClient.getStatus()` returns the same status as a `RpcStatusInfo` and rejects when the node cannot be reached.
+
+```typescript
+const health = await client.checkHealth();
+if (!health.reachable) console.warn(health.error);
+
+const stop = client.monitorHealth({
+  intervalMs: 15_000,
+  onChange: (health) => setOnline(health.reachable),
+});
+stop();
 ```
 
 ### Check the Node's Health

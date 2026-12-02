@@ -1,4 +1,4 @@
-import { getDatabase, } from "./schema.js";
+import { getDatabase, STORAGE_SLOT_TYPE_MAP, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 function seedToBase64(seed) {
     return seed ? uint8ArrayToBase64(seed) : undefined;
@@ -63,7 +63,7 @@ export async function getAccountHeader(dbId, accountId) {
         logWebStoreError(error, `Error while fetching account header for id: ${accountId}`);
     }
 }
-export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets) {
+export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets, mapFilter) {
     const db = getDatabase(dbId);
     const tables = [
         db.latestAccountHeaders,
@@ -76,10 +76,31 @@ export async function getAccountSnapshot(dbId, accountId, includeCode, includeSt
         const header = await getAccountHeader(dbId, accountId);
         if (!header)
             return null;
+        const storageRead = includeStorage
+            ? getAccountStorage(dbId, accountId, [])
+            : Promise.resolve([]);
+        const readMaps = async () => {
+            if (!maps)
+                return [];
+            if (!mapFilter)
+                return getAccountStorageMaps(dbId, accountId);
+            const slots = (await storageRead) ?? [];
+            const mapSlots = slots.filter((slot) => slot.slotType === STORAGE_SLOT_TYPE_MAP);
+            const selected = "mapRoot" in mapFilter
+                ? mapSlots
+                    .filter((slot) => slot.slotValue === mapFilter.mapRoot)
+                    .slice(0, 1)
+                : mapSlots.filter((slot) => mapFilter.slotNames.includes(slot.slotName));
+            const entries = await Promise.all(selected.map((slot) => db.latestStorageMapEntries
+                .where("[accountId+slotName]")
+                .equals([accountId, slot.slotName])
+                .toArray()));
+            return entries.flat();
+        };
         const [code, storage, mapEntries, vaultAssets] = await Promise.all([
             includeCode ? getAccountCode(dbId, header.codeRoot) : undefined,
-            includeStorage ? getAccountStorage(dbId, accountId, []) : [],
-            maps ? getAccountStorageMaps(dbId, accountId) : [],
+            storageRead,
+            readMaps(),
             assets ? getAccountVaultAssets(dbId, accountId, []) : [],
         ]);
         return {
@@ -935,8 +956,8 @@ export async function pruneAccountHistory(dbId, accountId, upToNonce) {
             // Nonces are stored as strings so we cannot use index range queries
             // (lexicographic ordering would be wrong). Filter in JS instead, one
             // page at a time: Dexie applies `limit` after the filter and a pruned
-            // header stops matching, so each pass reads the next page and the pruned
-            // headers are never held whole.
+            // header stops matching, so each pass reads the next page and a long
+            // history is never held whole.
             const candidateCodeRoots = new Set();
             for (;;) {
                 const toPrune = await db.historicalAccountHeaders
@@ -972,18 +993,20 @@ export async function pruneAccountHistory(dbId, accountId, upToNonce) {
             // Delete orphaned code: only check roots from the deleted headers,
             // and only if they are not referenced by any remaining header or foreign code.
             if (candidateCodeRoots.size > 0) {
-                const latestHeaders = await db.latestAccountHeaders.toArray();
-                const remainingHistorical = await db.historicalAccountHeaders.toArray();
-                const foreignCodes = await db.foreignAccountCode.toArray();
-                const referencedCodeRoots = new Set();
-                for (const h of latestHeaders)
-                    referencedCodeRoots.add(h.codeRoot);
-                for (const h of remainingHistorical)
-                    referencedCodeRoots.add(h.codeRoot);
-                for (const f of foreignCodes)
-                    referencedCodeRoots.add(f.codeRoot);
                 for (const root of candidateCodeRoots) {
-                    if (!referencedCodeRoots.has(root)) {
+                    const referenced = (await db.latestAccountHeaders
+                        .where("codeRoot")
+                        .equals(root)
+                        .first()) ||
+                        (await db.historicalAccountHeaders
+                            .where("codeRoot")
+                            .equals(root)
+                            .first()) ||
+                        (await db.foreignAccountCode
+                            .where("codeRoot")
+                            .equals(root)
+                            .first());
+                    if (!referenced) {
                         await db.accountCodes.where("root").equals(root).delete();
                         totalDeleted += 1;
                     }

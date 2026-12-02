@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act } from "@testing-library/react";
 import { useMultiSend } from "../../hooks/useMultiSend";
 import { useMiden } from "../../context/MidenProvider";
@@ -265,4 +266,34 @@ describe("useMultiSend", () => {
       expect(mockSync).toHaveBeenCalledTimes(1);
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useMultiSend,
+  invoke: (hook) =>
+    hook.sendMany({
+      from: "0xsender",
+      assetId: "0xfaucet",
+      recipients: [{ to: "0xrecipient", amount: 100n }],
+    }),
+  configureClient: () => ({
+    executeTransaction: vi
+      .fn()
+      .mockResolvedValue(createMockTransactionResult("0xfirst")),
+    proveTransaction: vi.fn().mockResolvedValue({}),
+    applyTransaction: vi.fn().mockResolvedValue({}),
+    getTransactions: vi.fn().mockResolvedValue([
+      {
+        id: vi.fn(() => ({ toHex: () => "0xfirst" })),
+        transactionStatus: vi.fn(() => ({
+          isPending: vi.fn(() => false),
+          isCommitted: vi.fn(() => true),
+          isDiscarded: vi.fn(() => false),
+        })),
+      },
+    ]),
+  }),
+  submission: "submitProvenTransaction",
+  success: 100,
+  overlap: false,
 });
