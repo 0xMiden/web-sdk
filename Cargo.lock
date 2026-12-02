@@ -2047,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "js-export-macro"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2389,7 +2389,8 @@ dependencies = [
 [[package]]
 name = "miden-client"
 version = "0.19.0"
-source = "git+https://github.com/0xMiden/rust-sdk?branch=igamigo-sync-validator-changes#2a05a0c65663800a32c3484382ff3210196c1468"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d18e9a4049c78e970979d7c5a0a6ef13b4558ca69aa9293d7b96e56cf28ec299"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2430,7 +2431,8 @@ dependencies = [
 [[package]]
 name = "miden-client-proto"
 version = "0.19.0"
-source = "git+https://github.com/0xMiden/rust-sdk?branch=igamigo-sync-validator-changes#2a05a0c65663800a32c3484382ff3210196c1468"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43437c9e072804ae1aa3a6b69da4082b2c22824cd23a99dda02369e039c8312e"
 dependencies = [
  "miden-client",
  "miden-objects",
@@ -2444,7 +2446,8 @@ dependencies = [
 [[package]]
 name = "miden-client-sqlite-store"
 version = "0.19.0"
-source = "git+https://github.com/0xMiden/rust-sdk?branch=igamigo-sync-validator-changes#2a05a0c65663800a32c3484382ff3210196c1468"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "457b30f4293019d6c5b23d98aa8182e07b60beb3f49e2b712a17a163ff502b4a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2463,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "miden-client-web"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "async-trait",
  "console_error_panic_hook",
@@ -2661,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "miden-idxdb-store"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2769,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "miden-mobile-prover"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "miden-client",
 ]
@@ -4943,7 +4946,7 @@ dependencies = [
 
 [[package]]
 name = "strip-masp-debug"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "miden-core",
  "miden-mast-package",
@@ -5079,7 +5082,7 @@ dependencies = [
 
 [[package]]
 name = "test-node-genesis"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "miden-agglayer",
