@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import {
+  beginConsumedNotesRead,
   useMidenStore,
   useNotesStore,
   useConsumableNotesStore,
@@ -94,7 +95,6 @@ export function useNotes(options?: NotesFilter): NotesResult {
   const beginLoadingNotes = useMidenStore((state) => state.beginLoadingNotes);
   const endLoadingNotes = useMidenStore((state) => state.endLoadingNotes);
   const setNotesIfChanged = useMidenStore((state) => state.setNotesIfChanged);
-  const beginNotesRead = useMidenStore((state) => state.beginNotesRead);
   const setConsumableNotesIfChanged = useMidenStore(
     (state) => state.setConsumableNotesIfChanged
   );
@@ -109,6 +109,8 @@ export function useNotes(options?: NotesFilter): NotesResult {
     const isCurrent = captureClientReadGuard(client);
     if (!isCurrent()) return;
 
+    const consumedReadTicket =
+      filterKey === "consumed" ? beginConsumedNotesRead() : undefined;
     const request = ++latestRequestRef.current;
     const loadingToken = beginLoadingNotes();
     setError(null);
@@ -117,7 +119,6 @@ export function useNotes(options?: NotesFilter): NotesResult {
       const filterType = getNoteFilterType(options?.status);
       const filter = new NoteFilter(filterType);
 
-      const readToken = beginNotesRead();
       const fetchedNotes = await client.getInputNotes(filter);
       if (!isCurrent()) return;
 
@@ -146,7 +147,11 @@ export function useNotes(options?: NotesFilter): NotesResult {
 
       if (!isCurrent()) return;
       // Smart refetch: only update store if note IDs changed (prevents unnecessary re-renders)
-      setNotesIfChanged(fetchedNotes, filterKey, readToken);
+      if (filterKey === "consumed") {
+        setNotesIfChanged(fetchedNotes, filterKey, consumedReadTicket);
+      } else {
+        setNotesIfChanged(fetchedNotes, filterKey);
+      }
       setConsumableNotesIfChanged(fetchedConsumable, accountKey);
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;
@@ -162,7 +167,6 @@ export function useNotes(options?: NotesFilter): NotesResult {
     accountKey,
     beginLoadingNotes,
     endLoadingNotes,
-    beginNotesRead,
     setNotesIfChanged,
     setConsumableNotesIfChanged,
   ]);

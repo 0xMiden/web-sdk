@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import {
+  beginConsumedNotesRead,
   useMidenStore,
   useNotesStore,
   useSyncStateStore,
@@ -65,7 +66,6 @@ export function useNoteStream(
   const noteFirstSeen = useNoteFirstSeenStore();
   const { lastSyncTime } = useSyncStateStore();
   const setNotesIfChanged = useMidenStore((state) => state.setNotesIfChanged);
-  const beginNotesRead = useMidenStore((state) => state.beginNotesRead);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -99,6 +99,8 @@ export function useNoteStream(
     const isCurrent = captureClientReadGuard(client);
     if (!isCurrent()) return;
 
+    const consumedReadTicket =
+      status === "consumed" ? beginConsumedNotesRead() : undefined;
     const request = ++latestRequestRef.current;
     setIsLoading(true);
     setError(null);
@@ -106,10 +108,13 @@ export function useNoteStream(
     try {
       const filterType = getNoteFilterType(status);
       const filter = new NoteFilter(filterType);
-      const readToken = beginNotesRead();
       const fetched = await client.getInputNotes(filter);
       if (!isCurrent()) return;
-      setNotesIfChanged(fetched, status, readToken);
+      if (status === "consumed") {
+        setNotesIfChanged(fetched, status, consumedReadTicket);
+      } else {
+        setNotesIfChanged(fetched, status);
+      }
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;
       setError(err instanceof Error ? err : new Error(String(err)));
@@ -117,7 +122,7 @@ export function useNoteStream(
       // Only a newer fetch can take ownership of this instance's loading flag.
       if (latestRequestRef.current === request) setIsLoading(false);
     }
-  }, [client, isReady, status, beginNotesRead, setNotesIfChanged]);
+  }, [client, isReady, status, setNotesIfChanged]);
 
   // Fetch on mount and after each sync
   useEffect(() => {

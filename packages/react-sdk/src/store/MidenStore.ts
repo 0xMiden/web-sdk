@@ -65,16 +65,10 @@ interface MidenStoreState {
   setAccounts: (accounts: AccountHeader[]) => void;
   setAccountDetails: (accountId: string, account: Account) => void;
   setNotes: (notes: InputNoteRecord[], filterKey: string) => void;
-  /**
-   * Starts a note read and returns its token. Pass the token to
-   * `setNotesIfChanged` so that a read that started earlier never replaces
-   * what a later read already published for the same filter.
-   */
-  beginNotesRead: () => number;
   setNotesIfChanged: (
     notes: InputNoteRecord[],
     filterKey: string,
-    readToken?: number
+    consumedReadTicket?: number
   ) => void;
   setConsumableNotes: (
     notes: ConsumableNoteRecord[],
@@ -218,11 +212,14 @@ function freshState() {
   };
 }
 
-// Read tokens increase across the store's lifetime, so a read started before a
-// reset still compares older than every read started after it.
-let lastNotesReadToken = 0;
-// The token of the newest read each note filter has published.
-const publishedNotesReads = new Map<string, number>();
+// A successful consumed read advances the ticket even if its order is already cached.
+let consumedNotesReadSeq = 0;
+let consumedNotesPublishedSeq = 0;
+
+export function beginConsumedNotesRead(): number {
+  consumedNotesReadSeq += 1;
+  return consumedNotesReadSeq;
+}
 
 export const useMidenStore = create<MidenStoreState>()((set, get) => ({
   ...freshState(),
@@ -300,14 +297,11 @@ export const useMidenStore = create<MidenStoreState>()((set, get) => ({
       };
     }),
 
-  beginNotesRead: () => ++lastNotesReadToken,
-
-  setNotesIfChanged: (notes, filterKey, readToken) =>
+  setNotesIfChanged: (notes, filterKey, consumedReadTicket) =>
     set((state) => {
-      if (readToken !== undefined) {
-        // A newer read already published this filter, even if it changed nothing.
-        if (readToken < (publishedNotesReads.get(filterKey) ?? 0)) return {};
-        publishedNotesReads.set(filterKey, readToken);
+      if (filterKey === "consumed" && consumedReadTicket !== undefined) {
+        if (consumedReadTicket < consumedNotesPublishedSeq) return state;
+        consumedNotesPublishedSeq = consumedReadTicket;
       }
       const prevNotes = state.notesByFilter.get(filterKey) ?? [];
       const sameNotes = ORDERED_NOTE_FILTERS.has(filterKey)
