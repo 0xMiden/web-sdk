@@ -1189,7 +1189,11 @@ test.describe("MASM error codes", () => {
         await client.transactions.execute({ account: wallet.id(), script });
         return null;
       } catch (e: any) {
-        return { code: e.code ?? null, message: e.message ?? String(e) };
+        return {
+          code: e.code ?? null,
+          message: e.message ?? String(e),
+          help: e.help ?? null,
+        };
       }
     });
 
@@ -1199,5 +1203,11 @@ test.describe("MASM error codes", () => {
     expect(result.message).toContain(
       "failed to execute transaction kernel program"
     );
+    // The help names the fields this SDK has, not the removed debug mode.
+    expect(result.help).toContain("error.masm");
+    expect(result.help).not.toContain("gives the error code");
+    expect(result.help).not.toContain("carries the same code");
+    expect(result.help).toContain("numeric assertion code");
+    expect(result.help).not.toMatch(/debug mode/i);
   });
 });

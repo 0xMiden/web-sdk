@@ -1801,7 +1801,8 @@ VM, such as a failing `assert`, rejects with
 `code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM
 diagnostic, so branch on `error.code` and show `error.message`. Browser builds
 set `code` on the error; Node.js errors only prefix the message with
-`"<CODE>: "`. Procedure and span fields are not structured yet.
+`"<CODE>: "`. In the browser a failing assertion can also carry `error.masm`,
+described above; the procedure and cause chain are not structured yet.
 
 ### MASM shape
 
