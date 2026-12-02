@@ -115,7 +115,9 @@ describe("MidenProvider local workspaces", () => {
         const { accounts } = useAccounts();
         const { notes } = useNotes();
         const { notes: streamedNotes } = useNoteStream({ status: "all" });
-        useAssetMetadata(observeTransition ? incomingAssets : outgoingAssets);
+        useAssetMetadata(
+          observeTransition && !isReady ? incomingAssets : outgoingAssets
+        );
         const { sync } = useSyncState();
         const { sessionAccountId } = useSessionAccount({
           fund: async () => {},
