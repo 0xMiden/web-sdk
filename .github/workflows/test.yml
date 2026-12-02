@@ -5,9 +5,15 @@ on:
   push:
     branches: [main, next]
   pull_request:
+  workflow_call:
+    inputs:
+      release_sha:
+        description: Exact SDK commit for Release E2E
+        required: true
+        type: string
 
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: "${{ github.workflow }} @ ${{ inputs.release_sha || github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
 env:
@@ -43,7 +49,7 @@ jobs:
       # rewrite Cargo.toml and Cargo.lock at runtime (Cargo.lock is in
       # `release_wasm`) without touching a tracked file, so the filter alone
       # reads an empty or docs-only marker PR as "nothing changed".
-      non_docs: ${{ steps.linked.outputs.found == 'true' && 'true' || steps.filter.outputs.non_docs }}
+      non_docs: ${{ inputs.release_sha != '' && 'true' || steps.linked.outputs.found == 'true' && 'true' || steps.filter.outputs.non_docs }}
       release_wasm: ${{ steps.linked.outputs.found == 'true' && 'true' || steps.filter.outputs.release_wasm }}
     steps:
       - &update-ca-certificates
@@ -58,9 +64,21 @@ jobs:
           dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
             ge "20260816ubuntu0.${ubuntu_version}.1"
       - uses: actions/checkout@v6
-      - uses: ./.github/actions/detect-linked-pr-markers
+        with:
+          ref: ${{ inputs.release_sha }}
+      - name: Verify release source
+        if: inputs.release_sha != ''
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          echo "SDK candidate: $RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - if: inputs.release_sha == ''
+        uses: ./.github/actions/detect-linked-pr-markers
         id: linked
-      - uses: dorny/paths-filter@v3
+      - if: inputs.release_sha == ''
+        uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
@@ -91,11 +109,10 @@ jobs:
               - 'tools/strip-masp-debug/**'
 
   build-web-client-dist-folder:
-    # Uses the `release-fast` cargo profile (LTO off, codegen-units=16) and
+    # Ordinary CI uses the `release-fast` cargo profile (LTO off, codegen-units=16) and
     # skips wasm-opt — both via the MIDEN_FAST_BUILD env var. The shipped
     # artifact is built with the canonical full-optimization `release`
-    # profile by the `verify-release-build` job (push to main/next, plus PRs
-    # that change the release-WASM toolchain).
+    # profile in Release E2E and in the separate `verify-release-build` job.
     # sccache + WarpBuilds/rust-cache layer together: rust-cache gives a
     # warm target/ directory, sccache gives finer per-crate caching that
     # survives even when target/ is partially invalidated.
@@ -114,16 +131,20 @@ jobs:
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       # Auto-patch miden-client dep against any "Client PR: #N" marker in
       # the PR description. Sticky comment is owned by build.yml's
       # build-wasm job (single comment per PR run); we don't post here.
       - name: Inject linked miden-client PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-client-pr
       # And any "Protocol PR: #N" marker. The protocol crates reach this
       # workspace transitively through miden-client, so they're pinned with a
       # workspace-wide [patch.crates-io] block rather than a dep rewrite —
       # which also redirects what the git-pinned miden-client compiles against.
       - name: Inject linked protocol PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-protocol-pr
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
@@ -186,7 +207,7 @@ jobs:
       - name: Add Rust Cache
         uses: WarpBuilds/rust-cache@9d0cc3090d9c87de74ea67617b246e978735b1a1 # v2.9.1
         with:
-          shared-key: rust-wasm
+          shared-key: ${{ inputs.release_sha != '' && 'rust-wasm-release' || 'rust-wasm' }}
           prefix-key: ${{ env.RUST_CACHE_KEY }}
           # Save the rust-cache on push to either long-lived branch so PR
           # restores hit warm caches regardless of base. main is the default
@@ -204,11 +225,11 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ inputs.release_sha != '' && '24' || '20' }}
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install ${{ inputs.release_sha != '' && '--frozen-lockfile' || '--no-frozen-lockfile' }}
 
       - name: Check TSC output equals committed JS
         run: |
@@ -220,6 +241,7 @@ jobs:
           diff -bur js ci_test_folder
 
       - name: Restore cache - dist folder
+        if: inputs.release_sha == ''
         id: dist-cache
         uses: actions/cache/restore@v4
         with:
@@ -230,7 +252,7 @@ jobs:
           restore-keys: ${{ runner.os }}-dist-fast-
 
       - name: Build project
-        if: steps.dist-cache.outputs.cache-hit != 'true'
+        if: inputs.release_sha == '' && steps.dist-cache.outputs.cache-hit != 'true'
         # MIDEN_WEB_DEV=true would enable profile.release.debug='full',
         # which adds full per-crate DWARF and accounts for ~9 of the 13-min
         # baseline. The line-tables-only debug already enabled by default
@@ -242,11 +264,23 @@ jobs:
         run: MIDEN_FAST_BUILD=true pnpm --filter @miden-sdk/miden-sdk run build
 
       - name: Save cache - dist folder
-        if: steps.dist-cache.outputs.cache-hit != 'true'
+        if: inputs.release_sha == '' && steps.dist-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ./crates/web-client/dist
           key: ${{ steps.dist-cache.outputs.cache-key }}
+
+      - name: Build optimized WASM for Release E2E
+        if: inputs.release_sha != ''
+        run: |
+          pnpm --filter @miden-sdk/miden-sdk run build
+          git diff --exit-code -- Cargo.lock
+          ./scripts/verify-wasm-size.sh
+      - name: Run the optimized MT smoke
+        if: inputs.release_sha != ''
+        run: |
+          pnpm --filter @miden-sdk/miden-sdk run test:install:ci
+          pnpm --filter @miden-sdk/miden-sdk exec node scripts/verify-release-mt.mjs
 
       - name: Upload artifacts for matrix jobs
         uses: actions/upload-artifact@v4
@@ -267,8 +301,10 @@ jobs:
     runs-on: warp-ubuntu-latest-x64-8x
     needs: [changes]
     if: |
-      (github.event_name == 'push' && needs.changes.outputs.non_docs == 'true') ||
-      (github.event_name == 'pull_request' && needs.changes.outputs.release_wasm == 'true')
+      inputs.release_sha == '' && (
+        (github.event_name == 'push' && needs.changes.outputs.non_docs == 'true') ||
+        (github.event_name == 'pull_request' && needs.changes.outputs.release_wasm == 'true')
+      )
     env:
       # Tell sccache-action to use the GitHub Actions cache backend. The
       # action sets RUSTC_WRAPPER=sccache as a step output on success — we
@@ -284,12 +320,14 @@ jobs:
       # the PR description. Sticky comment is owned by build.yml's
       # build-wasm job (single comment per PR run); we don't post here.
       - name: Inject linked miden-client PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-client-pr
       # And any "Protocol PR: #N" marker. The protocol crates reach this
       # workspace transitively through miden-client, so they're pinned with a
       # workspace-wide [patch.crates-io] block rather than a dep rewrite —
       # which also redirects what the git-pinned miden-client compiles against.
       - name: Inject linked protocol PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-protocol-pr
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
@@ -387,7 +425,7 @@ jobs:
     name: React SDK lint and typecheck
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -424,7 +462,7 @@ jobs:
     name: Wasm bindgen types
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -459,7 +497,7 @@ jobs:
     name: Check that web client documentation is up-to-date
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -507,7 +545,7 @@ jobs:
     name: TypeScript unit suites
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -534,7 +572,7 @@ jobs:
     name: React SDK tests
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -600,7 +638,7 @@ jobs:
     name: React SDK tests (React 18)
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     env:
       REACT_18: 18.3.1
       TYPES_REACT_18: ^18.3.0
@@ -670,7 +708,7 @@ jobs:
     name: idxdb-store unit tests
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -698,7 +736,7 @@ jobs:
     name: vite-plugin unit tests
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -724,6 +762,7 @@ jobs:
 
   test-linked-client-scripts:
     name: linked client script unit tests
+    if: inputs.release_sha == ''
     runs-on: ubuntu-24.04
     steps:
       - *update-ca-certificates
@@ -736,6 +775,7 @@ jobs:
 
   test-bench-scripts:
     name: benchmark script unit tests
+    if: inputs.release_sha == ''
     runs-on: ubuntu-24.04
     needs: [changes]
     # No `if:` on `non_docs`. These tests cover the renderer that runs in the
@@ -756,6 +796,7 @@ jobs:
 
   lint-bench-workflows:
     name: benchmark workflow lint
+    if: inputs.release_sha == ''
     runs-on: ubuntu-24.04
     needs: [changes]
     # Also unconditional, and for the same reason as the job above: much of the
@@ -789,7 +830,7 @@ jobs:
     name: web-client unit tests
     runs-on: ubuntu-24.04
     needs: [changes]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -821,6 +862,8 @@ jobs:
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       - name: Fetch web client dist
         uses: actions/download-artifact@v4
         with:
@@ -833,20 +876,28 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ inputs.release_sha != '' && '24' || '20' }}
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Install Playwright browsers
         run: pnpm --filter @miden-sdk/react exec playwright install --with-deps
       - name: Run Playwright tests
+        if: inputs.release_sha == ''
         run: pnpm --filter @miden-sdk/react run test:integration
+      - name: Run React release integration tests
+        if: inputs.release_sha != ''
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/react-test-results.json
+        run: |
+          pnpm --filter @miden-sdk/react run test:integration --reporter=line,json
+          jq -e '.stats.expected > 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
   build-react-sdk:
     name: Build React SDK
     runs-on: ubuntu-24.04
     needs: [changes, build-web-client-dist-folder]
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
@@ -889,7 +940,7 @@ jobs:
       - id: out
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.release_sha == '' && github.event.pull_request.number || '' }}
           FALLBACK: ${{ env.MIDEN_CLIENT_REF }}
         run: |
           set -euo pipefail
@@ -918,9 +969,13 @@ jobs:
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       - name: Inject linked miden-client PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-client-pr
       - name: Inject linked protocol PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-protocol-pr
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
@@ -987,17 +1042,21 @@ jobs:
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       # Auto-patch miden-client dep against any "Client PR: #N" marker in
       # the PR description. Required for changes that depend on Rust-side
       # APIs not yet released to crates.io. Sticky comment owned by
       # build.yml's build-wasm job; we don't post here.
       - name: Inject linked miden-client PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-client-pr
       # And any "Protocol PR: #N" marker. The protocol crates reach this
       # workspace transitively through miden-client, so they're pinned with a
       # workspace-wide [patch.crates-io] block rather than a dep rewrite —
       # which also redirects what the git-pinned miden-client compiles against.
       - name: Inject linked protocol PR
+        if: inputs.release_sha == ''
         uses: ./.github/actions/inject-linked-protocol-pr
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
@@ -1035,7 +1094,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ inputs.release_sha != '' && '24' || '20' }}
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
@@ -1112,6 +1171,9 @@ jobs:
         env:
           SKIP_WEB_SERVER: "1"
         run: pnpm --filter @miden-sdk/miden-sdk exec playwright test --project=nodejs --workers=1
+      - name: Require passing Node.js tests
+        if: inputs.release_sha != ''
+        run: jq -e '.stats.expected > 0' crates/web-client/playwright-report/results.json
       - name: Stop test node
         if: always()
         run: ./scripts/stop-test-node.sh
@@ -1125,7 +1187,7 @@ jobs:
     # alphabetical `--shard=N/M` had a 20× variance between fastest and
     # slowest shards (2 min vs 41 min); see the playwright config comment
     # for the rationale and the per-shard file lists.
-    name: Integration tests (${{ matrix.project }})
+    name: Integration tests (${{ matrix.project }}${{ matrix.shard && format(' {0}/3', matrix.shard) || '' }})
     runs-on: warp-ubuntu-latest-x64-8x
     needs: [changes, build-web-client-dist-folder, build-test-node, resolve-client-ref]
     env:
@@ -1134,19 +1196,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project:
-          - ci-shard-1-tx-flows
-          - ci-shard-2-sync-and-state
-          - ci-shard-3-accounts-and-keys
-          - ci-shard-4-compile-and-misc
-          - ci-shard-account-allowlist
-        # Keep the full WebKit suite off the critical path of ordinary PRs.
+        project: >-
+          ${{ fromJSON(inputs.release_sha != ''
+            && '["ci-shard-account-allowlist"]'
+            || '["ci-shard-1-tx-flows","ci-shard-2-sync-and-state","ci-shard-3-accounts-and-keys","ci-shard-4-compile-and-misc","ci-shard-account-allowlist"]') }}
         include: >-
-          ${{ fromJSON((github.event_name == 'push' || needs.changes.outputs.release_wasm == 'true')
-            && '[{"project":"webkit"}]' || '[]') }}
+          ${{ fromJSON(inputs.release_sha != ''
+            && '[{"project":"chromium","shard":1},{"project":"chromium","shard":2},{"project":"chromium","shard":3},{"project":"webkit","shard":1},{"project":"webkit","shard":2},{"project":"webkit","shard":3}]'
+            || ((github.event_name == 'push' || needs.changes.outputs.release_wasm == 'true')
+            && '[{"project":"webkit"}]' || '[]')) }}
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
       - name: Fetch dist folder
@@ -1162,7 +1225,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ inputs.release_sha != '' && '24' || '20' }}
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
@@ -1218,9 +1281,17 @@ jobs:
         if: matrix.project == 'webkit'
         run: pnpm --filter @miden-sdk/miden-sdk exec playwright install --with-deps webkit
       - name: Run web client tests
-        run: pnpm --filter @miden-sdk/miden-sdk run test:ci --project=${{ matrix.project }}
-      - name: Require passing WebKit tests
-        if: matrix.project == 'webkit'
+        env:
+          PLAYWRIGHT_PROJECT: ${{ matrix.project }}
+          PLAYWRIGHT_SHARD: ${{ matrix.shard }}
+        run: |
+          args=(--project="$PLAYWRIGHT_PROJECT")
+          if [[ -n "$PLAYWRIGHT_SHARD" ]]; then
+            args+=(--shard="$PLAYWRIGHT_SHARD/3")
+          fi
+          pnpm --filter @miden-sdk/miden-sdk run test:ci "${args[@]}"
+      - name: Require passing browser tests
+        if: inputs.release_sha != '' || matrix.project == 'webkit'
         run: >-
           jq -e 'any(.suites[] | recurse(.suites[]?) | .specs[]? | .tests[]?;
           .expectedStatus == "passed" and any(.results[]; .status == "passed"))'
@@ -1244,7 +1315,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.project }}
+          name: playwright-report-${{ matrix.project }}${{ matrix.shard && format('_{0}', matrix.shard) || '' }}
           path: crates/web-client/playwright-report/results.json
           if-no-files-found: ignore
       - name: Stop test node
@@ -1263,12 +1334,14 @@ jobs:
     # Also gated on `non_docs` so docs-only changes never trigger this.
     if: |
       needs.changes.outputs.non_docs == 'true' && (
-        github.event_name == 'push' ||
+        inputs.release_sha != '' || github.event_name == 'push' ||
         contains(github.event.pull_request.labels.*.name, 'run-remote-prover')
       )
     steps:
       - *update-ca-certificates
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
       - name: Cleanup large tools for build space
         uses: ./.github/actions/cleanup-runner
       - name: Install pnpm
@@ -1278,7 +1351,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ inputs.release_sha != '' && '24' || '20' }}
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
@@ -1332,16 +1405,13 @@ jobs:
         run: pnpm --filter @miden-sdk/miden-sdk run test:install
       - name: Run remote prover tests
         run: pnpm --filter @miden-sdk/miden-sdk run test:ci:remote_prover
+      - name: Require passing remote prover tests
+        if: inputs.release_sha != ''
+        run: jq -e '.stats.expected > 0' crates/web-client/playwright-report/results.json
       - name: Stop test node
         if: always()
         run: ./scripts/stop-test-node.sh
 
-  # Publishes the aggregate Vitest line-coverage % to a JSON file on the
-  # `badges` branch so shields.io can render a live badge in README.md.
-  # Only runs after a green push to main. The badges branch is an orphan,
-  # containing only the endpoint JSON — nothing merges back into main.
-  # No external service login required: shields.io reads the JSON directly
-  # from raw.githubusercontent.com.
   # The adopted packages (adapter/*, para/*, turnkey/*) are pnpm workspace
   # members that, until this job existed, nothing in CI ever compiled:
   # build.yml's build-wasm builds the Rust client, the jobs above run vitest,
@@ -1367,7 +1437,7 @@ jobs:
     name: Build adopted packages
     needs: [changes, build-web-client-dist-folder]
     # Gated like every other job in this workflow.
-    if: needs.changes.outputs.non_docs == 'true'
+    if: inputs.release_sha == '' && (needs.changes.outputs.non_docs == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1526,81 +1596,18 @@ jobs:
       - name: attw (adopted packages)
         run: pnpm run check:attw:adopted
 
-  coverage-badge:
-    name: Publish coverage badge
-    needs: [test-react-sdk, test-idxdb-store, test-vite-plugin]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  release-e2e-result:
+    name: Require all release E2E jobs
+    if: always() && inputs.release_sha != ''
+    needs:
+      - build-web-client-dist-folder
+      - integration-tests-web-client
+      - integration-tests-remote-prover-web-client
+      - test-web-client-nodejs
+      - test-react-sdk-integration
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
-      - *update-ca-certificates
-      - uses: actions/checkout@v6
-      - name: Download react-sdk coverage
-        uses: actions/download-artifact@v4
-        with:
-          name: coverage-react-sdk
-          path: cov/react-sdk
-      - name: Download idxdb-store coverage
-        uses: actions/download-artifact@v4
-        with:
-          name: coverage-idxdb-store
-          path: cov/idxdb-store
-      - name: Download vite-plugin coverage
-        uses: actions/download-artifact@v4
-        with:
-          name: coverage-vite-plugin
-          path: cov/vite-plugin
-      # web-client coverage gate temporarily dropped on next; see test-web-client-unit
-      # comment further up. Add it back once the next-branch JS surface stabilizes.
-      - name: Compose shields.io endpoint JSON
-        id: badge
-        run: |
-          set -euo pipefail
-          # Aggregate by summing total + covered across all four packages,
-          # then computing pct. This weights packages by their absolute line
-          # count so a small package can't skew the aggregate.
-          read total covered <<< "$(node -e '
-            const fs = require("fs");
-            const paths = [
-              "cov/react-sdk/coverage-summary.json",
-              "cov/idxdb-store/coverage-summary.json",
-              "cov/vite-plugin/coverage-summary.json",
-            ];
-            let total = 0, covered = 0;
-            for (const p of paths) {
-              const j = JSON.parse(fs.readFileSync(p, "utf8")).total.lines;
-              total += j.total;
-              covered += j.covered;
-            }
-            console.log(total, covered);
-          ')"
-          pct=$(awk -v c="$covered" -v t="$total" 'BEGIN { printf "%.1f", (t == 0 ? 0 : 100 * c / t) }')
-          int=$(printf '%.0f' "$pct")
-          color=red
-          if [ "$int" -ge 80 ]; then color=yellow; fi
-          if [ "$int" -ge 90 ]; then color=brightgreen; fi
-          if [ "$int" -ge 95 ]; then color=green; fi
-          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > /tmp/coverage.json
-          echo "Aggregate line coverage: ${pct}% (covered=${covered} total=${total})"
-          echo "pct=${pct}" >> "$GITHUB_OUTPUT"
-      - name: Publish to `badges` branch
-        run: |
-          set -euo pipefail
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git ls-remote --exit-code --heads origin badges > /dev/null 2>&1; then
-            git fetch origin badges
-            git checkout badges
-          else
-            git checkout --orphan badges
-            git rm -rf . > /dev/null 2>&1 || true
-          fi
-          cp /tmp/coverage.json coverage.json
-          git add coverage.json
-          if git diff --cached --quiet; then
-            echo "Badge JSON unchanged"
-          else
-            git commit -m "chore: coverage badge → ${{ steps.badge.outputs.pct }}%"
-            git push origin badges
-          fi
+      - name: Reject skipped or failed release jobs
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$JOBS"

@@ -422,11 +422,26 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  release-e2e:
+    needs: check-version
+    if: >-
+      needs.check-version.outputs.should_publish_web == 'true' ||
+      needs.check-version.outputs.should_publish_react == 'true' ||
+      needs.check-version.outputs.should_publish_vite == 'true' ||
+      needs.check-version.outputs.adopted_count != '0'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/release-e2e.yml
+    with:
+      source_sha: ${{ needs.check-version.outputs.checkout_ref }}
+
   publish:
-    needs: [check-version, build-native-nodejs, build-native-nodejs-musl, build-release-packages]
+    needs: [check-version, build-native-nodejs, build-native-nodejs-musl, build-release-packages, release-e2e]
     if: >
       !cancelled() &&
       needs.check-version.result == 'success' &&
+      needs.release-e2e.result == 'success' &&
       (
         needs.build-release-packages.result == 'success' ||
         (

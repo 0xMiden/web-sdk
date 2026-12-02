@@ -1,0 +1,109 @@
+name: Coverage badge
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  coverage-badge:
+    name: Publish coverage badge
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify coverage artifacts exist
+        id: coverage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN_ID/artifacts" --paginate --jq '.artifacts[].name')
+          if [[ "$artifacts" == *coverage-react-sdk* || "$artifacts" == *coverage-idxdb-store* || "$artifacts" == *coverage-vite-plugin* ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download react-sdk coverage
+        if: steps.coverage.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          name: coverage-react-sdk
+          path: cov/react-sdk
+      - name: Download idxdb-store coverage
+        if: steps.coverage.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          name: coverage-idxdb-store
+          path: cov/idxdb-store
+      - name: Download vite-plugin coverage
+        if: steps.coverage.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          name: coverage-vite-plugin
+          path: cov/vite-plugin
+      # web-client coverage gate temporarily dropped on next; see test-web-client-unit
+      # comment further up. Add it back once the next-branch JS surface stabilizes.
+      - name: Compose shields.io endpoint JSON
+        if: steps.coverage.outputs.present == 'true'
+        id: badge
+        run: |
+          set -euo pipefail
+          # Aggregate by summing total + covered across all four packages,
+          # then computing pct. This weights packages by their absolute line
+          # count so a small package can't skew the aggregate.
+          read total covered <<< "$(node -e '
+            const fs = require("fs");
+            const paths = [
+              "cov/react-sdk/coverage-summary.json",
+              "cov/idxdb-store/coverage-summary.json",
+              "cov/vite-plugin/coverage-summary.json",
+            ];
+            let total = 0, covered = 0;
+            for (const p of paths) {
+              const j = JSON.parse(fs.readFileSync(p, "utf8")).total.lines;
+              total += j.total;
+              covered += j.covered;
+            }
+            console.log(total, covered);
+          ')"
+          pct=$(awk -v c="$covered" -v t="$total" 'BEGIN { printf "%.1f", (t == 0 ? 0 : 100 * c / t) }')
+          int=$(printf '%.0f' "$pct")
+          color=red
+          if [ "$int" -ge 80 ]; then color=yellow; fi
+          if [ "$int" -ge 90 ]; then color=brightgreen; fi
+          if [ "$int" -ge 95 ]; then color=green; fi
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > /tmp/coverage.json
+          echo "Aggregate line coverage: ${pct}% (covered=${covered} total=${total})"
+          echo "pct=${pct}" >> "$GITHUB_OUTPUT"
+      - name: Publish to `badges` branch
+        if: steps.coverage.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin badges > /dev/null 2>&1; then
+            git fetch origin badges
+            git checkout badges
+          else
+            git checkout --orphan badges
+            git rm -rf . > /dev/null 2>&1 || true
+          fi
+          cp /tmp/coverage.json coverage.json
+          git add coverage.json
+          if git diff --cached --quiet; then
+            echo "Badge JSON unchanged"
+          else
+            git commit -m "chore: coverage badge → ${{ steps.badge.outputs.pct }}%"
+            git push origin badges
+          fi
