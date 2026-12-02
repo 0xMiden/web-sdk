@@ -1,0 +1,30 @@
+name: PR 694 empty script roots RED proof
+on:
+  push:
+    branches: [ci/pr694-empty-script-roots-proof-20261202]
+permissions:
+  contents: read
+jobs:
+  expected-red:
+    name: Empty script roots should skip IndexedDB reads (expected RED)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 56e4a41b7c43939b42dfc469c1c901c06a1f8139
+          persist-credentials: false
+      - name: Verify locked test-only checkout
+        run: test "$(git rev-parse HEAD)" = 56e4a41b7c43939b42dfc469c1c901c06a1f8139
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run the new no-read regression before the store fix
+        run: >-
+          pnpm --filter web_store exec vitest run ts/notes.test.ts
+          --maxWorkers=2 -t "does not open a read for an empty script-root list"
