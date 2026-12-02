@@ -268,6 +268,12 @@ describe("release publication contracts", () => {
     const release = parse(fs.readFileSync(path.join(root, gate.uses), "utf8"));
     expect(release.on).toHaveProperty("workflow_call");
     expect(release.on).toHaveProperty("workflow_dispatch");
+    expect(release.on.pull_request.paths).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/test.yml",
+        ".github/workflows/publish-web-sdk.yml",
+      ])
+    );
     const test = release.jobs.qualify;
     expect(test.uses).toBe("./.github/workflows/test.yml");
     expect(test.with).toEqual({ release: true });

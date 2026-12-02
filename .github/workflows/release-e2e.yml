@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/release-e2e.yml
       - .github/workflows/coverage-badge.yml
+      - .github/workflows/test.yml
+      - .github/workflows/publish-web-sdk.yml
   workflow_dispatch:
   workflow_call:
 
