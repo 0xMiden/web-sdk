@@ -13,6 +13,7 @@ import { parseAccountId } from "../utils/accountParsing";
 import { runExclusiveDirect } from "../utils/runExclusive";
 import { createNoteAttachment, emptyAttachment } from "../utils/noteAttachment";
 import { MidenError } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { getNoteType } from "../utils/noteFilters";
 import { proveWithFallback } from "../utils/prover";
 import {
@@ -84,6 +85,7 @@ export function useSend(): UseSendResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const send = useCallback(
     async (options: SendOptions): Promise<SendResult> => {
@@ -99,6 +101,7 @@ export function useSend(): UseSendResult {
       }
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
@@ -207,8 +210,8 @@ export function useSend(): UseSendResult {
             return { txId: txId.toHex(), note: p2idNote } as SendResult;
           });
 
-          setStage("complete");
-          setResult(returnResult);
+          if (current(epoch)) setStage("complete");
+          if (current(epoch)) setResult(returnResult);
           await sync();
 
           return returnResult;
@@ -258,7 +261,7 @@ export function useSend(): UseSendResult {
           return await client.executeTransaction(fromAccountId, txRequest);
         });
 
-        setStage("proving");
+        if (current(epoch)) setStage("proving");
         const proverConfig = useMidenStore.getState().config;
         const provenTransaction = await proveWithFallback(
           (resolvedProver) =>
@@ -268,7 +271,7 @@ export function useSend(): UseSendResult {
           proverConfig
         );
 
-        setStage("submitting");
+        if (current(epoch)) setStage("submitting");
         const submissionHeight = await runExclusiveSafe(() =>
           client.submitProvenTransaction(provenTransaction, txResult)
         );
@@ -300,31 +303,32 @@ export function useSend(): UseSendResult {
           note: null,
         };
 
-        setStage("complete");
-        setResult(sendResult);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(sendResult);
 
         await sync();
 
         return sendResult;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
         isBusyRef.current = false;
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     send,
