@@ -123,6 +123,8 @@ export interface MidenConfig {
   network?: MidenNetwork;
   /** Note transport URL for streaming notes. */
   noteTransportUrl?: string;
+  /** Local SDK store name. A connected signer selects its own store. */
+  storeName?: string;
   /**
    * Faucet of the chain's fee asset, as a bech32 address or a hex account ID.
    *
