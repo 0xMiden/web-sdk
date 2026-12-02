@@ -1205,6 +1205,9 @@ test.describe("MASM error codes", () => {
     );
     // The help names the fields this SDK has, not the removed debug mode.
     expect(result.help).toContain("error.masm");
+    expect(result.help).not.toContain("gives the error code");
+    expect(result.help).not.toContain("carries the same code");
+    expect(result.help).toContain("numeric assertion code");
     expect(result.help).not.toMatch(/debug mode/i);
   });
 });

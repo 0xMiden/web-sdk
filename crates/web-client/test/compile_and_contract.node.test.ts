@@ -1324,6 +1324,9 @@ test.describe("MASM error codes", () => {
     expect(message).toContain(
       "[help: The transaction program failed in the VM"
     );
+    expect(message).not.toContain("gives the error code");
+    expect(message).not.toContain("carries the same code");
+    expect(message).toContain("numeric assertion code");
     expect(message).not.toMatch(/debug mode/i);
   });
 });
