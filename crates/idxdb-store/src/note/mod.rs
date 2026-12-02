@@ -219,8 +219,13 @@ pub(crate) trait NoteFilterExt {
 impl NoteFilterExt for NoteFilter {
     fn to_input_notes_promise(&self, db_id: &str) -> Promise {
         match self {
+            // `Store::get_input_notes` returns consumed notes in on-chain execution order.
+            NoteFilter::Consumed => {
+                let states = input_note_state_discriminants(self)
+                    .expect("state-based filters always return Some");
+                js_bindings::idxdb_get_input_notes_in_consumption_order(db_id, states)
+            },
             NoteFilter::All
-            | NoteFilter::Consumed
             | NoteFilter::Committed
             | NoteFilter::Expected
             | NoteFilter::Processing

@@ -8,6 +8,7 @@ import {
   upsertNoteScript,
   getInputNoteAfter,
   getInputNotes,
+  getInputNotesInConsumptionOrder,
   getInputNotesFromIds,
   getInputNotesFromNullifiers,
   getInputNotesFromScriptRoots,
@@ -838,6 +839,105 @@ describe("getInputNotes", () => {
 });
 
 // ================================================================================================
+// getInputNotesInConsumptionOrder
+// ================================================================================================
+
+async function consumedLabels(dbId: string): Promise<string[]> {
+  const notes = await getInputNotesInConsumptionOrder(dbId, CONSUMED_STATES);
+  return notes!.map((note) => note.createdAt);
+}
+
+describe("getInputNotesInConsumptionOrder", () => {
+  it("orders by block height, then tx order", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 3, consumedTxOrder: 0 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 1, consumedTxOrder: 1 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 2, consumedTxOrder: 0 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("orders notes of one block by tx order", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 5, consumedTxOrder: 2 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 5, consumedTxOrder: 0 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 5, consumedTxOrder: 1 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("puts a note without a tx order last within its block", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 5 });
+    await insertNote(dbId, "b", { consumedBlockHeight: 5, consumedTxOrder: 0 });
+    await insertNote(dbId, "c", { consumedBlockHeight: 6, consumedTxOrder: 0 });
+    await insertNote(dbId, "d", { consumedBlockHeight: 5, consumedTxOrder: 1 });
+    await insertNote(dbId, "e", { consumedBlockHeight: 5 });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "d", "a", "e", "c"]);
+  });
+
+  it("puts a note without a block height first", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", { consumedBlockHeight: 1, consumedTxOrder: 0 });
+    await insertNote(dbId, "b");
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "a"]);
+  });
+
+  it("orders across the consumed states, not by state", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "a", {
+      stateDiscriminant: STATE_CONSUMED_AUTHENTICATED_LOCAL,
+      consumedBlockHeight: 9,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "b", {
+      stateDiscriminant: STATE_CONSUMED_EXTERNAL,
+      consumedBlockHeight: 1,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "c", {
+      stateDiscriminant: STATE_CONSUMED_UNAUTHENTICATED_LOCAL,
+      consumedBlockHeight: 4,
+      consumedTxOrder: 0,
+    });
+
+    expect(await consumedLabels(dbId)).toEqual(["b", "c", "a"]);
+  });
+
+  it("breaks a tie within one transaction on detailsCommitment", async () => {
+    const dbId = await openTestDb();
+    // The states make the store read them as second, third, first.
+    for (const [label, detailsCommitment, stateDiscriminant] of [
+      ["first", "0xaa", STATE_CONSUMED_EXTERNAL],
+      ["second", "0xbb", STATE_CONSUMED_AUTHENTICATED_LOCAL],
+      ["third", "0xcc", STATE_CONSUMED_UNAUTHENTICATED_LOCAL],
+    ] as const) {
+      await insertNote(dbId, label, {
+        consumedBlockHeight: 2,
+        consumedTxOrder: 0,
+        detailsCommitment,
+        stateDiscriminant,
+      });
+    }
+
+    expect(await consumedLabels(dbId)).toEqual(["first", "second", "third"]);
+  });
+
+  it("returns only notes in the requested states", async () => {
+    const dbId = await openTestDb();
+    await insertNote(dbId, "consumed", {
+      consumedBlockHeight: 1,
+      consumedTxOrder: 0,
+    });
+    await insertNote(dbId, "committed", { stateDiscriminant: STATE_COMMITTED });
+
+    expect(await consumedLabels(dbId)).toEqual(["consumed"]);
+  });
+});
+
+// ================================================================================================
 // getInputNotesFromIds
 // ================================================================================================
 
@@ -1534,6 +1634,12 @@ describe("error paths: unregistered dbId re-throws", () => {
 
   it("getInputNotesFromIds rejects on bad dbId", async () => {
     await expect(getInputNotesFromIds(BAD_DB, ["id1"])).rejects.toThrow();
+  });
+
+  it("getInputNotesInConsumptionOrder rejects on bad dbId", async () => {
+    await expect(
+      getInputNotesInConsumptionOrder(BAD_DB, CONSUMED_STATES)
+    ).rejects.toThrow();
   });
 
   it("getInputNotesFromNullifiers rejects on bad dbId", async () => {
