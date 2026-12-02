@@ -1250,6 +1250,10 @@ jobs:
           [ -n "$ID" ] || { echo "::error::native faucet id not found in bootstrap.log"; exit 1; }
           echo "TEST_MIDEN_FEE_FAUCET_ID=$ID" >> "$GITHUB_ENV"
           echo "native fee faucet: $ID"
+          FUNDING_ID=$(sed -n 's/^Funding account id: //p' \
+            target/test-node/data/logs/bootstrap.log | tail -1)
+          [ -n "$FUNDING_ID" ] || { echo "::error::genesis funding account id not found"; exit 1; }
+          echo "TEST_MIDEN_GENESIS_FUNDING_ACCOUNT_ID=$FUNDING_ID" >> "$GITHUB_ENV"
           if [ -d target/test-node/data/funders ]; then
             echo "TEST_MIDEN_FUNDER_ACCOUNTS_DIR=${{ github.workspace }}/target/test-node/data/funders" >> "$GITHUB_ENV"
           fi
