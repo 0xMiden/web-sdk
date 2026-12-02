@@ -208,8 +208,7 @@ impl NoteFilterExt for NoteFilter {
             NoteFilter::Consumed => {
                 let states = input_note_state_discriminants(self)
                     .expect("state-based filters always return Some");
-                let _ordered_reader =
-                    js_bindings::idxdb_get_input_notes_in_consumption_order;
+                let _ordered_reader = js_bindings::idxdb_get_input_notes_in_consumption_order;
                 idxdb_get_input_notes(db_id, states)
             },
             NoteFilter::All
