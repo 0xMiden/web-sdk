@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { mutationStateCases } from "./mutationStateCases";
+import { deferred, mutationStateCases } from "./mutationStateCases";
 import { render, renderHook, act, waitFor } from "@testing-library/react";
 import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
 import { useSend } from "../../hooks/useSend";
@@ -193,6 +193,44 @@ describe("useSend", () => {
       expect((executingAccount as { toString(): string }).toString()).toBe(
         "0xsender"
       );
+    });
+
+    it("keeps hook state reset when a returned-note send settles after reset", async () => {
+      const mockTxId = { toHex: vi.fn(() => "0xtx456") };
+      const pending = deferred<typeof mockTxId>();
+      const submitNewTransaction = vi.fn().mockReturnValue(pending.promise);
+      mockUseMiden.mockReturnValue({
+        client: createMockWebClient({ submitNewTransaction }),
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useSend());
+      let sending!: ReturnType<typeof result.current.send>;
+      await act(async () => {
+        sending = result.current.send({
+          from: "0xsender",
+          to: "0xrecipient",
+          assetId: "0xfaucet",
+          amount: 100n,
+          returnNote: true,
+        });
+      });
+      expect(submitNewTransaction).toHaveBeenCalledTimes(1);
+      expect(result.current.result).toBeNull();
+      expect(result.current.stage).toBe("executing");
+      expect(result.current.isLoading).toBe(true);
+
+      act(() => result.current.reset());
+      await act(async () => {
+        pending.resolve(mockTxId);
+        const sent = await sending;
+        expect(sent.txId).toBe("0xtx456");
+        expect(sent.note).not.toBeNull();
+      });
+
+      expect(result.current.result).toBeNull();
+      expect(result.current.stage).toBe("idle");
     });
 
     it("should put the attachment on the returned note when returnNote=true", async () => {

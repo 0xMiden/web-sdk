@@ -210,8 +210,8 @@ export function useSend(): UseSendResult {
             return { txId: txId.toHex(), note: p2idNote } as SendResult;
           });
 
-          if (current(epoch)) setStage("complete");
-          if (current(epoch)) setResult(returnResult);
+          setStage("complete");
+          setResult(returnResult);
           await sync();
 
           return returnResult;
