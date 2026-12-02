@@ -42,6 +42,7 @@ extern "C" {
         storage: bool,
         maps: bool,
         assets: bool,
+        map_filter: JsValue,
     ) -> js_sys::Promise;
 
     #[wasm_bindgen(js_name = getAccountCode)]

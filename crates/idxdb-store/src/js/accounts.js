@@ -1,4 +1,4 @@
-import { getDatabase, } from "./schema.js";
+import { getDatabase, STORAGE_SLOT_TYPE_MAP, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 function seedToBase64(seed) {
     return seed ? uint8ArrayToBase64(seed) : undefined;
@@ -63,7 +63,7 @@ export async function getAccountHeader(dbId, accountId) {
         logWebStoreError(error, `Error while fetching account header for id: ${accountId}`);
     }
 }
-export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets) {
+export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets, mapFilter) {
     const db = getDatabase(dbId);
     const tables = [
         db.latestAccountHeaders,
@@ -76,10 +76,31 @@ export async function getAccountSnapshot(dbId, accountId, includeCode, includeSt
         const header = await getAccountHeader(dbId, accountId);
         if (!header)
             return null;
+        const storageRead = includeStorage
+            ? getAccountStorage(dbId, accountId, [])
+            : Promise.resolve([]);
+        const readMaps = async () => {
+            if (!maps)
+                return [];
+            if (!mapFilter)
+                return getAccountStorageMaps(dbId, accountId);
+            const slots = (await storageRead) ?? [];
+            const mapSlots = slots.filter((slot) => slot.slotType === STORAGE_SLOT_TYPE_MAP);
+            const selected = "mapRoot" in mapFilter
+                ? mapSlots
+                    .filter((slot) => slot.slotValue === mapFilter.mapRoot)
+                    .slice(0, 1)
+                : mapSlots.filter((slot) => mapFilter.slotNames.includes(slot.slotName));
+            const entries = await Promise.all(selected.map((slot) => db.latestStorageMapEntries
+                .where("[accountId+slotName]")
+                .equals([accountId, slot.slotName])
+                .toArray()));
+            return entries.flat();
+        };
         const [code, storage, mapEntries, vaultAssets] = await Promise.all([
             includeCode ? getAccountCode(dbId, header.codeRoot) : undefined,
-            includeStorage ? getAccountStorage(dbId, accountId, []) : [],
-            maps ? getAccountStorageMaps(dbId, accountId) : [],
+            storageRead,
+            readMaps(),
             assets ? getAccountVaultAssets(dbId, accountId, []) : [],
         ]);
         return {

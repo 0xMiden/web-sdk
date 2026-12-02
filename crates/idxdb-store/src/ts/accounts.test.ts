@@ -1901,16 +1901,6 @@ describe("getAccountSnapshot reads only the requested components", () => {
     expect(snapshot?.assets).toEqual([]);
   });
 
-  const readFilteredSnapshot: (
-    dbId: string,
-    accountId: string,
-    code: boolean,
-    storage: boolean,
-    maps: boolean,
-    assets: boolean,
-    filter: { mapRoot: string } | { slotNames: string[] }
-  ) => ReturnType<typeof getAccountSnapshot> = getAccountSnapshot;
-
   it.each([
     {
       label: "a root shared by two map slots and a value slot",
@@ -1951,7 +1941,7 @@ describe("getAccountSnapshot reads only the requested components", () => {
     ]);
 
     const recorder = recordReads();
-    const snapshot = await readFilteredSnapshot(
+    const snapshot = await getAccountSnapshot(
       dbId,
       "acc-1",
       false,
