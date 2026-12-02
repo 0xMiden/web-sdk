@@ -185,7 +185,7 @@ describe("migrateStorage", () => {
 });
 
 describe("clearMidenStorage", () => {
-  it("should delete the client's stores", async () => {
+  it("should delete databases with the SDK prefix", async () => {
     const deleteDb = vi.fn().mockImplementation(() => {
       const req = {
         onsuccess: null as any,
@@ -214,7 +214,7 @@ describe("clearMidenStorage", () => {
     expect(deleteDb).toHaveBeenCalledWith("MidenClientDB_para_wallet-1");
   });
 
-  it("should leave an application's own databases alone", async () => {
+  it("should preserve app and workspace databases outside the SDK prefix", async () => {
     const deleteDb = vi.fn();
     vi.stubGlobal("indexedDB", {
       databases: vi
@@ -222,6 +222,8 @@ describe("clearMidenStorage", () => {
         .mockResolvedValue([
           { name: "miden-notes-app-drafts" },
           { name: "Midenhall-CRM" },
+          { name: "miden-workspace-alice" },
+          { name: "midenclientdb_legacy" },
         ]),
       deleteDatabase: deleteDb,
     });

@@ -37,8 +37,6 @@ export async function migrateStorage(
   return true;
 }
 
-// Every store `MidenProvider` opens is named `MidenClientDB_<network id>`, or
-// `MidenClientDB_<storeName>` for a signer.
 const CLIENT_STORE_PREFIX = "MidenClientDB_";
 
 /**
