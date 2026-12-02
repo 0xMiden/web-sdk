@@ -6,6 +6,7 @@ import { MidenProvider, useMiden } from "../../context/MidenProvider";
 import { SignerContext } from "../../context/SignerContext";
 import { useMidenStore } from "../../store/MidenStore";
 import { useSessionAccount } from "../../hooks/useSessionAccount";
+import { useSyncState } from "../../hooks/useSyncState";
 import { createMockSignerContext } from "../mocks/signer-context";
 
 beforeEach(() => {
@@ -81,6 +82,99 @@ describe("MidenProvider sync ownership", () => {
 describe("MidenProvider local workspaces", () => {
   const workspaceA = { storeName: "workspace:a", autoSyncInterval: 0 };
   const workspaceB = { storeName: "workspace:b", autoSyncInterval: 0 };
+
+  it.each(["same-name remount", "A-to-B switch"])(
+    "hides the old client during a named workspace %s",
+    async (transition) => {
+      const remount = transition === "same-name remount";
+      const observations: {
+        client: WebClient | null;
+        isReady: boolean;
+        sessionAccountId: string | null;
+        committedClient: WebClient | null;
+      }[] = [];
+      let observeTransition = false;
+      function Consumer() {
+        const { client, isReady } = useMiden();
+        const { sync } = useSyncState();
+        const { sessionAccountId } = useSessionAccount({
+          fund: async () => {},
+          storagePrefix: "session",
+        });
+        useLayoutEffect(() => {
+          if (!observeTransition) return;
+          observations.push({
+            client,
+            isReady,
+            sessionAccountId,
+            committedClient: useMidenStore.getState().client,
+          });
+          if (observations.length === 1) void sync();
+        });
+        return <span data-testid="session">{sessionAccountId}</span>;
+      }
+      const workspace = (config: typeof workspaceA) => (
+        <MidenProvider config={config}>
+          <Consumer />
+        </MidenProvider>
+      );
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) =>
+          key === 'miden-local-session:["session","workspace:a","accountId"]'
+            ? "0x1234"
+            : null,
+      });
+      try {
+        const first = render(workspace(workspaceA));
+        await waitFor(() =>
+          expect(screen.getByTestId("session").textContent).toBe("0x1234")
+        );
+        const oldClient = useMidenStore.getState().client!;
+        vi.mocked(oldClient.syncState).mockClear();
+        const nextClient = { ...oldClient, terminate: vi.fn() } as WebClient;
+        let finishCreate!: (client: WebClient) => void;
+        vi.mocked(WebClient.createClient).mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishCreate = resolve;
+          })
+        );
+
+        observeTransition = true;
+        if (remount) {
+          first.unmount();
+          oldClient.terminate();
+          render(workspace(workspaceA));
+        } else {
+          first.rerender(workspace(workspaceB));
+        }
+        await waitFor(() =>
+          expect(WebClient.createClient).toHaveBeenCalledTimes(2)
+        );
+
+        expect(observations[0]).toMatchObject({
+          client: null,
+          isReady: false,
+          sessionAccountId: null,
+        });
+        expect(observations[0].committedClient).toBe(oldClient);
+        expect(
+          observations.every(
+            ({ sessionAccountId }) => sessionAccountId === null
+          )
+        ).toBe(true);
+        expect(oldClient.syncState).not.toHaveBeenCalled();
+        expect(useMidenStore.getState().client).toBeNull();
+        expect(useMidenStore.getState().sync.syncHeight).toBe(0);
+        expect(oldClient.terminate).toHaveBeenCalledTimes(remount ? 1 : 0);
+
+        await act(async () => finishCreate(nextClient));
+        expect(observations.at(-1)?.client).toBe(nextClient);
+        expect(observations.at(-1)?.isReady).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
 
   it("restores the session for each named local store when switching A to B to A", async () => {
     const pendingSessions: (string | null)[] = [];

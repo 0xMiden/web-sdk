@@ -435,8 +435,8 @@ describe("MidenProvider committed store identity", () => {
       expect(context.isReady).toBe(true);
     });
     expect(context.clientStoreName).toBe("a");
-    expect(context.clientLocalStoreName).toBeNull();
-    expect(context.isLocalStorePending).toBe(false);
+    expect(context).not.toHaveProperty("clientLocalStoreName");
+    expect(context).not.toHaveProperty("isLocalStorePending");
     expect(WebClient.createClient).not.toHaveBeenCalled();
     expect(
       vi.mocked(WebClient.createClientWithExternalKeystore).mock.calls[0]?.[3]
