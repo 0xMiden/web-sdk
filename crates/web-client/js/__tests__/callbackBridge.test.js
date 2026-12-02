@@ -716,6 +716,59 @@ describe("the production WebClient worker bridge", () => {
     expect(deliveryErrors).toEqual([]);
   });
 
+  it("reads the worker auth slot only after the signing call starts", async () => {
+    vi.stubGlobal("Worker", RecordingWorker);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const order = [];
+    let authError = null;
+    class WorkerWebClient {
+      async createClient() {}
+      lastAuthError() {
+        order.push("read");
+        return authError;
+      }
+      async executeTransaction() {
+        order.push("enter");
+        authError = null;
+        authError = Object.assign(new Error("transaction review required"), {
+          name: "TransactionReviewRequired",
+          transactionReviewUrl: REVIEW_URL,
+          pendingTransactionId: REVIEW_ID,
+        });
+        throw Object.assign(new Error("authentication failed"), {
+          code: "AUTH",
+          help: "unlock wallet",
+        });
+      }
+    }
+    const { client, worker } = createClient();
+    const { deliveryErrors } = await connectWorker(worker, {
+      WebClient: WorkerWebClient,
+      AccountId: { fromHex: (value) => value },
+      TransactionRequest: { deserialize: () => ({}) },
+    });
+
+    const received = await client
+      .callMethodWithWorker(
+        MethodName.EXECUTE_TRANSACTION,
+        "account",
+        new Uint8Array()
+      )
+      .catch((error) => error);
+
+    expect(order).toEqual(["enter", "read"]);
+    expect(deliveryErrors).toEqual([]);
+    expect(received).toMatchObject({
+      message: "authentication failed: transaction review required",
+      code: "AUTH",
+      help: "unlock wallet",
+      transactionReviewUrl: REVIEW_URL,
+      pendingTransactionId: REVIEW_ID,
+    });
+    expectLogOmitsReview(errorLog);
+  });
+
   it("preserves structured MASM diagnostics across a worker execution error", async () => {
     vi.stubGlobal("Worker", RecordingWorker);
     vi.spyOn(console, "log").mockImplementation(() => {});
