@@ -208,6 +208,18 @@ function App() {
 
 Keep the `config` object's identity stable: define it outside the component, or memoize it with `useMemo` when the component that renders `MidenProvider` re-renders. Without a signer provider, each new `config` object makes `MidenProvider` re-create its client and leave the replaced one running.
 
+### Local Workspace Stores
+
+Pass `config={{ storeName: "workspace-alice" }}` to open a named local store.
+Changing the name creates a new client, and `useSessionAccount` keeps separate
+sessions for named stores. Omitting `storeName` uses the default store.
+A connected signer selects its own store.
+
+When leaving a workspace, stop work that uses its client, unmount its provider,
+and call `terminate()` on that client before reopening or deleting the workspace
+store. The provider keeps a client it handed to the app alive so in-flight work
+can finish.
+
 ### Keystore Callback Timeouts
 
 Under the Web Worker, a connected signer's callbacks run on the main thread and
