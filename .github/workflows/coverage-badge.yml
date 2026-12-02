@@ -11,23 +11,32 @@ permissions: {}
 jobs:
   coverage-badge:
     name: Publish coverage badge
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    concurrency:
+      group: coverage-badge
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - name: Verify coverage artifacts exist
+      - name: Verify coverage jobs succeeded
         id: coverage
         env:
           GH_TOKEN: ${{ github.token }}
           TEST_RUN_ID: ${{ github.event.workflow_run.id }}
+          TEST_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN_ID/artifacts" --paginate --jq '.artifacts[].name')
-          if [[ "$artifacts" == *coverage-react-sdk* || "$artifacts" == *coverage-idxdb-store* || "$artifacts" == *coverage-vite-plugin* ]]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN_ID/attempts/$TEST_RUN_ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion == "success") | .name')
+          for job in 'React SDK tests' 'idxdb-store unit tests' 'vite-plugin unit tests'; do
+            grep -Fxq "$job" <<< "$passed" || exit 0
+          done
+          echo "present=true" >> "$GITHUB_OUTPUT"
       - name: Download react-sdk coverage
         if: steps.coverage.outputs.present == 'true'
         uses: actions/download-artifact@v4
@@ -59,7 +68,7 @@ jobs:
         id: badge
         run: |
           set -euo pipefail
-          # Aggregate by summing total + covered across all four packages,
+          # Aggregate by summing total + covered across the reporting packages,
           # then computing pct. This weights packages by their absolute line
           # count so a small package can't skew the aggregate.
           read total covered <<< "$(node -e '
@@ -88,8 +97,15 @@ jobs:
           echo "pct=${pct}" >> "$GITHUB_OUTPUT"
       - name: Publish to `badges` branch
         if: steps.coverage.outputs.present == 'true'
+        env:
+          COVERAGE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          current=$(git ls-remote --heads origin refs/heads/main | cut -f1)
+          if [[ "$COVERAGE_SHA" != "$current" ]]; then
+            echo "Newer main commit superseded this coverage result"
+            exit 0
+          fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin badges > /dev/null 2>&1; then

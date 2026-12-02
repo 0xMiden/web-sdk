@@ -285,6 +285,26 @@ describe("release publication contracts", () => {
     expect(enabled(publish.if, needs)).toBe(false);
   });
 
+  it("serializes coverage writes and verifies the triggering producer attempt", () => {
+    const badge = parse(
+      fs.readFileSync(
+        path.join(root, ".github/workflows/coverage-badge.yml"),
+        "utf8"
+      )
+    ).jobs["coverage-badge"];
+    expect(badge.if).not.toContain("workflow_run.conclusion == 'success'");
+    expect(badge.if).toContain("workflow_run.head_sha == github.sha");
+    expect(badge.concurrency).toEqual({
+      group: "coverage-badge",
+      "cancel-in-progress": false,
+    });
+    const producers = stepRunning(badge, "/attempts/$TEST_RUN_ATTEMPT/jobs");
+    expect(producers.env.TEST_RUN_ATTEMPT).toBe(
+      "${{ github.event.workflow_run.run_attempt }}"
+    );
+    stepRunning(badge, "git ls-remote --heads origin refs/heads/main");
+  });
+
   it("blocks publication on cancellation or a failed version check", () => {
     const needs = scenario({ web: "true", native: "success", musl: "success" });
     expect(enabled(publish.if, needs, { cancelled: true })).toBe(false);
