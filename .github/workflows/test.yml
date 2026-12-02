@@ -233,8 +233,7 @@ jobs:
           # Cache key includes 'fast' so the fast-build dist doesn't poison
           # the verify-release-build dist (and vice versa).
           path: ./crates/web-client/dist
-          key: ${{ runner.os }}-dist-fast-${{ hashFiles('Cargo.lock', 'pnpm-lock.yaml', 'crates/web-client/package.json', 'crates/web-client/rollup.config.js', 'crates/web-client/clean.js', 'crates/web-client/js/**/*', 'crates/web-client/src/**/*', 'crates/idxdb-store/src/package.json', 'crates/idxdb-store/src/tsconfig*.json', 'crates/idxdb-store/src/ts/**/*') }}
-          restore-keys: ${{ runner.os }}-dist-fast-
+          key: ${{ runner.os }}-dist-fast-expected-red-689-${{ github.sha }}
 
       - name: Build project
         if: steps.dist-cache.outputs.cache-hit != 'true'
