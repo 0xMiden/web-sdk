@@ -885,6 +885,51 @@ describe("useNotes", () => {
   });
 
   describe("filtering", () => {
+    it("replaces a consumed list when a refetch only reverses order", async () => {
+      const first = createMockInputNoteRecord("0xA", true);
+      const second = createMockInputNoteRecord("0xB", true);
+      const mockClient = createMockWebClient({
+        getInputNotes: vi
+          .fn()
+          .mockResolvedValueOnce([first, second])
+          .mockResolvedValue([second, first]),
+        getConsumableNotes: vi.fn().mockResolvedValue([]),
+      });
+      mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+      useMidenStore.getState().setClient(mockClient as never);
+
+      const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+      try {
+        const { result } = renderHook(() => useNotes({ status: "consumed" }));
+        await waitFor(() => {
+          expect(result.current.notes).toEqual([first, second]);
+        });
+
+        now.mockReturnValue(2000);
+        await act(async () => {
+          await result.current.refetch();
+        });
+
+        expect(
+          result.current.notes.map((note) => note.id()?.toString())
+        ).toEqual(["0xB", "0xA"]);
+        expect(useMidenStore.getState().noteFirstSeen.get("0xA")).toBe(1000);
+        expect(useMidenStore.getState().noteFirstSeen.get("0xB")).toBe(1000);
+
+        const orderedNotes = result.current.notes;
+        mockClient.getInputNotes.mockResolvedValueOnce([
+          createMockInputNoteRecord("0xB", true),
+          createMockInputNoteRecord("0xA", true),
+        ]);
+        await act(async () => {
+          await result.current.refetch();
+        });
+        expect(result.current.notes).toBe(orderedNotes);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("should apply status filter", async () => {
       const mockClient = createMockWebClient({
         getInputNotes: vi.fn().mockResolvedValue([]),
