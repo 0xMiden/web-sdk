@@ -504,8 +504,11 @@ export function MidenProvider({
     };
   }, [isReady, client, setSyncState]);
 
-  // Render loading state when a custom component is provided.
-  if (isInitializing && loadingComponent) {
+  // Child hooks share the outgoing cache until initialization clears it.
+  if (
+    (isLocalStorePending && committedClient !== null) ||
+    (isInitializing && loadingComponent)
+  ) {
     return <>{loadingComponent}</>;
   }
 
