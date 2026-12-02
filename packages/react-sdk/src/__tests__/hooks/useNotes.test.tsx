@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useNotes } from "../../hooks/useNotes";
+import { useNoteStream } from "../../hooks/useNoteStream";
 import { useMiden } from "../../context/MidenProvider";
 import { useMidenStore } from "../../store/MidenStore";
 import { Address } from "@miden-sdk/miden-sdk";
@@ -33,6 +34,95 @@ const mockUseMiden = useMiden as ReturnType<typeof vi.fn>;
 beforeEach(() => {
   useMidenStore.getState().reset();
   vi.clearAllMocks();
+});
+
+describe("consumed order publish", () => {
+  it.each([
+    {
+      name: "keeps a newer consumed order when an older useNotes read finishes last",
+      seedOrder: false,
+      newerFails: false,
+    },
+    {
+      name: "keeps a consumed order when a newer same-order read finishes and an older reorder finishes last",
+      seedOrder: true,
+      newerFails: false,
+    },
+    {
+      name: "publishes an older consumed read when the newer read fails",
+      seedOrder: false,
+      newerFails: true,
+    },
+  ])("$name", async ({ seedOrder, newerFails }) => {
+    const first = createMockInputNoteRecord("0xA", true);
+    const second = createMockInputNoteRecord("0xB", true);
+    const olderOrder = [first, second];
+    const expectedOrder = newerFails ? ["0xA", "0xB"] : ["0xB", "0xA"];
+    const newerError = new Error("newer read failed");
+
+    let finishConsumable!: (notes: []) => void;
+    const pendingConsumable = new Promise<[]>((resolve) => {
+      finishConsumable = resolve;
+    });
+    const getInputNotes = vi.fn().mockResolvedValueOnce(olderOrder);
+    if (newerFails) {
+      getInputNotes.mockRejectedValueOnce(newerError);
+    } else {
+      getInputNotes.mockResolvedValueOnce([
+        createMockInputNoteRecord("0xB", true),
+        createMockInputNoteRecord("0xA", true),
+      ]);
+    }
+    const client = createMockWebClient({
+      getInputNotes,
+      getConsumableNotes: vi.fn().mockReturnValue(pendingConsumable),
+    });
+    mockUseMiden.mockReturnValue({ client, isReady: true });
+    useMidenStore.getState().setClient(client as never);
+
+    const seededNotes = [second, first];
+    if (seedOrder) {
+      const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+      try {
+        useMidenStore.getState().setNotes(seededNotes, "consumed");
+      } finally {
+        now.mockRestore();
+      }
+    }
+
+    const notes = renderHook(() => useNotes({ status: "consumed" }));
+    await waitFor(() =>
+      expect(client.getConsumableNotes).toHaveBeenCalledOnce()
+    );
+
+    const stream = renderHook(() => useNoteStream({ status: "consumed" }));
+    await waitFor(() => expect(stream.result.current.isLoading).toBe(false));
+    expect(getInputNotes).toHaveBeenCalledTimes(2);
+    if (newerFails) expect(stream.result.current.error).toBe(newerError);
+
+    const published = useMidenStore.getState().notesByFilter.get("consumed");
+    if (seedOrder) expect(published).toBe(seededNotes);
+    if (!newerFails) {
+      expect(published?.map((note) => note.id()?.toString())).toEqual(
+        expectedOrder
+      );
+    }
+
+    await act(async () => finishConsumable([]));
+
+    const store = useMidenStore.getState();
+    expect(
+      notes.result.current.notes.map((note) => note.id()?.toString())
+    ).toEqual(expectedOrder);
+    if (!newerFails)
+      expect(store.notesByFilter.get("consumed")).toBe(published);
+    if (seedOrder) {
+      expect(store.noteFirstSeen.get("0xA")).toBe(1000);
+      expect(store.noteFirstSeen.get("0xB")).toBe(1000);
+    }
+    expect(store.consumableNotesByAccount.get("default")).toEqual([]);
+    expect(notes.result.current.error).toBeNull();
+  });
 });
 
 describe("useNotes shared loading ownership", () => {
