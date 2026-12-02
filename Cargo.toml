@@ -51,9 +51,9 @@ js-export-macro = { path = "crates/js-export-macro", version = "0.18.2" }
 # args are committed through. A requirement that drifts from `miden-client`'s would resolve a second
 # copy of the protocol types, so bump them together.
 miden-agglayer            = { default-features = false, version = "=0.19.0" }
-miden-client              = { default-features = false, version = "=0.18.3" }
-miden-client-proto        = { default-features = false, version = "=0.18.3" }
-miden-client-sqlite-store = { default-features = false, version = "=0.18.3" }
+miden-client              = { branch = "igamigo-sync-validator-changes", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-client-proto        = { branch = "igamigo-sync-validator-changes", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-client-sqlite-store = { branch = "igamigo-sync-validator-changes", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
 miden-objects             = { default-features = false, version = "=0.19.0" }
 miden-protocol            = { default-features = false, version = "=0.19.0" }
 miden-standards           = { default-features = false, version = "=0.19.0" }
