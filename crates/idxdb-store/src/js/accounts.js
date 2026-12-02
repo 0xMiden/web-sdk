@@ -935,8 +935,8 @@ export async function pruneAccountHistory(dbId, accountId, upToNonce) {
             // Nonces are stored as strings so we cannot use index range queries
             // (lexicographic ordering would be wrong). Filter in JS instead, one
             // page at a time: Dexie applies `limit` after the filter and a pruned
-            // header stops matching, so each pass reads the next page and the pruned
-            // headers are never held whole.
+            // header stops matching, so each pass reads the next page and a long
+            // history is never held whole.
             const candidateCodeRoots = new Set();
             for (;;) {
                 const toPrune = await db.historicalAccountHeaders
@@ -972,18 +972,20 @@ export async function pruneAccountHistory(dbId, accountId, upToNonce) {
             // Delete orphaned code: only check roots from the deleted headers,
             // and only if they are not referenced by any remaining header or foreign code.
             if (candidateCodeRoots.size > 0) {
-                const latestHeaders = await db.latestAccountHeaders.toArray();
-                const remainingHistorical = await db.historicalAccountHeaders.toArray();
-                const foreignCodes = await db.foreignAccountCode.toArray();
-                const referencedCodeRoots = new Set();
-                for (const h of latestHeaders)
-                    referencedCodeRoots.add(h.codeRoot);
-                for (const h of remainingHistorical)
-                    referencedCodeRoots.add(h.codeRoot);
-                for (const f of foreignCodes)
-                    referencedCodeRoots.add(f.codeRoot);
                 for (const root of candidateCodeRoots) {
-                    if (!referencedCodeRoots.has(root)) {
+                    const referenced = (await db.latestAccountHeaders
+                        .where("codeRoot")
+                        .equals(root)
+                        .first()) ||
+                        (await db.historicalAccountHeaders
+                            .where("codeRoot")
+                            .equals(root)
+                            .first()) ||
+                        (await db.foreignAccountCode
+                            .where("codeRoot")
+                            .equals(root)
+                            .first());
+                    if (!referenced) {
                         await db.accountCodes.where("root").equals(root).delete();
                         totalDeleted += 1;
                     }

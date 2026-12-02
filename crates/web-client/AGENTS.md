@@ -65,8 +65,10 @@ chain's.
 On testnet and devnet, `accounts.requestFundingNote(account, options?)` and
 `accounts.fundAccount(account, options?)` request the native fee asset from the
 public faucet. `requestFundingNote` returns the faucet receipt
-`{ noteId, transactionId, faucetId, amount }`; `fundAccount` also waits for the
-public P2ID note, consumes it, and returns `{ noteId, transactionId, balance }`.
+`{ noteId, transactionId, faucetId, amount }`, with a `null` mint transaction ID
+when the faucet omits it. `fundAccount` waits for the public P2ID note, checks
+that it contains the fee asset, and returns `{ noteId, transactionId, balance }`
+with the consumption transaction ID.
 Defaults come from the RPC endpoint;
 other networks need `faucetUrl`. The mint request is never retried: after a
 failure that retains a `noteId`, resume that note instead of calling the faucet
@@ -193,9 +195,6 @@ MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`;
 a transaction program that fails in the VM (a failing `assert`) rejects with
 `code: "TRANSACTION_EXECUTION_FAILED"`, the VM diagnostic in the message. Same
 Node.js prefix rule as above.
-In the browser, a library that fails to build (`buildLibrary`, including an inline
-`{ namespace, code }` library of `compile.txScript` or `compile.noteScript`) rejects with a bare
-string that has no `code`.
 
 **Submitting never registers network scripts.** Scripts a request declares
 through `withExpectedNtxScripts` are not registered by any submit path; submit
@@ -316,6 +315,22 @@ decoded.tag();
 decoded.serialNumber();
 decoded.intoNote();
 ```
+
+## Browser storage and note recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ## Decode standard notes
 

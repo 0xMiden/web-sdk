@@ -1044,19 +1044,27 @@ describe("store lock across WebClient instances (Web Locks)", () => {
     }
   );
 
-  it("refuses a non-fungible faucet with the wasm client's bare string before its genesis sync or a store-lock request", async () => {
+  it("refuses a non-fungible faucet with the wasm client's Error before its genesis sync or a store-lock request", async () => {
     const message = "Non-fungible faucets are not supported yet";
     const store = uniqueStore();
     const a = makeWebClient(store, "A");
-    // As the wasm newFaucet does: a bare string, not an Error.
+    // As the wasm newFaucet does: an Error instance.
     a.wasmClient.newFaucet = vi.fn(async (_mode, nonFungible) => {
-      if (nonFungible) throw message;
+      if (nonFungible) throw new Error(message);
       return "faucet";
     });
 
-    await expect(
-      a.client.newFaucet("private", true, "T", "TOK", 8, 1n, "falcon")
-    ).rejects.toBe(message);
+    const rejection = a.client.newFaucet(
+      "private",
+      true,
+      "T",
+      "TOK",
+      8,
+      1n,
+      "falcon"
+    );
+    await expect(rejection).rejects.toBeInstanceOf(Error);
+    await expect(rejection).rejects.toHaveProperty("message", message);
     expect(lockRequest).not.toHaveBeenCalled();
     expect(a.wasmClient.syncBeforeAccountCreation).not.toHaveBeenCalled();
     expect(a.wasmClient.newFaucet).not.toHaveBeenCalled();
@@ -1260,6 +1268,78 @@ describe("store lock across WebClient instances (Web Locks)", () => {
       "start callback",
       "end callback",
     ]);
+  });
+
+  it("queues an outside call made while an _withInnerWebClient callback awaits", async () => {
+    const a = makeWebClient(uniqueStore(), "A");
+    const midenA = new MidenClient(a.client, async () => fakeWasm, null);
+
+    const gate = deferred();
+    const hatch = midenA._withInnerWebClient(async (inner) => {
+      await inner.getAccounts("in");
+      await gate.promise;
+      return "hatch";
+    });
+    await release("A.getAccounts in");
+    const outside = a.client.getConsumableNotes("out");
+    await flush();
+    expect(events).toEqual(["start A.getAccounts in", "end A.getAccounts in"]);
+
+    // A local read takes no turn, so it does not wait for the callback.
+    const localRead = a.client.getAccounts("local");
+    await release("A.getAccounts local");
+    await expect(localRead).resolves.toBe("A.getAccounts local");
+
+    gate.resolve();
+    await expect(hatch).resolves.toBe("hatch");
+    await release("A.getConsumableNotes out");
+    await expect(outside).resolves.toBe("A.getConsumableNotes out");
+  });
+
+  it("serves a local read after terminate() only through an in-flight handle", async () => {
+    const a = makeWebClient(uniqueStore(), "A");
+    const midenA = new MidenClient(a.client, async () => fakeWasm, null);
+    // A method taken before terminate() still reaches the local read path.
+    const retained = a.client.getAccounts;
+
+    const gate = deferred();
+    const hatch = midenA._withInnerWebClient(async (inner) => {
+      await gate.promise;
+      return inner.getAccounts("nested");
+    });
+    await flush();
+    a.client.terminate();
+    const late = retained("retained").catch((error) => error.message);
+
+    gate.resolve();
+    await release("A.getAccounts nested");
+    await expect(hatch).resolves.toBe("A.getAccounts nested");
+    await expect(late).resolves.toBe("WebClient terminated");
+    expect(events).not.toContain("start A.getAccounts retained");
+  });
+
+  it("queues a call made through the handle after its callback settled", async () => {
+    const a = makeWebClient(uniqueStore(), "A");
+    const midenA = new MidenClient(a.client, async () => fakeWasm, null);
+
+    let kept;
+    await midenA._withInnerWebClient(async (inner) => {
+      kept = inner;
+    });
+    const running = deferred();
+    a.instance._serializeWasmCall(() => running.promise);
+    const late = kept.getConsumableNotes("late");
+    await flush();
+    expect(events).toEqual([]);
+
+    // A local read takes no turn, through a released handle as through the client.
+    const localRead = kept.getAccounts("local");
+    await release("A.getAccounts local");
+    await expect(localRead).resolves.toBe("A.getAccounts local");
+
+    running.resolve();
+    await release("A.getConsumableNotes late");
+    await expect(late).resolves.toBe("A.getConsumableNotes late");
   });
 
   it("runs account creation and an un-awaited transaction made after it in call order", async () => {
