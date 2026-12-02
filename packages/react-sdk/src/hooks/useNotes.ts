@@ -94,6 +94,7 @@ export function useNotes(options?: NotesFilter): NotesResult {
   const beginLoadingNotes = useMidenStore((state) => state.beginLoadingNotes);
   const endLoadingNotes = useMidenStore((state) => state.endLoadingNotes);
   const setNotesIfChanged = useMidenStore((state) => state.setNotesIfChanged);
+  const beginNotesRead = useMidenStore((state) => state.beginNotesRead);
   const setConsumableNotesIfChanged = useMidenStore(
     (state) => state.setConsumableNotesIfChanged
   );
@@ -116,6 +117,7 @@ export function useNotes(options?: NotesFilter): NotesResult {
       const filterType = getNoteFilterType(options?.status);
       const filter = new NoteFilter(filterType);
 
+      const readToken = beginNotesRead();
       const fetchedNotes = await client.getInputNotes(filter);
       if (!isCurrent()) return;
 
@@ -144,7 +146,7 @@ export function useNotes(options?: NotesFilter): NotesResult {
 
       if (!isCurrent()) return;
       // Smart refetch: only update store if note IDs changed (prevents unnecessary re-renders)
-      setNotesIfChanged(fetchedNotes, filterKey);
+      setNotesIfChanged(fetchedNotes, filterKey, readToken);
       setConsumableNotesIfChanged(fetchedConsumable, accountKey);
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;
@@ -160,6 +162,7 @@ export function useNotes(options?: NotesFilter): NotesResult {
     accountKey,
     beginLoadingNotes,
     endLoadingNotes,
+    beginNotesRead,
     setNotesIfChanged,
     setConsumableNotesIfChanged,
   ]);

@@ -65,6 +65,7 @@ export function useNoteStream(
   const noteFirstSeen = useNoteFirstSeenStore();
   const { lastSyncTime } = useSyncStateStore();
   const setNotesIfChanged = useMidenStore((state) => state.setNotesIfChanged);
+  const beginNotesRead = useMidenStore((state) => state.beginNotesRead);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -105,9 +106,10 @@ export function useNoteStream(
     try {
       const filterType = getNoteFilterType(status);
       const filter = new NoteFilter(filterType);
+      const readToken = beginNotesRead();
       const fetched = await client.getInputNotes(filter);
       if (!isCurrent()) return;
-      setNotesIfChanged(fetched, status);
+      setNotesIfChanged(fetched, status, readToken);
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;
       setError(err instanceof Error ? err : new Error(String(err)));
@@ -115,7 +117,7 @@ export function useNoteStream(
       // Only a newer fetch can take ownership of this instance's loading flag.
       if (latestRequestRef.current === request) setIsLoading(false);
     }
-  }, [client, isReady, status, setNotesIfChanged]);
+  }, [client, isReady, status, beginNotesRead, setNotesIfChanged]);
 
   // Fetch on mount and after each sync
   useEffect(() => {

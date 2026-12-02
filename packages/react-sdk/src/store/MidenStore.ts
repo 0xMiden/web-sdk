@@ -65,7 +65,17 @@ interface MidenStoreState {
   setAccounts: (accounts: AccountHeader[]) => void;
   setAccountDetails: (accountId: string, account: Account) => void;
   setNotes: (notes: InputNoteRecord[], filterKey: string) => void;
-  setNotesIfChanged: (notes: InputNoteRecord[], filterKey: string) => void;
+  /**
+   * Starts a note read and returns its token. Pass the token to
+   * `setNotesIfChanged` so that a read that started earlier never replaces
+   * what a later read already published for the same filter.
+   */
+  beginNotesRead: () => number;
+  setNotesIfChanged: (
+    notes: InputNoteRecord[],
+    filterKey: string,
+    readToken?: number
+  ) => void;
   setConsumableNotes: (
     notes: ConsumableNoteRecord[],
     accountIdKey: string
@@ -208,6 +218,12 @@ function freshState() {
   };
 }
 
+// Read tokens increase across the store's lifetime, so a read started before a
+// reset still compares older than every read started after it.
+let lastNotesReadToken = 0;
+// The token of the newest read each note filter has published.
+const publishedNotesReads = new Map<string, number>();
+
 export const useMidenStore = create<MidenStoreState>()((set, get) => ({
   ...freshState(),
 
@@ -284,8 +300,15 @@ export const useMidenStore = create<MidenStoreState>()((set, get) => ({
       };
     }),
 
-  setNotesIfChanged: (notes, filterKey) =>
+  beginNotesRead: () => ++lastNotesReadToken,
+
+  setNotesIfChanged: (notes, filterKey, readToken) =>
     set((state) => {
+      if (readToken !== undefined) {
+        // A newer read already published this filter, even if it changed nothing.
+        if (readToken < (publishedNotesReads.get(filterKey) ?? 0)) return {};
+        publishedNotesReads.set(filterKey, readToken);
+      }
       const prevNotes = state.notesByFilter.get(filterKey) ?? [];
       const sameNotes = ORDERED_NOTE_FILTERS.has(filterKey)
         ? sameNoteKeysInOrder
