@@ -85,11 +85,15 @@ function scenario({
 const paths = (step) => step.with.path.trim().split(/\s+/);
 
 describe("release publication contracts", () => {
-  it("queues publishing workflows before qualification", () => {
+  it("queues every official publish in web-sdk-publish and cancels none", () => {
     expect(workflow.concurrency).toEqual({
       group: "web-sdk-publish",
       queue: "max",
+      "cancel-in-progress": false,
     });
+    for (const job of Object.values(jobs)) {
+      expect(job.concurrency).toBeUndefined();
+    }
   });
 
   it("builds canonical WASM independently of native binaries and publication", () => {

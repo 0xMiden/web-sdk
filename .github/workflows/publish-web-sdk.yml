@@ -46,6 +46,7 @@ permissions:
 concurrency:
   group: web-sdk-publish
   queue: max
+  cancel-in-progress: false
 
 env:
   NODE_OPTIONS: --use-openssl-ca
