@@ -305,6 +305,27 @@ describe("release publication contracts", () => {
     stepRunning(badge, "git ls-remote --heads origin refs/heads/main");
   });
 
+  it("isolates release runs and preserves continuous coverage", () => {
+    const testWorkflow = parse(
+      fs.readFileSync(path.join(root, ".github/workflows/test.yml"), "utf8")
+    );
+    expect(testWorkflow.on.pull_request ?? {}).not.toHaveProperty("paths");
+    expect(testWorkflow.on.pull_request ?? {}).not.toHaveProperty(
+      "paths-ignore"
+    );
+    expect(testWorkflow.concurrency.group).toContain(
+      "inputs.release && github.run_id"
+    );
+    const webkit =
+      testWorkflow.jobs["integration-tests-web-client"].strategy.matrix.include;
+    const prover =
+      testWorkflow.jobs["integration-tests-remote-prover-web-client"].if;
+    expect(webkit).toContain("github.event_name == 'push'");
+    expect(webkit).toContain("needs.changes.outputs.release_wasm == 'true'");
+    expect(prover).toContain("github.event_name == 'push'");
+    expect(prover).toContain("'run-remote-prover'");
+  });
+
   it("blocks publication on cancellation or a failed version check", () => {
     const needs = scenario({ web: "true", native: "success", musl: "success" });
     expect(enabled(publish.if, needs, { cancelled: true })).toBe(false);
