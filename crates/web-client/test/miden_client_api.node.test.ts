@@ -713,6 +713,78 @@ test.describe("MidenClient API - Mock Chain", () => {
     expect(sent.length).toBeGreaterThanOrEqual(1);
   });
 
+  test("absent optional values read undefined, as the declarations say", async ({
+    sdk,
+  }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    expect(sdk.TransactionProver.newLocalProver().endpoint()).toBeUndefined();
+    const pending = sdk.TransactionStatus.pending();
+    expect(pending.getBlockNum()).toBeUndefined();
+    expect(pending.getCommitTimestamp()).toBeUndefined();
+
+    const wallet = await client.accounts.create();
+    const faucet = await client.accounts.create({
+      type: "FungibleFaucet",
+      symbol: "DAG",
+      decimals: 8,
+      maxSupply: sdk.u64(10000000),
+    });
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(500),
+    });
+    client.proveBlock();
+    await client.sync();
+    // Minted again without a block, so this note is still expected.
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(7),
+    });
+
+    expect((await client.accounts.get(wallet)).networkNoteAllowlist()).toBe(
+      undefined
+    );
+    const [committed] = await client.notes.list({ status: "committed" });
+    expect(committed.consumerTransactionId()).toBeUndefined();
+    const [expectedSent] = await client.notes.listSent({ status: "expected" });
+    expect(expectedSent.inclusionProof()).toBeUndefined();
+  });
+
+  test("notes.listSent filters sent notes by script root", async ({ sdk }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    const wallet = await client.accounts.create();
+    const faucet = await client.accounts.create({
+      type: "FungibleFaucet",
+      symbol: "DAG",
+      decimals: 8,
+      maxSupply: sdk.u64(10000000),
+    });
+
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(500),
+    });
+    client.proveBlock();
+    await client.sync();
+
+    // The mint sends a P2ID note, so it matches the P2ID root and not P2IDE's.
+    const p2id = await client.notes.listSent({
+      scriptRoots: [sdk.NoteScript.p2id().root()],
+    });
+    const p2ide = await client.notes.listSent({
+      scriptRoots: [sdk.NoteScript.p2ide().root().toHex()],
+    });
+    expect(p2id.length).toBe(1);
+    expect(p2ide).toEqual([]);
+  });
+
   test("notes.listAvailable returns consumable notes", async ({ sdk }) => {
     const MidenClient = await createMidenClient(sdk);
     test.skip(!MidenClient, "requires napi binary (Node.js only)");

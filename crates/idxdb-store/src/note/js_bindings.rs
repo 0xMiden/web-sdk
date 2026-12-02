@@ -66,6 +66,12 @@ extern "C" {
         details_commitments: Vec<String>,
     ) -> js_sys::Promise;
 
+    #[wasm_bindgen(js_name = getOutputNotesFromScriptRoots)]
+    pub fn idxdb_get_output_notes_from_script_roots(
+        db_id: &str,
+        script_roots: Vec<String>,
+    ) -> js_sys::Promise;
+
     #[wasm_bindgen(js_name = getUnspentInputNoteNullifiers)]
     pub fn idxdb_get_unspent_input_note_nullifiers(db_id: &str) -> js_sys::Promise;
 

@@ -1325,10 +1325,10 @@ export type NoteQuery =
     }
   | { ids: (string | NoteId)[] }
   /**
-   * Filter received notes by note script root, given as hex strings or Word
-   * instances (e.g. from `NoteScript.root()`). Notes match regardless of their
-   * state. Only supported by `notes.list`; `notes.listSent` returns an empty
-   * list for this query.
+   * Filter by note script root, given as hex strings or Word instances (e.g.
+   * from `NoteScript.root()`). Notes match regardless of their state. With
+   * `notes.listSent`, a sent note whose recipient is not known has no script
+   * root and never matches.
    */
   | { scriptRoots: (string | Word)[] }
   /**
@@ -2120,11 +2120,11 @@ export interface NotesResource {
   get(noteId: NoteInput): Promise<InputNoteRecord | null>;
 
   /**
-   * List sent (output) notes, optionally filtered by status, IDs or nullifiers.
-   * A script root query returns an empty list, since script roots are only
-   * tracked for received notes.
+   * List sent (output) notes, optionally filtered by status, IDs, script roots,
+   * nullifiers or details commitments. A sent note without a known recipient
+   * has no script root and never matches a script-root filter.
    *
-   * @param query - Optional filter by note status, note IDs or nullifiers.
+   * @param query - Optional note filter.
    */
   listSent(query?: NoteQuery): Promise<OutputNoteRecord[]>;
 
