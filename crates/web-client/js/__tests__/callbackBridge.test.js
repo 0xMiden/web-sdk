@@ -531,6 +531,7 @@ describe("the production WebClient worker bridge", () => {
         if (phase === "uninitialized") {
           throw new Error("Client not initialized");
         }
+        authError = null;
         if (phase === "reuse") {
           try {
             await this.sign("pk", "inputs");
@@ -543,9 +544,11 @@ describe("the production WebClient worker bridge", () => {
         await this.rejectSigning();
       }
       async executeTransactionAt() {
+        authError = null;
         await this.rejectSigning();
       }
       async submitNewTransactionBatch() {
+        authError = null;
         if (phase === "unknown") {
           throw Object.assign(new Error("outcome unknown"), {
             code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN",
@@ -669,9 +672,7 @@ describe("the production WebClient worker bridge", () => {
     const uninitialized = await client
       .executeTransaction(account, request)
       .catch((error) => error);
-    expect(uninitialized.message).toBe(
-      "Client not initialized: transaction review required"
-    );
+    expect(uninitialized.message).toBe("Client not initialized");
     expect(uninitialized.transactionReviewUrl).toBeUndefined();
     expect(uninitialized.pendingTransactionId).toBeUndefined();
     expectLogOmitsReview(errorLog);

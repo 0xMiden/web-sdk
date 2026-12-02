@@ -77,9 +77,8 @@ const stashProvenBatchSubmission = (error, reuseId) => {
 // Off the Error: the worker logs that object, and a later throw must not replay it.
 const reviewHandoffs = new WeakMap();
 
-const noteReviewHandoff = (error, before, after) => {
-  if (before === after) return;
-  const handoff = transactionReviewHandoff(after);
+const noteReviewHandoff = (error, authError) => {
+  const handoff = transactionReviewHandoff(authError);
   if (
     handoff.transactionReviewUrl === undefined &&
     handoff.pendingTransactionId === undefined
@@ -201,18 +200,14 @@ const callbackProxies = {
 
 // Wraps a call whose Rust entry clears auth state before it can sign.
 const runAuthAttempt = async (run) => {
-  let before;
-  let sawBefore = false;
   try {
-    before = wasmWebClient?.lastAuthError?.();
-    sawBefore = true;
     return await run();
   } catch (error) {
     const authError = wasmWebClient?.lastAuthError?.();
     if (typeof error === "string") throw appendAuthError(error, authError);
     if (error instanceof Error) {
       error.message = appendAuthError(error.message, authError);
-      if (sawBefore) noteReviewHandoff(error, before, authError);
+      noteReviewHandoff(error, authError);
     }
     throw error;
   }
