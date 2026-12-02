@@ -129,6 +129,18 @@ const buildSignMocks = (fromHexSigCalls) => {
   return mocks;
 };
 
+test("make test runs the Para signing regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/para\/core\/tests\/createParaMidenClient\.test\.cjs(?:\s|$)/m
+  );
+});
+
 test("signCb rejects with Para's TransactionReviewRequired when signing awaits review", async () => {
   const fromHexSigCalls = [];
   const { signCb, restore } = loadMidenClient(buildSignMocks(fromHexSigCalls));
@@ -338,8 +350,13 @@ for (const [label, relPath, extract] of [
     (c) => {
       const line = c
         .split("\n")
-        .find((entry) => entry.startsWith("* [FIX][para]"));
-      assert.ok(line, "CHANGELOG.md: missing * [FIX][para] entry");
+        .find(
+          (entry) =>
+            entry.startsWith("* [FIX][para]") &&
+            entry.includes("/rpc.Api") &&
+            entry.includes("noteTransportUrl")
+        );
+      assert.ok(line, "CHANGELOG.md: missing Para note transport entry");
       return line;
     },
   ],
