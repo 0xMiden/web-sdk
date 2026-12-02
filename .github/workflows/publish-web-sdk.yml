@@ -89,17 +89,14 @@ jobs:
             else
               echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
             fi
-            echo "checkout_ref=refs/tags/${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
             echo "version_check_arg=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             echo "version_mode=release" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
-            echo "checkout_ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
             echo "version_check_arg=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             echo "version_mode=release" >> "$GITHUB_OUTPUT"
           else
             echo "dist_tag=next" >> "$GITHUB_OUTPUT"
-            echo "checkout_ref=next" >> "$GITHUB_OUTPUT"
             echo "version_check_arg=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
             echo "version_mode=pr" >> "$GITHUB_OUTPUT"
           fi
@@ -108,12 +105,14 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          ref: ${{ steps.event.outputs.checkout_ref }}
+          ref: ${{ github.sha }}
 
-      # Resolve moving next/dispatch refs once, before planning or building.
+      # Release E2E checks out this same immutable event commit.
       - name: Resolve source commit
         id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Check web-client version bump
         id: check_web
@@ -433,8 +432,6 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/release-e2e.yml
-    with:
-      source_sha: ${{ needs.check-version.outputs.checkout_ref }}
 
   publish:
     needs: [check-version, build-native-nodejs, build-native-nodejs-musl, build-release-packages, release-e2e]

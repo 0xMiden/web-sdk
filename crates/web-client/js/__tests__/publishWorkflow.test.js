@@ -115,7 +115,13 @@ describe("release publication contracts", () => {
     const source = jobs["check-version"].steps.find(
       (step) => step.id === sourceId
     );
-    expect(source?.run).toContain("git rev-parse HEAD");
+    expect(source?.run).toContain(
+      'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'
+    );
+    const resolverCheckout = jobs["check-version"].steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@")
+    );
+    expect(resolverCheckout.with.ref).toBe("${{ github.sha }}");
     for (const job of [
       build,
       publish,

@@ -7,11 +7,6 @@ on:
       - .github/workflows/coverage-badge.yml
   workflow_dispatch:
   workflow_call:
-    inputs:
-      source_sha:
-        description: Exact SDK commit selected by the release
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -22,4 +17,4 @@ jobs:
     name: Qualify the SDK release
     uses: ./.github/workflows/test.yml
     with:
-      release_sha: ${{ inputs.source_sha || github.sha }}
+      release: true
