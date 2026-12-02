@@ -1030,3 +1030,89 @@ describe("useImportAccount cancellation fallbacks", () => {
     }
   );
 });
+
+describe("useImportAccount latest call", () => {
+  // getAccount answers in call order: each import reads its account once,
+  // right after its importAccountById settles.
+  function setup(
+    importAccountById: ReturnType<typeof vi.fn>,
+    getAccount: ReturnType<typeof vi.fn>
+  ) {
+    const client = createMockWebClient({ importAccountById, getAccount });
+    mockUseMiden.mockReturnValue({ client, isReady: true });
+    useMidenStore.getState().setClient(client as never);
+    return renderHook(() => useImportAccount());
+  }
+
+  it.each(["resolve", "reject"] as const)(
+    "keeps state reset when a call that was already running settles (%s)",
+    async (outcome) => {
+      const pending = deferred<void>();
+      const { result } = setup(
+        vi.fn().mockReturnValue(pending.promise),
+        vi.fn().mockResolvedValue(createMockAccount())
+      );
+      let call!: Promise<unknown>;
+      act(() => {
+        call = result.current
+          .importAccount({ type: "id", accountId: "0xfirst" })
+          .catch((error: Error) => error);
+      });
+      expect(result.current.isImporting).toBe(true);
+
+      act(() => result.current.reset());
+      const failure = new Error("import failed");
+      await act(async () => {
+        if (outcome === "resolve") pending.resolve();
+        else pending.reject(failure);
+        await call;
+      });
+
+      if (outcome === "reject") expect(await call).toBe(failure);
+      expect(result.current.account).toBeNull();
+      expect(result.current.error).toBeNull();
+      expect(result.current.isImporting).toBe(false);
+    }
+  );
+
+  it.each(["resolve", "reject"] as const)(
+    "keeps the latest call's account when an earlier call settles after it (%s)",
+    async (outcome) => {
+      const first = deferred<void>();
+      const earlier = createMockAccount();
+      const latest = createMockAccount();
+      const { result } = setup(
+        vi
+          .fn()
+          .mockReturnValueOnce(first.promise)
+          .mockResolvedValueOnce(undefined),
+        vi.fn().mockResolvedValueOnce(latest).mockResolvedValueOnce(earlier)
+      );
+      let callA!: Promise<unknown>;
+      act(() => {
+        callA = result.current
+          .importAccount({ type: "id", accountId: "0xfirst" })
+          .catch((error: Error) => error);
+      });
+      await act(async () => {
+        await result.current.importAccount({
+          type: "id",
+          accountId: "0xsecond",
+        });
+      });
+      expect(result.current.account).toBe(latest);
+
+      const failure = new Error("first import failed");
+      await act(async () => {
+        if (outcome === "resolve") first.resolve();
+        else first.reject(failure);
+        await callA;
+      });
+
+      expect(await callA).toBe(outcome === "resolve" ? earlier : failure);
+      expect(result.current.account).toBe(latest);
+      expect(result.current.error).toBeNull();
+      expect(result.current.isImporting).toBe(false);
+    }
+  );
+});
