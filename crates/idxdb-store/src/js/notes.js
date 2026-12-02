@@ -146,20 +146,16 @@ export async function getInputNotesInConsumptionOrder(dbId, states) {
 }
 // A missing height sorts first, as SQL NULL does in the SQLite store's ascending order, and a
 // missing tx order sorts after every tx order of its block.
-function consumptionKey(note) {
-    return [
-        note.consumedBlockHeight ?? -1,
-        note.consumedTxOrder == null ? 1 : 0,
-        note.consumedTxOrder ?? 0,
-    ];
-}
 function compareConsumption(a, b) {
-    const keyA = consumptionKey(a);
-    const keyB = consumptionKey(b);
-    for (let i = 0; i < keyA.length; i++) {
-        if (keyA[i] !== keyB[i])
-            return keyA[i] - keyB[i];
-    }
+    const byBlock = (a.consumedBlockHeight ?? -1) - (b.consumedBlockHeight ?? -1);
+    if (byBlock !== 0)
+        return byBlock;
+    const byMissingOrder = (a.consumedTxOrder == null ? 1 : 0) - (b.consumedTxOrder == null ? 1 : 0);
+    if (byMissingOrder !== 0)
+        return byMissingOrder;
+    const byTxOrder = (a.consumedTxOrder ?? 0) - (b.consumedTxOrder ?? 0);
+    if (byTxOrder !== 0)
+        return byTxOrder;
     // The details commitment is the primary key, so two notes never tie here.
     return a.detailsCommitment < b.detailsCommitment ? -1 : 1;
 }
