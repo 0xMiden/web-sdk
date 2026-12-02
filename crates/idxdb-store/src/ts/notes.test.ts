@@ -1214,6 +1214,29 @@ describe("getOutputNotes", () => {
 // ================================================================================================
 
 describe("getOutputNotesFromScriptRoots", () => {
+  it("returns [] and does not open a read for an empty script-root list", async () => {
+    const dbId = await openTestDb();
+    await insertOutputNoteWithScript(dbId, "out-a", "root-a", SCRIPT_A);
+    const db = getDatabase(dbId);
+    const txSpy = vi.spyOn(db.dexie, "transaction");
+    const filterSpy = vi.spyOn(db.outputNotes, "filter");
+
+    try {
+      expect(await getOutputNotesFromScriptRoots(dbId, [])).toEqual([]);
+      expect(txSpy).not.toHaveBeenCalled();
+      expect(filterSpy).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+      filterSpy.mockRestore();
+    }
+  });
+
+  it("rejects an empty script-root list when the database was never opened", async () => {
+    await expect(
+      getOutputNotesFromScriptRoots(uniqueDbName(), [])
+    ).rejects.toThrow(/Database not found/);
+  });
+
   it("returns the sent notes whose script root matches, with their script", async () => {
     const dbId = await openTestDb();
     await insertOutputNoteWithScript(dbId, "out-a", "root-a", SCRIPT_A);
