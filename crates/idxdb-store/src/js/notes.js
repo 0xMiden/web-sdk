@@ -1,4 +1,5 @@
 import { getDatabase, } from "./schema.js";
+import Dexie from "dexie";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 export async function getOutputNotes(dbId, states) {
     try {
@@ -37,6 +38,21 @@ export async function getInputNotes(dbId, states) {
     catch (err) {
         logWebStoreError(err, "Failed to get input notes");
     }
+}
+export async function getInputNotesPage(dbId, after, limit) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
+        throw new RangeError("Input note page limit must be an integer from 1 to 256");
+    }
+    const db = getDatabase(dbId);
+    const { notes, scripts } = await db.dexie.transaction("r", [db.inputNotes, db.notesScripts], async () => {
+        const query = after === undefined
+            ? db.inputNotes.orderBy("detailsCommitment")
+            : db.inputNotes.where("detailsCommitment").above(after);
+        const notes = await query.limit(limit).toArray();
+        const scripts = await getNoteScripts(dbId, notes.map((note) => note.scriptRoot));
+        return { notes, scripts };
+    });
+    return processInputNotes(notes, scripts);
 }
 export async function getInputNotesFromIds(dbId, noteIds) {
     try {
@@ -193,16 +209,20 @@ export async function getOutputNotesFromIds(dbId, noteIds) {
         logWebStoreError(err, "Failed to get output notes from IDs");
     }
 }
+// Expected, Unverified, Committed, ProcessingAuthenticated and ProcessingUnauthenticated.
+const UNSPENT_STATE_DISCRIMINANTS = [0, 1, 2, 4, 5];
 export async function getUnspentInputNoteNullifiers(dbId) {
     try {
         const db = getDatabase(dbId);
-        const notes = await db.inputNotes
-            .where("stateDiscriminant")
-            .anyOf([2, 4, 5])
-            .toArray();
-        return notes
-            .map((note) => note.nullifier)
-            .filter((nullifier) => nullifier != null);
+        // Key-only read: no note rows are loaded. Notes without a nullifier are not in the index.
+        const keys = await db.inputNotes
+            .where("[stateDiscriminant+nullifier]")
+            .inAnyRange(UNSPENT_STATE_DISCRIMINANTS.map((state) => [
+            [state, Dexie.minKey],
+            [state, Dexie.maxKey],
+        ]))
+            .keys();
+        return keys.map((key) => key[1]);
     }
     catch (err) {
         logWebStoreError(err, "Failed to get unspent input note nullifiers");
@@ -267,7 +287,7 @@ export async function upsertInputNote(dbId, detailsCommitment, noteId, assets, a
         return doWork(tx);
     return db.dexie.transaction("rw", db.inputNotes, db.notesScripts, doWork);
 }
-const INPUT_NOTE_CONSUMPTION_INDEX = "[consumedBlockHeight+consumedTxOrder+detailsCommitment]";
+const INPUT_NOTE_CONSUMPTION_INDEX = "[consumerAccountId+consumedBlockHeight+consumedTxOrder+detailsCommitment]";
 // Returns a one-element array so the caller's shape is uniform with the other readers. The
 // cursor is compared as an index key rather than looked up, so it still resolves the right
 // position once its own note is deleted.
@@ -278,30 +298,26 @@ export async function getInputNoteAfter(dbId, states, consumerAccountId, blockSt
             cursorTxOrder != null &&
             cursorDetailsCommitment != null;
         const result = await db.dexie.transaction("r", [db.inputNotes, db.notesScripts], async () => {
-            // With a cursor, `blockStart` is left to the predicate below: the cursor is the tighter
-            // lower bound, and emitting both abandons the row-value seek.
-            const ordered = hasCursor
-                ? db.inputNotes
-                    .where(INPUT_NOTE_CONSUMPTION_INDEX)
-                    .above([
+            // The consumer leads the index, so every read is one consumer's slice. With a cursor,
+            // `blockStart` is left to the predicate below: the cursor is the tighter lower bound.
+            const lower = hasCursor
+                ? [
+                    consumerAccountId,
                     cursorBlockHeight,
                     cursorTxOrder,
                     cursorDetailsCommitment,
-                ])
-                : blockStart != null
-                    ? db.inputNotes
-                        .where(INPUT_NOTE_CONSUMPTION_INDEX)
-                        .aboveOrEqual([blockStart])
-                    : db.inputNotes.orderBy(INPUT_NOTE_CONSUMPTION_INDEX);
-            const note = await ordered
+                ]
+                : [consumerAccountId, blockStart ?? Dexie.minKey];
+            const upper = blockEnd != null
+                ? [consumerAccountId, blockEnd, Dexie.maxKey]
+                : [consumerAccountId, Dexie.maxKey];
+            const note = await db.inputNotes
+                .where(INPUT_NOTE_CONSUMPTION_INDEX)
+                .between(lower, upper, !hasCursor, true)
                 .filter((n) => {
                 if (states.length > 0 && !states.includes(n.stateDiscriminant))
                     return false;
-                if (n.consumerAccountId !== consumerAccountId)
-                    return false;
                 if (blockStart != null && n.consumedBlockHeight < blockStart)
-                    return false;
-                if (blockEnd != null && n.consumedBlockHeight > blockEnd)
                     return false;
                 return true;
             })

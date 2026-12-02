@@ -9,15 +9,23 @@ const CONSUME_TX = "0x".padEnd(66, "c");
 const P2ID_ROOT = "0xp2id";
 const OTHER_ROOT = "0xother";
 
-function noteRecord(state, root = P2ID_ROOT) {
+function noteRecord(state, root = P2ID_ROOT, issuers = [FEE]) {
+  const assets = issuers.map((issuer) => {
+    const faucetId = { toString: () => issuer, free: vi.fn() };
+    return { faucetId: () => faucetId, free: vi.fn() };
+  });
+  const noteAssets = { fungibleAssets: () => assets, free: vi.fn() };
+  const details = {
+    assets: () => noteAssets,
+    free: vi.fn(),
+    recipient: () => ({
+      script: () => ({ root: () => ({ toHex: () => root }) }),
+    }),
+  };
   return {
     free: vi.fn(),
     state: () => state,
-    details: () => ({
-      recipient: () => ({
-        script: () => ({ root: () => ({ toHex: () => root }) }),
-      }),
-    }),
+    details: () => details,
   };
 }
 
@@ -121,6 +129,23 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
     },
   ];
 
+  const modernFetch = [
+    {
+      match: (u) => u.includes("/get_metadata"),
+      response: () =>
+        Response.json({
+          version: "0.17.1",
+          id: "0x123",
+          ["base_amount"]: 1_000_000,
+        }),
+    },
+    happyFetch[1],
+    {
+      match: (u) => u.includes("/get_tokens"),
+      response: () => Response.json({ ["note_id"]: NOTE }),
+    },
+  ];
+
   it("requestFundingNote returns the faucet receipt", async () => {
     const { resource, client, fetchFn } = setup(happyFetch);
     const receipt = await resource.requestFundingNote(ACC, {
@@ -146,11 +171,13 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
   });
 
   it("fundAccount waits for the note, consumes it, and returns the balance", async () => {
-    const { resource, client, fetchFn } = setup(happyFetch);
+    const { resource, client, fetchFn } = setup(modernFetch);
     let polls = 0;
     client.notes.get.mockImplementation(async () => {
       polls += 1;
-      return polls < 3 ? null : noteRecord("Committed");
+      return polls < 3
+        ? null
+        : noteRecord("Committed", P2ID_ROOT, ["0xother", FEE]);
     });
     client.transactions.consume.mockImplementation(async () => {
       if (polls < 3) throw new Error("consumed before the note committed");
@@ -194,6 +221,30 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
       sourceCode: "FundingInvalid",
     });
     expect(client.transactions.consume).not.toHaveBeenCalled();
+  });
+
+  it("fundAccount rejects a payment without the chain fee asset and keeps its note id", async () => {
+    const { resource, client, fetchFn } = setup(happyFetch);
+    const record = noteRecord("Committed", P2ID_ROOT, ["0xother"]);
+    const details = record.details();
+    const noteAssets = details.assets();
+    const [asset] = noteAssets.fungibleAssets();
+    const issuer = asset.faucetId();
+    client.notes.get.mockResolvedValue(record);
+
+    await expect(
+      resource.fundAccount(ACC, { fetch: fetchFn, timeout: 5_000 })
+    ).rejects.toMatchObject({
+      code: "FundingAfterRequest",
+      noteId: NOTE,
+      transactionId: null,
+      sourceCode: "FundingInvalid",
+      cause: { message: expect.stringContaining("fee asset") },
+    });
+    expect(client.transactions.consume).not.toHaveBeenCalled();
+    for (const wrapper of [record, details, noteAssets, asset, issuer]) {
+      expect(wrapper.free).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("fundAccount keeps the consumption transaction id when confirmation times out", async () => {

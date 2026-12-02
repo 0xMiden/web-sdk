@@ -41,6 +41,28 @@ function selectorError(problem) {
   );
 }
 
+function hasFeeAsset(record, feeFaucetId) {
+  const details = record.details();
+  let noteAssets;
+  let fungibleAssets = [];
+  try {
+    noteAssets = details.assets();
+    fungibleAssets = noteAssets.fungibleAssets();
+    return fungibleAssets.some((asset) => {
+      const issuer = asset.faucetId();
+      try {
+        return issuer.toString() === feeFaucetId;
+      } finally {
+        issuer.free?.();
+      }
+    });
+  } finally {
+    for (const asset of fungibleAssets) asset.free?.();
+    noteAssets?.free?.();
+    details.free?.();
+  }
+}
+
 export class AccountsResource {
   #inner;
   #getWasm;
@@ -419,7 +441,8 @@ export class AccountsResource {
 
   /**
    * Request a public P2ID note of the chain's native fee asset from a
-   * development faucet. Does not consume the note or sign a transaction.
+   * development faucet. Returns the faucet receipt before checking the note
+   * on chain. The mint transaction ID is null when the faucet omits it.
    *
    * Defaults to the public testnet / devnet faucet APIs when the client RPC
    * endpoint names those networks; other networks require `faucetUrl`.
@@ -428,7 +451,7 @@ export class AccountsResource {
    *
    * @param {import("../types/api-types.js").AccountRef} account
    * @param {import("../funding.js").FundingOptions} [options]
-   * @returns {Promise<{ noteId: string, transactionId: string, faucetId: string, amount: bigint }>}
+   * @returns {Promise<import("../types/api-types.js").FundingNote>}
    */
   async requestFundingNote(account, options = {}) {
     this.#client.assertNotTerminated();
@@ -443,10 +466,12 @@ export class AccountsResource {
       async (signal) => {
         await this.#client.syncChain();
         const feeFaucetId = await this.#client.feeFaucetId();
-        const feeFaucetIdHex =
-          typeof feeFaucetId?.toString === "function"
-            ? feeFaucetId.toString()
-            : String(feeFaucetId);
+        let feeFaucetIdHex;
+        try {
+          feeFaucetIdHex = String(feeFaucetId);
+        } finally {
+          feeFaucetId?.free?.();
+        }
 
         const network =
           opts.network ?? networkFromEndpoint(this.#client.endpoint());
@@ -468,10 +493,10 @@ export class AccountsResource {
 
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note of the native fee asset, wait until it is committed locally, consume
-   * it, and wait for confirmation. A fresh wallet can pay its first fee from
-   * this note. After a failure that retains a note id, resume that note
-   * instead of requesting funds again.
+   * note, wait until it is committed locally, verify that it contains the
+   * native fee asset, consume it, and wait for confirmation. A fresh wallet
+   * can pay its first fee from this note. After a failure that retains a note
+   * id, resume that note instead of requesting funds again.
    *
    * @param {import("../types/api-types.js").AccountRef} account
    * @param {import("../funding.js").FundingOptions} [options]
@@ -510,15 +535,25 @@ export class AccountsResource {
             const record = await this.#client.notes.get(receipt.noteId);
             if (record) {
               let kind;
-              let standard = false;
               try {
                 kind = classifyInputNoteState(
                   record.state?.() ?? record.state,
                   wasm
                 );
-                // Any other script can spend from the account when consumed.
-                standard =
-                  kind === "committed" && isStandardPaymentNote(record, wasm);
+                if (kind === "committed") {
+                  // Any other script can spend from the account when consumed.
+                  if (!isStandardPaymentNote(record, wasm)) {
+                    throw fundingInvalid(
+                      "funding note is not a standard payment note"
+                    );
+                  }
+                  if (!hasFeeAsset(record, receipt.faucetId)) {
+                    throw fundingInvalid(
+                      "funding note does not contain the chain's fee asset"
+                    );
+                  }
+                  return;
+                }
               } finally {
                 record.free?.();
               }
@@ -529,14 +564,6 @@ export class AccountsResource {
               }
               if (kind === "invalid") {
                 throw fundingInvalid("funding note is invalid");
-              }
-              if (kind === "committed") {
-                if (!standard) {
-                  throw fundingInvalid(
-                    "funding note is not a standard payment note"
-                  );
-                }
-                return;
               }
             }
             await sleep(opts.pollIntervalMs, signal);

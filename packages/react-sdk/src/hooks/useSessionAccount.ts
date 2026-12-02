@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import { useMidenStore } from "../store/MidenStore";
+import { useLocalStoreContext } from "../context/LocalStoreContext";
 import { captureClientReadGuard } from "../store/clientReadGuard";
 import {
   AccountStorageMode,
@@ -58,6 +59,7 @@ export function useSessionAccount(
     signerConnected = null,
     hasSigner,
   } = useMiden();
+  const { clientLocalStoreName, isLocalStorePending } = useLocalStoreContext();
   const setAccounts = useMidenStore((state) => state.setAccounts);
 
   const [sessionAccountId, setSessionAccountId] = useState<string | null>(null);
@@ -86,6 +88,8 @@ export function useSessionAccount(
     client,
     storagePrefix,
     clientStoreName,
+    clientLocalStoreName,
+    isLocalStorePending,
     signerConnected,
     hasSigner,
   });
@@ -93,6 +97,8 @@ export function useSessionAccount(
     identityRef.current.client !== client ||
     identityRef.current.storagePrefix !== storagePrefix ||
     identityRef.current.clientStoreName !== clientStoreName ||
+    identityRef.current.clientLocalStoreName !== clientLocalStoreName ||
+    identityRef.current.isLocalStorePending !== isLocalStorePending ||
     identityRef.current.signerConnected !== signerConnected ||
     identityRef.current.hasSigner !== hasSigner
   ) {
@@ -100,6 +106,8 @@ export function useSessionAccount(
       client,
       storagePrefix,
       clientStoreName,
+      clientLocalStoreName,
+      isLocalStorePending,
       signerConnected,
       hasSigner,
     };
@@ -113,8 +121,20 @@ export function useSessionAccount(
       : hasSigner
         ? null
         : storagePrefix;
-  const accountIdKey = keyPrefix === null ? null : `${keyPrefix}:accountId`;
-  const readyKey = keyPrefix === null ? null : `${keyPrefix}:ready`;
+  const sessionKey = (field: "accountId" | "ready") => {
+    if (keyPrefix === null || isLocalStorePending) return null;
+    if (clientLocalStoreName !== null) {
+      // The tuple ends in "]", outside the signer and default key suffixes.
+      return `miden-local-session:${JSON.stringify([
+        storagePrefix,
+        clientLocalStoreName,
+        field,
+      ])}`;
+    }
+    return `${keyPrefix}:${field}`;
+  };
+  const accountIdKey = sessionKey("accountId");
+  const readyKey = sessionKey("ready");
 
   useEffect(() => {
     mountedRef.current = true;
@@ -242,6 +262,17 @@ export function useSessionAccount(
     if (accountIdKey !== null) localStorage.removeItem(accountIdKey);
     if (readyKey !== null) localStorage.removeItem(readyKey);
   }, [accountIdKey, readyKey]);
+
+  if (isLocalStorePending) {
+    return {
+      initialize,
+      sessionAccountId: null,
+      isReady: false,
+      step: "idle",
+      error: null,
+      reset,
+    };
+  }
 
   return {
     initialize,

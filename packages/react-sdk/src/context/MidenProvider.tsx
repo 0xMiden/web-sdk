@@ -18,6 +18,7 @@ import { resolveRpcUrl } from "../utils/network";
 import { resolveTransactionProver } from "../utils/prover";
 import { useSigner } from "./SignerContext";
 import { initializeSignerAccount } from "../utils/signerAccount";
+import { LocalStoreContext } from "./LocalStoreContext";
 
 interface MidenContextValue {
   client: WebClient | null;
@@ -34,8 +35,7 @@ interface MidenContextValue {
   /**
    * Store name of the committed signer client. Sessions use
    * `${storagePrefix}:${clientStoreName}:accountId` and `:ready`, never the plain
-   * keys. Signer selection alone does not change it; local clients use null
-   * and keep `${storagePrefix}:accountId` and `:ready`.
+   * keys. Signer selection alone does not change it; local clients use null.
    */
   clientStoreName: string | null;
   /** Whether the external signer is connected (null = no signer provider) */
@@ -73,9 +73,10 @@ export function MidenProvider({
   errorComponent,
 }: MidenProviderProps) {
   const {
-    client,
+    client: committedClient,
     clientStoreName,
-    isReady,
+    clientLocalStoreName,
+    isReady: isCommittedClientReady,
     isInitializing,
     initError,
     signerConnected,
@@ -113,6 +114,16 @@ export function MidenProvider({
     }),
     [config]
   );
+  const localStoreName = resolvedConfig.storeName ?? null;
+  const isLocalStorePending =
+    signerContext === null &&
+    (localStoreName !== clientLocalStoreName ||
+      (localStoreName !== null && !isInitializedRef.current));
+  const isWorkspaceTransitionPending =
+    isLocalStorePending ||
+    (signerContext?.isConnected === true && clientLocalStoreName !== null);
+  const client = isWorkspaceTransitionPending ? null : committedClient;
+  const isReady = !isWorkspaceTransitionPending && isCommittedClientReady;
   // Resolving a prover constructs WASM objects (TransactionProver), which
   // is only safe after the WASM module has initialized. On the lazy
   // entries no top-level await precedes first render, so resolving in a
@@ -254,13 +265,18 @@ export function MidenProvider({
         setClient(null);
         setSignerAccountId(null);
       }
-    } else if (
-      signerIsConnected === null &&
-      useMidenStore.getState().clientStoreName !== null
-    ) {
-      useMidenStore.getState().resetInMemoryState();
-      setClient(null);
-      setSignerAccountId(null);
+    } else if (signerIsConnected === null) {
+      const store = useMidenStore.getState();
+      if (
+        store.client !== null &&
+        (localStoreName !== null ||
+          store.clientStoreName !== null ||
+          store.clientLocalStoreName !== localStoreName)
+      ) {
+        store.resetInMemoryState();
+        setClient(null);
+        setSignerAccountId(null);
+      }
     }
 
     let cancelled = false;
@@ -332,7 +348,7 @@ export function MidenProvider({
               resolvedConfig.rpcUrl,
               resolvedConfig.noteTransportUrl,
               seed,
-              undefined,
+              resolvedConfig.storeName,
               undefined,
               resolvedConfig.useWorker,
               undefined,
@@ -392,7 +408,11 @@ export function MidenProvider({
             }
             signerClientRef.current = didSignerInit ? webClient : null;
             setSignerAccountId(accountId);
-            setClient(webClient, didSignerInit ? signerStoreName : null);
+            setClient(
+              webClient,
+              didSignerInit ? signerStoreName : null,
+              didSignerInit ? null : localStoreName
+            );
             unowned = null;
             setSignerConnected(didSignerInit ? true : null);
           }
@@ -429,6 +449,7 @@ export function MidenProvider({
     setSignerConnected,
     signerIsConnected,
     signerStoreName,
+    localStoreName,
     signerStorageMode,
     wrappedSignCb,
     // Note: signerContext is intentionally NOT a dep. We use stable primitives
@@ -486,8 +507,11 @@ export function MidenProvider({
     };
   }, [isReady, client, setSyncState]);
 
-  // Render loading state when a custom component is provided.
-  if (isInitializing && loadingComponent) {
+  // Child hooks share the outgoing cache until initialization clears it.
+  if (
+    (isWorkspaceTransitionPending && committedClient !== null) ||
+    (isInitializing && loadingComponent)
+  ) {
     return <>{loadingComponent}</>;
   }
 
@@ -514,9 +538,13 @@ export function MidenProvider({
   };
 
   return (
-    <MidenContext.Provider value={contextValue}>
-      {children}
-    </MidenContext.Provider>
+    <LocalStoreContext.Provider
+      value={{ clientLocalStoreName, isLocalStorePending }}
+    >
+      <MidenContext.Provider value={contextValue}>
+        {children}
+      </MidenContext.Provider>
+    </LocalStoreContext.Provider>
   );
 }
 

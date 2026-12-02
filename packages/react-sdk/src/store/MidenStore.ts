@@ -12,6 +12,7 @@ interface MidenStoreState {
   // Client state
   client: WebClient | null;
   clientStoreName: string | null;
+  clientLocalStoreName: string | null;
   isReady: boolean;
   isInitializing: boolean;
   initError: Error | null;
@@ -50,7 +51,8 @@ interface MidenStoreState {
   // Actions
   setClient: (
     client: WebClient | null,
-    clientStoreName?: string | null
+    clientStoreName?: string | null,
+    clientLocalStoreName?: string | null
   ) => void;
   setInitializing: (isInitializing: boolean) => void;
   setInitError: (error: Error | null) => void;
@@ -190,6 +192,7 @@ function freshState() {
   return {
     client: null as WebClient | null,
     clientStoreName: null as string | null,
+    clientLocalStoreName: null as string | null,
     isReady: false,
     isInitializing: false,
     initError: null as Error | null,
@@ -208,10 +211,11 @@ function freshState() {
 export const useMidenStore = create<MidenStoreState>()((set, get) => ({
   ...freshState(),
 
-  setClient: (client, clientStoreName = null) =>
+  setClient: (client, clientStoreName = null, clientLocalStoreName = null) =>
     set((state) => ({
       client,
       clientStoreName: client === null ? null : clientStoreName,
+      clientLocalStoreName: client === null ? null : clientLocalStoreName,
       isReady: client !== null,
       isInitializing: false,
       initError: null,

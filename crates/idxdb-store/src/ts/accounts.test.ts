@@ -28,7 +28,7 @@ import {
   undoAccountStates,
   getAccountSnapshotsAfterUndo,
 } from "./accounts.js";
-import { uniqueDbName } from "./test-utils.js";
+import { recordReads, uniqueDbName } from "./test-utils.js";
 
 // Track opened DB IDs for per-test cleanup.
 const openDbIds: string[] = [];
@@ -1092,6 +1092,68 @@ describe("pruneAccountHistory", () => {
     expect(newCodeRecord).toBeDefined();
   });
 
+  it("keeps code a latest, remaining historical or foreign header references, without scanning those tables", async () => {
+    const dbId = await openTestDb();
+    const db = getDatabase(dbId);
+
+    const header = (replacedAtNonce: string, codeRoot: string) => ({
+      id: ACC,
+      replacedAtNonce,
+      codeRoot,
+      storageRoot: STORAGE_ROOT,
+      vaultRoot: VAULT_ROOT,
+      nonce: "0",
+      committed: false,
+      accountSeed: undefined,
+      accountCommitment: `0xc-${replacedAtNonce}`,
+      locked: false,
+    });
+    for (const root of ["0xorphan", "0xhistorical", "0xforeign", "0xlatest"]) {
+      await upsertAccountCode(dbId, root, new Uint8Array([1]));
+    }
+    // Pruning up to nonce 4 deletes the first four headers; three of their roots have another holder.
+    await db.historicalAccountHeaders.bulkPut([
+      header("1", "0xorphan"),
+      header("2", "0xhistorical"),
+      header("3", "0xforeign"),
+      header("4", "0xlatest"),
+      header("5", "0xhistorical"),
+    ]);
+    await db.foreignAccountCode.put({
+      accountId: "0xforeign1",
+      codeRoot: "0xforeign",
+    });
+    await db.latestAccountHeaders.put({
+      ...header("", "0xlatest"),
+      accountCommitment: "0xclatest",
+    });
+
+    const recorder = recordReads();
+    try {
+      await pruneAccountHistory(dbId, ACC, "4");
+    } finally {
+      recorder.stop();
+    }
+
+    expect(await db.accountCodes.toCollection().primaryKeys()).toEqual([
+      "0xforeign",
+      "0xhistorical",
+      "0xlatest",
+    ]);
+    for (const store of [
+      "latestAccountHeaders",
+      "historicalAccountHeaders",
+      "foreignAccountCode",
+    ]) {
+      expect(
+        recorder.reads.filter((r) => r.store === store && !r.ranged)
+      ).toEqual([]);
+      expect(
+        recorder.reads.some((r) => r.store === store && r.index === "codeRoot")
+      ).toBe(true);
+    }
+  });
+
   it("reads a long history in bounded pages", async () => {
     const dbId = await openTestDb();
     const db = getDatabase(dbId);
@@ -1837,6 +1899,74 @@ describe("getAccountSnapshot reads only the requested components", () => {
       expect.objectContaining({ slotName: "slot-1", slotValue: "value-1" }),
     ]);
     expect(snapshot?.assets).toEqual([]);
+  });
+
+  it.each([
+    {
+      label: "a root shared by two map slots and a value slot",
+      filter: { mapRoot: "value-1" },
+      selected: ["target-map"],
+    },
+    {
+      label: "a map and a value slot selected by name",
+      filter: { slotNames: ["target-map", "slot-1"] },
+      selected: ["target-map"],
+    },
+    {
+      label: "a missing map root",
+      filter: { mapRoot: "missing" },
+      selected: [],
+    },
+    {
+      label: "a value slot selected by name",
+      filter: { slotNames: ["slot-1"] },
+      selected: [],
+    },
+  ])("bounds map reads for $label", async ({ filter, selected }) => {
+    const { dbId } = await seedAccount();
+    await upsertAccountStorage(dbId, "acc-1", [
+      { slotName: "slot-1", slotValue: "value-1", slotType: 0 },
+      { slotName: "target-map", slotValue: "value-1", slotType: 1 },
+      { slotName: "twin-map", slotValue: "value-1", slotType: 1 },
+      { slotName: "unrelated-map", slotValue: "unrelated-root", slotType: 1 },
+    ]);
+    await upsertStorageMapEntries(dbId, "acc-1", [
+      { slotName: "target-map", key: "selected-key", value: "selected-value" },
+      { slotName: "twin-map", key: "selected-key", value: "selected-value" },
+      ...Array.from({ length: 64 }, (_, i) => ({
+        slotName: "unrelated-map",
+        key: `history-${i}`,
+        value: `entry-${i}`,
+      })),
+    ]);
+
+    const recorder = recordReads();
+    const snapshot = await getAccountSnapshot(
+      dbId,
+      "acc-1",
+      false,
+      true,
+      true,
+      false,
+      filter
+    ).finally(recorder.stop);
+
+    expect(snapshot?.maps).toMatchObject(
+      selected.map((slotName) => ({
+        slotName,
+        key: "selected-key",
+        value: "selected-value",
+      }))
+    );
+    expect(
+      recorder.reads.filter((read) => read.store === "latestStorageMapEntries")
+    ).toEqual(
+      selected.map(() => ({
+        store: "latestStorageMapEntries",
+        index: "[accountId+slotName]",
+        ranged: true,
+      }))
+    );
   });
 });
 

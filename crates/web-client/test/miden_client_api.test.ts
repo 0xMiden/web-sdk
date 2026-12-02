@@ -715,6 +715,128 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     expect(result.foundInImport).toBe(true);
   });
 
+  mockTest(
+    "browser error helpers reject with Error instances",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const captureError = async (fn) => {
+          try {
+            await fn();
+            return null;
+          } catch (error) {
+            return {
+              isError: error instanceof Error,
+              message: error?.message,
+            };
+          }
+        };
+
+        const resolveError = await captureError(() =>
+          window.resolveStoreName("://bad")
+        );
+        const createError = await captureError(() =>
+          window.WasmWebClient.createClient(
+            "://bad",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            false
+          )
+        );
+        const invalidJsonError = await captureError(() =>
+          window.importStore("mock_invalid_json_store", "not valid json")
+        );
+
+        const openFailStore = "mock_open_failure_store";
+        const originalOpen = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function () {
+          throw new Error("simulated open failure");
+        };
+        let exportOpenError = null;
+        let importOpenError = null;
+        try {
+          exportOpenError = await captureError(() =>
+            window.exportStore(openFailStore)
+          );
+          importOpenError = await captureError(() =>
+            window.importStore(openFailStore, "{}")
+          );
+        } finally {
+          IDBFactory.prototype.open = originalOpen;
+        }
+
+        const exportReadFailStore = "mock_export_read_failure_store";
+        await window.exportStore(exportReadFailStore);
+        const originalGetAll = IDBObjectStore.prototype.getAll;
+        IDBObjectStore.prototype.getAll = function () {
+          throw new Error("simulated export read failure");
+        };
+        let exportReadError = null;
+        try {
+          exportReadError = await captureError(() =>
+            window.exportStore(exportReadFailStore)
+          );
+        } finally {
+          IDBObjectStore.prototype.getAll = originalGetAll;
+        }
+
+        const mockClient = await window.MockWasmWebClient.createClient();
+        let nonFungibleFaucetError = null;
+        try {
+          nonFungibleFaucetError = await captureError(() =>
+            mockClient.newFaucet(
+              window.AccountStorageMode.private(),
+              true,
+              "T",
+              "TOK",
+              8,
+              1n,
+              window.AuthScheme.AuthRpoFalcon512
+            )
+          );
+        } finally {
+          mockClient.terminate();
+        }
+
+        return {
+          resolveError,
+          createError,
+          invalidJsonError,
+          exportOpenError,
+          importOpenError,
+          exportReadError,
+          nonFungibleFaucetError,
+        };
+      });
+
+      expect(result.resolveError).toEqual({
+        isError: true,
+        message: "Invalid node URL",
+      });
+      expect(result.createError).toEqual({
+        isError: true,
+        message: "Invalid node URL",
+      });
+      expect(result.invalidJsonError?.isError).toBe(true);
+      expect(result.invalidJsonError?.message).toContain(
+        "failed to import store"
+      );
+      expect(result.exportOpenError?.isError).toBe(true);
+      expect(result.exportOpenError?.message).toContain("failed to open store");
+      expect(result.importOpenError?.isError).toBe(true);
+      expect(result.importOpenError?.message).toContain("failed to open store");
+      expect(result.exportReadError?.isError).toBe(true);
+      expect(result.exportReadError?.message).toContain(
+        "failed to export store"
+      );
+      expect(result.nonFungibleFaucetError).toEqual({
+        isError: true,
+        message: "Non-fungible faucets are not supported yet",
+      });
+    }
+  );
+
   mockTest("usesMockChain and proveBlock", async ({ page }) => {
     const result = await page.evaluate(async () => {
       const client = await window.MidenClient.createMock();
@@ -1592,6 +1714,85 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     expect(result.chainSize).toBeGreaterThan(0);
     expect(result.height).toBeGreaterThan(0);
   });
+
+  for (const withProof of [false, true]) {
+    mockTest(
+      `exports an input note with its original ${withProof ? "proof" : "scan hint"}`,
+      async ({ page }) => {
+        const result = await page.evaluate(async (withProof) => {
+          const sdk = await window.getWasmOrThrow();
+          const client = await window.MidenClient.createMock();
+          try {
+            const wallet = await client.accounts.create();
+            const faucet = await client.accounts.create({
+              type: window.FaucetType.FungibleFaucet,
+              symbol: "TST",
+              decimals: 6,
+              maxSupply: 1000n,
+            });
+            const note = window.createP2IDNote({
+              from: faucet,
+              to: wallet,
+              assets: { token: faucet, amount: 1n },
+              type: "private",
+            });
+            const afterBlockNum = (await client.getSyncHeight()) + 1;
+            const file = withProof
+              ? sdk.NoteFile.fromInputNote(
+                  sdk.InputNote.authenticated(
+                    note,
+                    sdk.NoteInclusionProof.mockAtBlock(afterBlockNum)
+                  )
+                )
+              : sdk.NoteFile.fromExpectedNote(
+                  sdk.NoteFile.fromOutputNote(
+                    sdk.OutputNote.full(note)
+                  ).noteDetails(),
+                  new sdk.NoteTag(42),
+                  afterBlockNum
+                );
+
+            const commitment = note.detailsCommitment().toHex();
+            const expectedIdentity = withProof
+              ? note.id().toString()
+              : commitment;
+            const originalBytes = file.serialize();
+            const imported = await client.notes.import(
+              sdk.NoteFile.deserialize(originalBytes)
+            );
+            const repeated = withProof
+              ? imported
+              : await client.notes
+                  .import(sdk.NoteFile.deserialize(originalBytes))
+                  .catch((error) => String(error));
+            const record = (await client.notes.list()).find(
+              (entry) => entry.detailsCommitment().toHex() === commitment
+            );
+            const recovery = record?.recoveryNoteFile?.();
+            return {
+              stored: Boolean(record),
+              imported,
+              repeated,
+              expectedIdentity,
+              originalBytes: Array.from(originalBytes),
+              recoveredBytes: recovery && Array.from(recovery.serialize()),
+            };
+          } finally {
+            client.terminate();
+          }
+        }, withProof);
+
+        expect(result.imported).toBe(result.expectedIdentity);
+        expect(result.stored).toBe(true);
+        expect
+          .soft(result.repeated, "note import retry identity")
+          .toBe(result.expectedIdentity);
+        expect(result.recoveredBytes, "original recovery note bytes").toEqual(
+          result.originalBytes
+        );
+      }
+    );
+  }
 });
 
 // ════════════════════════════════════════════════════════════════

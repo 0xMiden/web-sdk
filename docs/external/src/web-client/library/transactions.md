@@ -606,7 +606,7 @@ Notes on anchors:
 
 Two stable codes tell a failing script from other errors, so a contract developer can branch on them instead of matching message text:
 
-- `code: "MASM_COMPILE_FAILED"`: MASM source does not assemble or link. Raised by `client.compile.component`, `txScript` and `noteScript`. In the browser, an inline `{ namespace, code }` library that fails to build (`buildLibrary`) rejects with a bare string that has no `code`.
+- `code: "MASM_COMPILE_FAILED"`: MASM source does not assemble or link. Raised by `client.compile.component`, `txScript` and `noteScript`.
 - `code: "TRANSACTION_EXECUTION_FAILED"`: the transaction program failed in the VM, for example a failing `assert`. The message carries the VM diagnostic.
 
 ```js
@@ -618,4 +618,6 @@ try {
 }
 ```
 
-Browser builds set `code` on the error, including across the Web Worker boundary. Node.js errors prefix the message with the code (`"TRANSACTION_EXECUTION_FAILED: ..."`). Structured procedure and span fields are not part of this ([#192](https://github.com/0xMiden/web-sdk/issues/192)).
+Browser builds set `code` on the error, including across the Web Worker boundary. Node.js errors prefix the message with the code (`"TRANSACTION_EXECUTION_FAILED: ..."`).
+
+In the browser, a failing assertion can also carry `error.masm`: the `errorCode` as a decimal string, the `assertionMessage` when the VM has one, and the source `file` with its `span: { start, end }` byte offsets when the build keeps them. Node.js errors carry none of these fields, and neither runtime structures the failing procedure or the cause chain yet ([#192](https://github.com/0xMiden/web-sdk/issues/192)).

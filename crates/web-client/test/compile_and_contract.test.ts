@@ -1080,7 +1080,7 @@ test.describe("MASM error codes", () => {
     expect(result.code).toBe("MASM_COMPILE_FAILED");
   });
 
-  test("a library that fails to build rejects with a bare string", async ({
+  test("a library that fails to build carries MASM_COMPILE_FAILED as an Error", async ({
     page,
   }) => {
     const result = await page.evaluate(async () => {
@@ -1105,15 +1105,15 @@ test.describe("MASM error codes", () => {
           });
           thrown.push(null);
         } catch (e: any) {
-          thrown.push({ type: typeof e, code: e?.code ?? null });
+          thrown.push({ isError: e instanceof Error, code: e?.code ?? null });
         }
       }
       return thrown;
     });
 
     expect(result).toEqual([
-      { type: "string", code: null },
-      { type: "string", code: null },
+      { isError: true, code: "MASM_COMPILE_FAILED" },
+      { isError: true, code: "MASM_COMPILE_FAILED" },
     ]);
   });
 
@@ -1189,7 +1189,11 @@ test.describe("MASM error codes", () => {
         await client.transactions.execute({ account: wallet.id(), script });
         return null;
       } catch (e: any) {
-        return { code: e.code ?? null, message: e.message ?? String(e) };
+        return {
+          code: e.code ?? null,
+          message: e.message ?? String(e),
+          help: e.help ?? null,
+        };
       }
     });
 
@@ -1199,5 +1203,11 @@ test.describe("MASM error codes", () => {
     expect(result.message).toContain(
       "failed to execute transaction kernel program"
     );
+    // The help names the fields this SDK has, not the removed debug mode.
+    expect(result.help).toContain("error.masm");
+    expect(result.help).not.toContain("gives the error code");
+    expect(result.help).not.toContain("carries the same code");
+    expect(result.help).toContain("numeric assertion code");
+    expect(result.help).not.toMatch(/debug mode/i);
   });
 });
