@@ -21,7 +21,8 @@ export class KeystoreResource {
   async get(pubKeyCommitment) {
     this.#client.assertNotTerminated();
     if (this.#inner.keystore) {
-      return await this.#inner.keystore.get(pubKeyCommitment);
+      // The binding returns undefined for a commitment with no key.
+      return (await this.#inner.keystore.get(pubKeyCommitment)) ?? null;
     }
     return await this.#inner.getAccountAuthByPubKeyCommitment(pubKeyCommitment);
   }
