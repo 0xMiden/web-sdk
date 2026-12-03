@@ -236,4 +236,117 @@ describe("useResendPrivateNotes", () => {
     expect(AccountId.fromHex).toHaveBeenLastCalledWith("0xowner");
     expect(client.sendPrivateOutputNote).toHaveBeenCalledTimes(2);
   });
+
+  describe("latest call", () => {
+    const deferred = () => {
+      let resolve: () => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    // Each call starts with one sync; gate them so the calls overlap.
+    const setup = (gates: { promise: Promise<void> }[]) => {
+      const syncState = vi.fn();
+      for (const gate of gates) syncState.mockReturnValueOnce(gate.promise);
+      mockUseMiden.mockReturnValue({
+        client: createMockWebClient({ syncState }),
+        isReady: true,
+      });
+      return renderHook(() => useResendPrivateNotes());
+    };
+
+    const single = { transactionId: "0xtx", notes: [request.notes[0]] };
+
+    it("keeps isLoading set until the latest call settles", async () => {
+      const first = deferred();
+      const second = deferred();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.resend(single);
+      });
+      act(() => {
+        secondCall = result.current.resend(single);
+      });
+
+      await act(async () => {
+        first.resolve();
+        await firstCall;
+      });
+      expect(result.current.isLoading).toBe(true);
+
+      await act(async () => {
+        second.resolve();
+        await secondCall;
+      });
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it("does not show an earlier call's error after the latest call succeeds", async () => {
+      const first = deferred();
+      const second = deferred();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.resend(single);
+      });
+      act(() => {
+        secondCall = result.current.resend(single);
+      });
+
+      await act(async () => {
+        second.resolve();
+        await secondCall;
+      });
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+
+      let firstError: unknown;
+      await act(async () => {
+        first.reject(new Error("earlier failure"));
+        await firstCall.catch((err: unknown) => (firstError = err));
+      });
+
+      // The earlier call's own promise still rejects with its error.
+      expect((firstError as Error).message).toBe("earlier failure");
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it("shows the latest call's error when an earlier call succeeds after it", async () => {
+      const first = deferred();
+      const second = deferred();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.resend(single);
+      });
+      act(() => {
+        secondCall = result.current.resend(single);
+      });
+
+      await act(async () => {
+        second.reject(new Error("latest failure"));
+        await secondCall.catch(() => {});
+      });
+      expect(result.current.error?.message).toBe("latest failure");
+
+      await act(async () => {
+        first.resolve();
+        await firstCall;
+      });
+      expect(result.current.error?.message).toBe("latest failure");
+      expect(result.current.isLoading).toBe(false);
+    });
+  });
 });
