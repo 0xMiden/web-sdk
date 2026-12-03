@@ -80,6 +80,7 @@ const ciShardProjects = process.env.CI
           "test/sync_patch_concurrent_read.browser.test.ts",
           "test/tags.test.ts",
           "test/notes.test.ts",
+          "test/input_note_batch.browser.test.ts",
           "test/note_details_commitment.test.ts",
           "test/xreserve_burn_note.test.ts",
           "test/claim_note.test.ts",
