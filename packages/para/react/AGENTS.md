@@ -117,6 +117,12 @@ export default defineConfig({
 });
 ```
 
+It also stubs `@opentelemetry/context-zone`, which Para's telemetry loads on the
+web. That package is installed with Para and brings in zone.js, which replaces
+the global `Promise`, and the SDK store's IndexedDB transactions then fail with
+`PrematureCommitError`. Para catches the failed import, and its traces are
+still exported.
+
 It returns an array of plugins (Vite flattens it), dedupes `@getpara/web-sdk`
 and `@getpara/react-sdk-lite`, and adds Node polyfills for `buffer`, `crypto`,
 `stream` and `util` - override that list with the `polyfills` option. The

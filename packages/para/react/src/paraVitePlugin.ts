@@ -22,6 +22,13 @@ const STUB_PACKAGES = [
   "@getpara/aa-safe",
   "@getpara/aa-thirdweb",
   "@getpara/aa-zerodev",
+  // Installed with Para, and loaded by its telemetry on the web. It brings in
+  // zone.js, which replaces the global Promise, and IndexedDB transactions
+  // awaited through that Promise commit early: the SDK store's Dexie
+  // transactions fail with PrematureCommitError (store imports among them).
+  // Stubbed, the import's `new ZoneContextManager()` throws inside Para's
+  // try/catch, and OpenTelemetry keeps its default context manager.
+  "@opentelemetry/context-zone",
 ];
 
 const STUB_PREFIX = "\0para-stub:";
@@ -30,6 +37,8 @@ const STUB_PREFIX = "\0para-stub:";
  * Vite plugin that configures Para SDK requirements:
  * - Node.js polyfills (buffer, crypto, stream, util) via vite-plugin-node-polyfills
  * - Stubs for unused Para wallet connectors (Solana, Cosmos)
+ * - A stub for `@opentelemetry/context-zone`, whose zone.js breaks IndexedDB
+ *   transactions
  *
  * Returns an array of plugins (Vite flattens nested arrays in the plugins config).
  *

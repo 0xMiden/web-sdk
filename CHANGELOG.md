@@ -15,6 +15,7 @@
 
 ### Fixes
 
+* [FIX][para] `paraVitePlugin` from `@miden-sdk/para-react/vite` also stubs `@opentelemetry/context-zone`. Para's telemetry loads it on the web, and the zone.js it brings in replaced the global `Promise`, so the SDK store's IndexedDB transactions failed with `PrematureCommitError`, in dev and in a production build. Importing a store dump (`importStore`, `useImportStore`) was one of the calls that failed. Para's traces are still exported, without zone-based context propagation.
 * [FIX][web] `accounts.fundAccount` checks that the funding note carries the chain's fee asset and meets the requested amount recorded in the receipt. It checked only that the note held some of the fee asset, so a note with 1 base unit was consumed and reported as a successful 1,000,000-unit funding ([#700](https://github.com/0xMiden/web-sdk/issues/700)).
 * [FIX][web] IndexedDB reads only the requested storage maps for filtered account storage reads, so Guardian transaction history no longer slows lookups of unrelated maps ([#686](https://github.com/0xMiden/web-sdk/issues/686)).
 * [FIX][web] In the browser, `notes.listSent({ scriptRoots })` returns the sent notes running one of the given scripts, as the Node.js build already does. The IndexedDB store answered every script-root query on sent notes with no notes, a limitation carried over from before the SQLite store started filtering sent notes by script; a sent note whose recipient is not known still never matches ([web-sdk#694](https://github.com/0xMiden/web-sdk/pull/694)).
