@@ -159,6 +159,22 @@ describe("KeystoreResource", () => {
       expect(result).toBe("key-data-fb");
     });
 
+    it("get returns null when the fallback has no key for the commitment", async () => {
+      innerNoKs.getAccountAuthByPubKeyCommitment.mockRejectedValue(
+        new Error("Auth not found for account")
+      );
+      await expect(resourceNoKs.get("c")).resolves.toBeNull();
+    });
+
+    it("get propagates other fallback rejections", async () => {
+      innerNoKs.getAccountAuthByPubKeyCommitment.mockRejectedValue(
+        new Error("failed to get auth key for account: store closed")
+      );
+      await expect(resourceNoKs.get("c")).rejects.toThrow(
+        "failed to get auth key for account: store closed"
+      );
+    });
+
     it("remove throws (no fallback)", async () => {
       await expect(resourceNoKs.remove("c")).rejects.toThrow(
         /remove\(\) is not supported/
