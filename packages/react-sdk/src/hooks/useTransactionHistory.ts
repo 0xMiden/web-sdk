@@ -57,16 +57,16 @@ export function useTransactionHistory(
 
   const idsKey = useMemo(() => {
     if (!rawIds) return null;
-    return rawIds
-      .map((id) => normalizeHex(typeof id === "string" ? id : id.toHex()))
-      .join(",");
+    return JSON.stringify(
+      rawIds.map((id) => normalizeHex(typeof id === "string" ? id : id.toHex()))
+    );
   }, [rawIds]);
 
   // Keyed by the ids' hex, not by `options.ids`: an array literal is a new
   // value on every render, and a refetch keyed by it would refetch after the
   // render each fetch causes, without end.
   const idsHex = useMemo(
-    () => (idsKey === null ? null : idsKey.split(",")),
+    () => (idsKey === null ? null : (JSON.parse(idsKey) as string[])),
     [idsKey]
   );
 
