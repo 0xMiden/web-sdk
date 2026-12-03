@@ -61,7 +61,7 @@ export function usePswapLineagesFor(
     () => (loaded?.accountKey === accountKey ? loaded.lineages : []),
     [loaded, accountKey]
   );
-  const error = failed?.error ?? null;
+  const error = failed?.accountKey === accountKey ? failed.error : null;
   const isLoading = accountKey !== null && loadingAccountKey === accountKey;
 
   const refetch = useCallback(async () => {
