@@ -8,6 +8,7 @@ import type {
 import { runExclusiveDirect } from "../utils/runExclusive";
 import { MidenError } from "../utils/errors";
 import type { CodedError } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { resolveTransactionRequest } from "../utils/transactions";
 
 export interface UseChainAnchorResult {
@@ -32,7 +33,8 @@ export interface UseChainAnchorResult {
   error: CodedError | null;
   /**
    * Clear the captured anchor, its request, and the error. Does not cancel a
-   * running capture.
+   * running capture; its promise still settles, but it no longer sets
+   * `anchor`, `anchoredRequest` or `error`.
    */
   reset: () => void;
 }
@@ -125,6 +127,9 @@ export function useChainAnchor(): UseChainAnchorResult {
     useState<TransactionRequest | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [error, setError] = useState<CodedError | null>(null);
+  // `reset` starts a new invocation, so a capture it did not cancel cannot
+  // publish its anchor, request or error over the cleared state.
+  const { begin, current } = useLatestInvocation();
 
   const captureAnchor = useCallback(
     async (options: CaptureAnchorOptions): Promise<ChainAnchor> => {
@@ -140,6 +145,7 @@ export function useChainAnchor(): UseChainAnchorResult {
       }
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsCapturing(true);
       setError(null);
 
@@ -157,17 +163,19 @@ export function useChainAnchor(): UseChainAnchorResult {
             { code: "STALE_CLIENT" }
           );
         }
-        setAnchor(captured);
-        // Publish the resolved request, not `options.request`: a factory
-        // resolves to a new object each call, and only this one is pinned.
-        setAnchoredRequest(txRequest);
+        if (current(epoch)) {
+          setAnchor(captured);
+          // Publish the resolved request, not `options.request`: a factory
+          // resolves to a new object each call, and only this one is pinned.
+          setAnchoredRequest(txRequest);
+        }
         return captured;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         // Anything the client we left produced — including a plain failure —
         // is an artifact of that chain, so it belongs in the rejection but not
         // in the state the swap just cleared.
-        if (clientRef.current === client) {
+        if (clientRef.current === client && current(epoch)) {
           setError(error);
         }
         throw error;
@@ -176,17 +184,18 @@ export function useChainAnchor(): UseChainAnchorResult {
         isBusyRef.current = false;
       }
     },
-    [client, isReady, runExclusiveSafe]
+    [client, isReady, runExclusiveSafe, begin, current]
   );
 
   // Deliberately leaves `isCapturing` alone: reset clears results, it does not
   // cancel a running capture. Forcing the flag to false would re-enable a
   // button that the busy guard still rejects.
   const reset = useCallback(() => {
+    begin();
     setAnchor(null);
     setAnchoredRequest(null);
     setError(null);
-  }, []);
+  }, [begin]);
 
   // An anchor is bound to one chain. Carrying it across a client swap would
   // replay against a header from the wrong network and fail somewhere deep in
