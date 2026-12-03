@@ -317,6 +317,88 @@ describe("useTransactionHistory", () => {
     expect(result.current.status).toBe("discarded");
   });
 
+  it("does not split a comma-bearing id into several ids", async () => {
+    const getTransactions = vi
+      .fn()
+      .mockResolvedValue([createRecord("0xaaa"), createRecord("0xbbb")]);
+    const mockClient = createMockWebClient({ getTransactions });
+    useMidenStore.getState().setClient(mockClient as any);
+    mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+    const { result } = renderHook(() =>
+      useTransactionHistory({ id: "0xaaa,0xbbb" })
+    );
+
+    await waitFor(() => {
+      expect(getTransactions).toHaveBeenCalledTimes(1);
+      expect(result.current.isLoading).toBe(false);
+    });
+    expect(result.current.records).toEqual([]);
+    expect(result.current.record).toBeNull();
+    expect(result.current.status).toBeNull();
+  });
+
+  // Callers write `ids` inline, so every render passes a new array (and, for
+  // `TransactionId`s, new handles). The hook must key them by their hex.
+  it.each([
+    ["hex strings in `ids`", () => ({ ids: ["0xbbb"] })],
+    [
+      "TransactionIds in `ids`",
+      () => ({ ids: [createMockTransactionId("0xbbb") as never] }),
+    ],
+    [
+      "a TransactionId as `id`",
+      () => ({ id: createMockTransactionId("0xbbb") as never }),
+    ],
+  ])("fetches once for %s built on every render", async (_, options) => {
+    // A new array per read, as the client returns, and a macrotask later, so
+    // a refetch loop shows up as a call count rather than a stalled test.
+    const getTransactions = vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve([createRecord("0xbbb", "pending")]))
+        )
+    );
+    const mockClient = createMockWebClient({ getTransactions });
+    useMidenStore.getState().setClient(mockClient as any);
+    mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+    const { result } = renderHook(() => useTransactionHistory(options()));
+
+    await waitFor(() => expect(result.current.status).toBe("pending"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(getTransactions).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches when the ids change", async () => {
+    const getTransactions = vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() =>
+            resolve([
+              createRecord("0xaaa", "pending"),
+              createRecord("0xbbb", "committed"),
+            ])
+          )
+        )
+    );
+    const mockClient = createMockWebClient({ getTransactions });
+    useMidenStore.getState().setClient(mockClient as any);
+    mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+    const { result, rerender } = renderHook(
+      ({ id }) => useTransactionHistory({ ids: [id] }),
+      { initialProps: { id: "0xaaa" } }
+    );
+    await waitFor(() => expect(result.current.status).toBe("pending"));
+
+    rerender({ id: "0xbbb" });
+    await waitFor(() => expect(result.current.status).toBe("committed"));
+    expect(getTransactions).toHaveBeenCalledTimes(2);
+  });
+
   it("calls a filter factory for every fetch so no filter is reused", async () => {
     const getTransactions = vi.fn().mockResolvedValue([createRecord("0xabc")]);
     const mockClient = createMockWebClient({ getTransactions });
