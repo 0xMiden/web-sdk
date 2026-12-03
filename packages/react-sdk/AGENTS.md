@@ -315,7 +315,7 @@ const { mint } = useMint();
 
 await mint({
   faucetId: myFaucetId,
-  to: recipientAccountId,
+  targetAccountId: recipientAccountId,
   amount: 10000n,
 });
 ```
@@ -802,7 +802,7 @@ Query hooks return `{ ...data, isLoading, error, refetch }`. Most mutation hooks
 | `useSend()` | `send({ from, to, assetId, amount, noteType })` | `SendResult` (with `txId`, `note`) |
 | `useMultiSend()` | `sendMany({ from, assetId, recipients })` | `TransactionResult` |
 | `useBatch()` | `batch({ items })` - items are `{ account, request }` pairs | `BatchResult` (with `blockNumber`) |
-| `useMint()` | `mint({ faucetId, to, amount })` | `TransactionResult` |
+| `useMint()` | `mint({ faucetId, targetAccountId, amount })` | `TransactionResult` |
 | `useBridge()` | `bridge({ from, bridgeAccount, assetId, amount, destinationNetwork, destinationAddress })` | `TransactionResult` (emits an AggLayer B2AGG bridge-out note) |
 | `useWithdrawUsdcx()` | `withdrawUsdcx({ from, faucetId, amount, destinationDomain, destinationRecipient })` | `TransactionResult` (emits a Circle xReserve USDCx burn note) |
 | `useClaimAggLayerDeposit()` | `claimAggLayerDeposit({ from, bridgeAccount, proof, leaf, scale })` | `NetworkNoteResult` (emits an AggLayer CLAIM note) |
@@ -957,8 +957,10 @@ import type {
   AccountId,
   Note,
   TransactionRecord,
-  FungibleAsset,
 } from "@miden-sdk/react";
+
+// SDK types that @miden-sdk/react does not re-export
+import type { FungibleAsset } from "@miden-sdk/miden-sdk";
 ```
 
 ## Troubleshooting
