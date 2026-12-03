@@ -92,6 +92,7 @@ NODE_BINS=(
     miden-remote-prover
     miden-funding-service
     miden-note-transport
+    miden-genesis
 )
 
 # Resolve the node source from Cargo.lock. By default, install the crates.io version that
@@ -205,11 +206,11 @@ done
 
 # Hardcoded insecure test-only keys matching the validator golden storage-key bundle.
 SIGNING_KEY="9cbcf0fc18b2a4afeff56ef43ad96af92e804fae64615c9802cff2a182e9cae2"
-VALIDATOR_PUBLIC_KEY="020c06515b355a62133ae98e53e4b5d3e6ee9ff60ce620a436780e4e308a3ff3e9"
+VALIDATOR_PUBLIC_KEY="0x020c06515b355a62133ae98e53e4b5d3e6ee9ff60ce620a436780e4e308a3ff3e9"
 ENCRYPTION_KEY="9964dbb2590adeb415d3291b64a0a9991fbcac5adacb05ee17efee5296d081d7"
 
 {
-    "$BIN/miden-validator" genesis --genesis-block-directory "$DATA/genesis" \
+    "$BIN/miden-genesis" build --genesis-block-directory "$DATA/genesis" \
         --accounts-directory "$DATA/accounts" \
         --accounts-config "$DATA/genesis-config/accounts.toml" \
         --native-faucet "$DATA/genesis-config/native_faucet.mac" \
@@ -255,7 +256,9 @@ cleanup() {
 trap 'echo; cleanup; exit 0' INT TERM
 
 STORAGE_KEY_FILE="$ROOT/scripts/testdata/insecure-golden-storage-key/storage-key.bundle"
+# The validator catches up on missed blocks from the sequencer RPC, which can be offline at startup.
 start validator   "$BIN/miden-validator" start --listen "$VALIDATOR" --data-directory "$DATA/validator" \
+    --recovery.url "http://$RPC" \
     --signing-key.hex "$SIGNING_KEY" \
     --encryption-key.hex "$ENCRYPTION_KEY" \
     --storage-key.file "$STORAGE_KEY_FILE"
