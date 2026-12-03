@@ -72,19 +72,19 @@ with hook mutations.
 **Build WASM objects inside the lock, and read primitives out before the block ends.** A
 WASM handle is a pointer into the instance, and an exclusive operation running between the
 moment you create one and the moment you use it can leave you holding a stale one.
-`useSend` does both halves of this deliberately: it re-parses `options.to` into an
-`AccountId` inside its exclusive block rather than passing one in, and it copies the
-transaction id to a hex string *before* `applyTransaction`, which consumes the pointer
-inside the result along with any child objects such as `TransactionId`. Carry values
-across the boundary, not handles.
+On its default path, `useSend` re-parses `options.to` into an `AccountId` inside
+the execution block. It reads the transaction ID after submission, outside the exclusive callbacks,
+and returns its hex string. Carry primitive values across the lock boundary.
 
 ```tsx
 await runExclusive(async () => {
-  const id = AccountId.fromBech32(toAddress);   // build it in here
-  const result = await client.newTransaction(id, request);
+  const id = AccountId.fromBech32(senderAddress); // build it in here
+  const result = await client.executeTransaction(id, request);
+  const proven = await client.proveTransaction(result);
+  const height = await client.submitProvenTransaction(proven, result);
   const txId = result.executedTransaction().id().toHex(); // read it out
-  await client.applyTransaction(result);        // pointer is gone after this
-  return txId;                                  // a string survives; the handle would not
+  await client.applyTransaction(result, height);
+  return txId; // a string survives the block; a handle may not
 });
 ```
 
