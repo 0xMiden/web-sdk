@@ -463,7 +463,7 @@ const dagToken = await client.accounts.create({
 });
 
 // 3. Mint tokens
-const mintTxId = await client.transactions.mint({ account: dagToken, to: wallet, amount: 1000n });
+const { txId: mintTxId } = await client.transactions.mint({ account: dagToken, to: wallet, amount: 1000n });
 await client.transactions.waitFor(mintTxId.toHex());
 
 // 4. Consume the minted note
