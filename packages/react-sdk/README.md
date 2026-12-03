@@ -552,7 +552,7 @@ function AccountDetails({ accountId }: { accountId: string }) {
 
 #### `useCreateWallet()`
 
-Create new wallet accounts. Supports storage mode, mutability, and auth scheme
+Create new wallet accounts. Supports storage mode and auth scheme
 so you can quickly spin up accounts for demos or customize for production needs.
 It wraps ID parsing and defaults so you can start with a one-liner. The hook
 also tracks creation state so you can wire UI without extra reducers.
@@ -571,7 +571,7 @@ function CreateWalletButton() {
 
   const handleCreate = async () => {
     try {
-      // With defaults (private storage, mutable, Falcon auth)
+      // With defaults (private storage, Falcon auth)
       const newWallet = await createWallet();
       console.log('Created wallet:', newWallet.id().toString());
 
