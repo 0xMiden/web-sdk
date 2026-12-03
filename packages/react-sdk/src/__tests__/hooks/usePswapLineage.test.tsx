@@ -332,6 +332,23 @@ describe("usePswapLineage", () => {
       expect(result.current.error).toBeNull();
     });
 
+    it("does not keep the previous error once the order id is cleared", async () => {
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("first read failed"));
+      const { result, rerender } = setup(read);
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe("first read failed")
+      );
+
+      rerender({ key: null });
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.lineage).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
     it("clears isLoading when the order id is cleared during a read", async () => {
       const read = vi.fn().mockImplementationOnce(() => new Promise(() => {}));
       const { result, rerender } = setup(read);

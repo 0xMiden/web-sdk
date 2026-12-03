@@ -47,7 +47,7 @@ export function usePswapLineage(
   } | null>(null);
   const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null);
   const lineage = loaded?.orderId === orderIdStr ? loaded.lineage : null;
-  const error = failed?.orderId === orderIdStr ? failed.error : null;
+  const error = failed?.error ?? null;
   const isLoading = orderIdStr !== null && loadingOrderId === orderIdStr;
 
   // Generation counter: an in-flight fetch skips setState once a newer fetch
