@@ -12,11 +12,8 @@ import {
   insertTransactionScript,
 } from "./transactions.js";
 
-import {
-  upsertInputNote,
-  upsertOutputNote,
-  type SerializedInputNoteData,
-} from "./notes.js";
+import { upsertInputNote, upsertOutputNote } from "./notes.js";
+import type { SerializedInputNoteData } from "./notes.js";
 
 import {
   applyAccountPatch,

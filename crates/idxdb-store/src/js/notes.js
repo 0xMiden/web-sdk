@@ -251,6 +251,14 @@ export async function upsertInputNote(dbId, detailsCommitment, noteId, assets, a
         return doWork(tx);
     return db.dexie.transaction("rw", db.inputNotes, db.notesScripts, doWork);
 }
+export async function upsertInputNotes(dbId, notes) {
+    const db = getDatabase(dbId);
+    await db.dexie.transaction("rw", db.inputNotes, db.notesScripts, async (tx) => {
+        for (const note of notes) {
+            await upsertInputNote(dbId, note.detailsCommitment, note.noteId, note.noteAssets, note.attachments, note.serialNumber, note.inputs, note.noteScriptRoot, note.noteScript, note.nullifier, note.createdAt, note.stateDiscriminant, note.state, note.consumedBlockHeight, note.consumedTxOrder, note.consumerAccountId, tx);
+        }
+    });
+}
 const INPUT_NOTE_CONSUMPTION_INDEX = "[consumerAccountId+consumedBlockHeight+consumedTxOrder+detailsCommitment]";
 // Returns a one-element array so the caller's shape is uniform with the other readers. The
 // cursor is compared as an index key rather than looked up, so it still resolves the right
