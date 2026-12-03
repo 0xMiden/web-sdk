@@ -94,9 +94,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prs=$(gh pr list --repo "$GITHUB_REPOSITORY" \
-            --state open --search 'in:body "Client PR:"' \
-            --json number --jq 'map(.number)')
+          set -euo pipefail
+          prs=$(
+            gh pr list --repo "$GITHUB_REPOSITORY" \
+              --state open --limit 100 --json number,body,statusCheckRollup \
+              --jq 'map(select(
+                ((.body // "") | ascii_downcase | contains("client pr:")) or
+                ((.statusCheckRollup // []) | any(.[]; .name == "linked-client-pr-ready" and .conclusion == "SUCCESS") | not)
+              ) | .number)'
+          )
           echo "prs=${prs:-[]}" >> "$GITHUB_OUTPUT"
 
   gate:
