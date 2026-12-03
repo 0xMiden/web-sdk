@@ -259,4 +259,97 @@ describe("usePswapLineagesFor", () => {
 
     expect(getPswapLineagesFor).toHaveBeenCalledTimes(2);
   });
+
+  // The result belongs to the account it was read for.
+  const lineagesA = [createMockPswapLineageRecord("3")];
+
+  describe("when the account changes", () => {
+    const setup = (read: ReturnType<typeof vi.fn>) => {
+      const mockClient = createMockWebClient({ getPswapLineagesFor: read });
+      useMidenStore.getState().setClient(mockClient as any);
+      mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+      return renderHook(({ key }) => usePswapLineagesFor(key), {
+        initialProps: { key: "0xaaa" as string | null },
+      });
+    };
+
+    it("does not keep the previous result once the account is cleared", async () => {
+      const read = vi.fn().mockResolvedValue(lineagesA);
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.lineages).toEqual(lineagesA));
+
+      rerender({ key: null });
+
+      expect(result.current.lineages).toEqual([]);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+
+    it("does not show the previous result while the next one loads or next to its error", async () => {
+      let rejectNext: (error: Error) => void = () => {};
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce(lineagesA)
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectNext = reject;
+            })
+        );
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.lineages).toEqual(lineagesA));
+
+      rerender({ key: "0xbbb" });
+      expect(result.current.lineages).toEqual([]);
+      await waitFor(() => expect(result.current.isLoading).toBe(true));
+
+      await act(async () => {
+        rejectNext(new Error("next read failed"));
+      });
+      expect(result.current.error?.message).toBe("next read failed");
+      expect(result.current.lineages).toEqual([]);
+    });
+
+    it("does not show the previous error for the next account", async () => {
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("first read failed"))
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = setup(read);
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe("first read failed")
+      );
+
+      rerender({ key: "0xbbb" });
+
+      expect(result.current.error).toBeNull();
+    });
+
+    it("does not keep the previous error once the account is cleared", async () => {
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("first read failed"));
+      const { result, rerender } = setup(read);
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe("first read failed")
+      );
+
+      rerender({ key: null });
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.lineages).toEqual([]);
+      expect(result.current.isLoading).toBe(false);
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears isLoading when the account is cleared during a read", async () => {
+      const read = vi.fn().mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.isLoading).toBe(true));
+
+      rerender({ key: null });
+
+      expect(result.current.isLoading).toBe(false);
+    });
+  });
 });

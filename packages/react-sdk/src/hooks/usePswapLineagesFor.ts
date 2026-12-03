@@ -28,12 +28,6 @@ export function usePswapLineagesFor(
   const { client, isReady } = useMiden();
   const { lastSyncTime } = useSyncStateStore();
 
-  const [lineages, setLineages] = useCacheGenerationState<PswapLineageRecord[]>(
-    []
-  );
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useCacheGenerationState<Error | null>(null);
-
   // Generation counter: an in-flight fetch skips setState once a newer fetch
   // or unmount bumps it — stops stale results from overwriting fresh data.
   const fetchGenRef = useRef(0);
@@ -49,6 +43,27 @@ export function usePswapLineagesFor(
     }
   }, [account]);
 
+  // Each value is kept with the account it was read for, so one account's
+  // lineages, error or pending read are never shown for another account or
+  // for no account.
+  const [loaded, setLoaded] = useCacheGenerationState<{
+    accountKey: string;
+    lineages: PswapLineageRecord[];
+  } | null>(null);
+  const [failed, setFailed] = useCacheGenerationState<{
+    accountKey: string;
+    error: Error;
+  } | null>(null);
+  const [loadingAccountKey, setLoadingAccountKey] = useState<string | null>(
+    null
+  );
+  const lineages = useMemo(
+    () => (loaded?.accountKey === accountKey ? loaded.lineages : []),
+    [loaded, accountKey]
+  );
+  const error = failed?.accountKey === accountKey ? failed.error : null;
+  const isLoading = accountKey !== null && loadingAccountKey === accountKey;
+
   const refetch = useCallback(async () => {
     if (!client || !isReady || accountKey == null) return;
 
@@ -57,22 +72,25 @@ export function usePswapLineagesFor(
 
     const { cacheGeneration } = useMidenStore.getState();
     const gen = ++fetchGenRef.current;
-    setIsLoading(true);
-    setError(null, cacheGeneration);
+    setLoadingAccountKey(accountKey);
+    setFailed(null, cacheGeneration);
 
     try {
       const accountIdObj = AccountId.fromHex(accountKey);
       const fetched = await client.getPswapLineagesFor(accountIdObj);
       if (isCurrent() && gen === fetchGenRef.current)
-        setLineages(fetched, cacheGeneration);
+        setLoaded({ accountKey, lineages: fetched }, cacheGeneration);
     } catch (err) {
       if (isCurrent() && gen === fetchGenRef.current)
-        setError(
-          err instanceof Error ? err : new Error(String(err)),
+        setFailed(
+          {
+            accountKey,
+            error: err instanceof Error ? err : new Error(String(err)),
+          },
           cacheGeneration
         );
     } finally {
-      if (gen === fetchGenRef.current) setIsLoading(false);
+      if (gen === fetchGenRef.current) setLoadingAccountKey(null);
     }
   }, [client, isReady, accountKey]);
 
