@@ -317,6 +317,27 @@ describe("useTransactionHistory", () => {
     expect(result.current.status).toBe("discarded");
   });
 
+  it("does not split a comma-bearing id into several ids", async () => {
+    const getTransactions = vi
+      .fn()
+      .mockResolvedValue([createRecord("0xaaa"), createRecord("0xbbb")]);
+    const mockClient = createMockWebClient({ getTransactions });
+    useMidenStore.getState().setClient(mockClient as any);
+    mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+    const { result } = renderHook(() =>
+      useTransactionHistory({ id: "0xaaa,0xbbb" })
+    );
+
+    await waitFor(() => {
+      expect(getTransactions).toHaveBeenCalledTimes(1);
+      expect(result.current.isLoading).toBe(false);
+    });
+    expect(result.current.records).toEqual([]);
+    expect(result.current.record).toBeNull();
+    expect(result.current.status).toBeNull();
+  });
+
   // Callers write `ids` inline, so every render passes a new array (and, for
   // `TransactionId`s, new handles). The hook must key them by their hex.
   it.each([
