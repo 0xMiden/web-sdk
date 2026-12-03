@@ -344,19 +344,19 @@ import { AccountId } from "@miden-sdk/miden-sdk/lazy";
 
 function IdInspector({ idString }: { idString: string }) {
   const { isReady } = useMiden();
-  const [isFaucet, setIsFaucet] = useState<boolean | null>(null);
+  const [isPublic, setIsPublic] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!isReady) return;
     // AccountId.fromBech32/fromHex is synchronous but touches WASM — run it
     // only after the provider reports ready.
-    const id = idString.startsWith("miden1")
-      ? AccountId.fromBech32(idString)
-      : AccountId.fromHex(idString);
-    setIsFaucet(id.isFaucet());
+    const id = idString.startsWith("0x")
+      ? AccountId.fromHex(idString)
+      : AccountId.fromBech32(idString);
+    setIsPublic(id.isPublic());
   }, [isReady, idString]);
 
-  return <span>{isFaucet === null ? "…" : isFaucet ? "faucet" : "wallet"}</span>;
+  return <span>{isPublic === null ? "…" : isPublic ? "public" : "private"}</span>;
 }
 ```
 
@@ -575,8 +575,7 @@ function CreateWalletButton() {
 
       // Or with custom options
       const customWallet = await createWallet({
-        storageMode: 'private',  // 'private' | 'public' | 'network'
-        mutable: true,           // Allow code updates
+        storageMode: 'private',  // 'private' | 'public'
         authScheme: AuthScheme.Falcon, // Default; AuthScheme.ECDSA for ECDSA
       });
     } catch (err) {
@@ -702,8 +701,8 @@ function NotesList() {
     <div>
       <h2>Consumable Notes ({consumableNotes.length})</h2>
       {consumableNotes.map(note => (
-        <div key={note.id().toString()}>
-          {note.id().toString()}
+        <div key={note.inputNoteRecord().id()?.toString()}>
+          {note.inputNoteRecord().id()?.toString()}
         </div>
       ))}
 
@@ -1853,7 +1852,7 @@ function SessionWallet({ mainWalletId, assetId }: { mainWalletId: string; assetI
       },
       assetId,
       // Optional:
-      // walletOptions: { storageMode: 'public', mutable: true },
+      // walletOptions: { storageMode: 'public' },
       // pollIntervalMs: 3000,
       // storagePrefix: 'miden-session',
     });
