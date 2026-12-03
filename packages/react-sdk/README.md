@@ -365,8 +365,10 @@ Alternatively, await `MidenClient.ready()` directly — it's idempotent and shar
 ```ts
 import { MidenClient, AccountId } from "@miden-sdk/miden-sdk/lazy";
 
-await MidenClient.ready();
-const id = AccountId.fromBech32("miden1…"); // safe
+async function readAccountId(address: string) {
+  await MidenClient.ready();
+  return AccountId.fromBech32(address); // safe
+}
 ```
 
 ## Hooks Reference
@@ -1901,8 +1903,11 @@ Compare and normalize account IDs across hex and bech32 formats:
 ```typescript
 import { normalizeAccountId, accountIdsEqual } from '@miden-sdk/react';
 
-const bech32 = normalizeAccountId('0x1234...');  // bech32 for the client's network (raw id before a client exists)
-accountIdsEqual('0x1234...', 'miden1abc...');     // true (format-agnostic)
+function compareAccountIds(accountId: string, otherId: string) {
+  const normalizedId = normalizeAccountId(accountId); // bech32 for the client's network (raw id before a client exists)
+  const equal = accountIdsEqual(accountId, otherId); // true when both inputs represent the same account
+  return { normalizedId, equal };
+}
 ```
 
 ### Byte Conversion
