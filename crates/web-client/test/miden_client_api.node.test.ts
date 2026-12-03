@@ -314,6 +314,23 @@ test.describe("MidenClient API - Mock Chain", () => {
     expect(found?.id() != null).toBe(true);
   });
 
+  test("keystore.getAccountId returns null for a commitment with no account", async ({
+    sdk,
+  }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    const wallet = await client.accounts.create();
+    const [commitment] = await client.keystore.getCommitments(wallet.id());
+
+    const held = await client.keystore.getAccountId(commitment);
+    expect(held?.toString()).toBe(wallet.id().toString());
+    const unknown = await client.keystore.getAccountId(
+      sdk.Word.fromHex("0x" + "ab".repeat(32))
+    );
+    expect(unknown).toBeNull();
+  });
+
   test("transactions.list with no query returns all", async ({ sdk }) => {
     const MidenClient = await createMidenClient(sdk);
     test.skip(!MidenClient, "requires napi binary (Node.js only)");
