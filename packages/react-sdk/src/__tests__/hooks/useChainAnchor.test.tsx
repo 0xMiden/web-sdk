@@ -455,5 +455,46 @@ describe("useChainAnchor", () => {
       });
       expect(result.current.isCapturing).toBe(false);
     });
+
+    it.each(["resolves", "rejects"] as const)(
+      "keeps the anchor, request and error cleared when a capture running at reset %s",
+      async (outcome) => {
+        const anchor = createMockChainAnchor();
+        const failure = new Error("capture failed");
+        let settle: () => void = () => {};
+        const gate = new Promise((res, rej) => {
+          settle = () => (outcome === "resolves" ? res(anchor) : rej(failure));
+        });
+        const mockClient = createMockWebClient({
+          chainAnchorForRequest: vi.fn(() => gate),
+        });
+        mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+        const { result } = renderHook(() => useChainAnchor());
+
+        let pending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          pending = result.current.captureAnchor({
+            request: createMockTransactionRequest(),
+          });
+        });
+        act(() => {
+          result.current.reset();
+        });
+
+        let settled: unknown;
+        await act(async () => {
+          settle();
+          settled = await pending.catch((error: unknown) => error);
+        });
+
+        // The call's own promise still settles with its outcome.
+        expect(settled).toBe(outcome === "resolves" ? anchor : failure);
+        expect(result.current.anchor).toBeNull();
+        expect(result.current.anchoredRequest).toBeNull();
+        expect(result.current.error).toBeNull();
+        expect(result.current.isCapturing).toBe(false);
+      }
+    );
   });
 });
