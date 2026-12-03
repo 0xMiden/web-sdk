@@ -712,7 +712,9 @@ const receipt = await client.accounts.requestFundingNote(wallet);
 
 The request-only receipt reports a mint `transactionId` of `null` on faucets
 that omit it. `fundAccount` verifies the committed payment note contains the
-chain's fee asset before consuming it and returns the consumption transaction ID.
+chain's fee asset. It rejects the note when its fee asset is below the requested
+amount recorded in the receipt and returns the consumption transaction ID on
+success.
 
 Defaults use `https://faucet-api.testnet.miden.io` /
 `https://faucet-api.devnet.miden.io` from the RPC endpoint. Other networks need
