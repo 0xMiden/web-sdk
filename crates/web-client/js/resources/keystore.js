@@ -46,10 +46,13 @@ export class KeystoreResource {
   async getAccountId(pubKeyCommitment) {
     this.#client.assertNotTerminated();
     if (this.#inner.keystore) {
-      return await this.#inner.keystore.getAccountId(pubKeyCommitment);
+      // The binding returns undefined for a commitment with no account.
+      return (
+        (await this.#inner.keystore.getAccountId(pubKeyCommitment)) ?? null
+      );
     }
     const account =
       await this.#inner.getAccountByKeyCommitment(pubKeyCommitment);
-    return account ? account.id() : undefined;
+    return account ? account.id() : null;
   }
 }
