@@ -2314,7 +2314,6 @@ The SDK uses privacy-first defaults:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `storageMode` | `'private'` | Account data stored off-chain |
-| `mutable` | `true` | Wallet code can be updated |
 | `authScheme` | `AuthScheme.Falcon` | Post-quantum secure signatures |
 | `noteType` | `'private'` | Note contents are private |
 | `skipSync` | `false` | Auto-sync before transactions |
