@@ -41,14 +41,15 @@ function selectorError(problem) {
   );
 }
 
-function hasFeeAsset(record, feeFaucetId) {
+// Amount of the fee asset the note carries; 0n when it carries none.
+function feeAssetAmount(record, feeFaucetId) {
   const details = record.details();
   let noteAssets;
   let fungibleAssets = [];
   try {
     noteAssets = details.assets();
     fungibleAssets = noteAssets.fungibleAssets();
-    return fungibleAssets.some((asset) => {
+    const feeAsset = fungibleAssets.find((asset) => {
       const issuer = asset.faucetId();
       try {
         return issuer.toString() === feeFaucetId;
@@ -56,6 +57,7 @@ function hasFeeAsset(record, feeFaucetId) {
         issuer.free?.();
       }
     });
+    return feeAsset ? BigInt(feeAsset.amount()) : 0n;
   } finally {
     for (const asset of fungibleAssets) asset.free?.();
     noteAssets?.free?.();
@@ -493,10 +495,11 @@ export class AccountsResource {
 
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note, wait until it is committed locally, verify that it contains the
-   * native fee asset, consume it, and wait for confirmation. A fresh wallet
-   * can pay its first fee from this note. After a failure that retains a note
-   * id, resume that note instead of requesting funds again.
+   * note, wait until it is committed locally, and verify that its native fee
+   * asset meets or exceeds the requested amount recorded in the receipt. Then
+   * consume it and wait for confirmation. A fresh wallet can pay its first fee
+   * from this note. After a failure that retains a note id, resume that note
+   * instead of requesting funds again.
    *
    * @param {import("../types/api-types.js").AccountRef} account
    * @param {import("../funding.js").FundingOptions} [options]
@@ -547,9 +550,15 @@ export class AccountsResource {
                       "funding note is not a standard payment note"
                     );
                   }
-                  if (!hasFeeAsset(record, receipt.faucetId)) {
+                  const received = feeAssetAmount(record, receipt.faucetId);
+                  if (received === 0n) {
                     throw fundingInvalid(
                       "funding note does not contain the chain's fee asset"
+                    );
+                  }
+                  if (received < receipt.amount) {
+                    throw fundingInvalid(
+                      `funding note carries ${received} of the fee asset, less than the ${receipt.amount} requested`
                     );
                   }
                   return;
