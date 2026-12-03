@@ -344,19 +344,19 @@ import { AccountId } from "@miden-sdk/miden-sdk/lazy";
 
 function IdInspector({ idString }: { idString: string }) {
   const { isReady } = useMiden();
-  const [isFaucet, setIsFaucet] = useState<boolean | null>(null);
+  const [isPublic, setIsPublic] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!isReady) return;
     // AccountId.fromBech32/fromHex is synchronous but touches WASM — run it
     // only after the provider reports ready.
-    const id = idString.startsWith("miden1")
-      ? AccountId.fromBech32(idString)
-      : AccountId.fromHex(idString);
-    setIsFaucet(id.isFaucet());
+    const id = idString.startsWith("0x")
+      ? AccountId.fromHex(idString)
+      : AccountId.fromBech32(idString);
+    setIsPublic(id.isPublic());
   }, [isReady, idString]);
 
-  return <span>{isFaucet === null ? "…" : isFaucet ? "faucet" : "wallet"}</span>;
+  return <span>{isPublic === null ? "…" : isPublic ? "public" : "private"}</span>;
 }
 ```
 
@@ -365,8 +365,10 @@ Alternatively, await `MidenClient.ready()` directly — it's idempotent and shar
 ```ts
 import { MidenClient, AccountId } from "@miden-sdk/miden-sdk/lazy";
 
-await MidenClient.ready();
-const id = AccountId.fromBech32("miden1…"); // safe
+async function readAccountId(address: string) {
+  await MidenClient.ready();
+  return AccountId.fromBech32(address); // safe
+}
 ```
 
 ## Hooks Reference
@@ -550,7 +552,7 @@ function AccountDetails({ accountId }: { accountId: string }) {
 
 #### `useCreateWallet()`
 
-Create new wallet accounts. Supports storage mode, mutability, and auth scheme
+Create new wallet accounts. Supports storage mode and auth scheme
 so you can quickly spin up accounts for demos or customize for production needs.
 It wraps ID parsing and defaults so you can start with a one-liner. The hook
 also tracks creation state so you can wire UI without extra reducers.
@@ -569,14 +571,13 @@ function CreateWalletButton() {
 
   const handleCreate = async () => {
     try {
-      // With defaults (private storage, mutable, Falcon auth)
+      // With defaults (private storage, Falcon auth)
       const newWallet = await createWallet();
       console.log('Created wallet:', newWallet.id().toString());
 
       // Or with custom options
       const customWallet = await createWallet({
-        storageMode: 'private',  // 'private' | 'public' | 'network'
-        mutable: true,           // Allow code updates
+        storageMode: 'private',  // 'private' | 'public'
         authScheme: AuthScheme.Falcon, // Default; AuthScheme.ECDSA for ECDSA
       });
     } catch (err) {
@@ -702,8 +703,8 @@ function NotesList() {
     <div>
       <h2>Consumable Notes ({consumableNotes.length})</h2>
       {consumableNotes.map(note => (
-        <div key={note.id().toString()}>
-          {note.id().toString()}
+        <div key={note.inputNoteRecord().id()?.toString()}>
+          {note.inputNoteRecord().id()?.toString()}
         </div>
       ))}
 
@@ -1853,7 +1854,7 @@ function SessionWallet({ mainWalletId, assetId }: { mainWalletId: string; assetI
       },
       assetId,
       // Optional:
-      // walletOptions: { storageMode: 'public', mutable: true },
+      // walletOptions: { storageMode: 'public' },
       // pollIntervalMs: 3000,
       // storagePrefix: 'miden-session',
     });
@@ -1902,8 +1903,11 @@ Compare and normalize account IDs across hex and bech32 formats:
 ```typescript
 import { normalizeAccountId, accountIdsEqual } from '@miden-sdk/react';
 
-const bech32 = normalizeAccountId('0x1234...');  // bech32 for the client's network (raw id before a client exists)
-accountIdsEqual('0x1234...', 'miden1abc...');     // true (format-agnostic)
+function compareAccountIds(accountId: string, otherId: string) {
+  const normalizedId = normalizeAccountId(accountId); // bech32 for the client's network (raw id before a client exists)
+  const equal = accountIdsEqual(accountId, otherId); // true when both inputs represent the same account
+  return { normalizedId, equal };
+}
 ```
 
 ### Byte Conversion
@@ -2310,7 +2314,6 @@ The SDK uses privacy-first defaults:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `storageMode` | `'private'` | Account data stored off-chain |
-| `mutable` | `true` | Wallet code can be updated |
 | `authScheme` | `AuthScheme.Falcon` | Post-quantum secure signatures |
 | `noteType` | `'private'` | Note contents are private |
 | `skipSync` | `false` | Auto-sync before transactions |
