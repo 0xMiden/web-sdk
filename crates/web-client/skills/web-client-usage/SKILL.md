@@ -1714,11 +1714,13 @@ await client.keystore.getAccountId(pubKeyCommitment);
 `keystore.insert` is the single call that both stores the key and registers
 its commitment with the account.
 
-**`keystore.remove()` is not available on the browser/WASM path.** Every method
-here forwards to a keystore handle on the inner client when one exists and falls
-back to a WASM client method otherwise. `remove` is the one with no fallback, so
-in the browser it throws `remove() is not supported on this platform`. The other
-four work everywhere.
+**`keystore.remove()` is not available in Node.js.** Every method here forwards
+to a keystore handle on the inner client when one exists and falls back to an
+inner client method otherwise. The browser client has the handle, so all five
+work there. The Node.js (napi) client has none, so it takes the fallbacks, and
+`remove` is the one with no fallback: it throws
+`remove() is not supported on this platform`. The other four work everywhere,
+and `get` returns `null` for a commitment with no key on both.
 
 ## Verify a signBytes signature
 
