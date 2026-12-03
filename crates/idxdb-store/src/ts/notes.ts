@@ -381,6 +381,59 @@ export async function upsertInputNote(
   return db.dexie.transaction("rw", db.inputNotes, db.notesScripts, doWork);
 }
 
+export interface SerializedInputNoteData {
+  detailsCommitment: string;
+  noteId?: string;
+  noteAssets: Uint8Array;
+  attachments: Uint8Array;
+  serialNumber: Uint8Array;
+  inputs: Uint8Array;
+  noteScriptRoot: string;
+  noteScript: Uint8Array;
+  nullifier?: string;
+  createdAt: string;
+  stateDiscriminant: number;
+  state: Uint8Array;
+  consumedBlockHeight?: number;
+  consumedTxOrder?: number;
+  consumerAccountId?: string;
+}
+
+export async function upsertInputNotes(
+  dbId: string,
+  notes: SerializedInputNoteData[]
+) {
+  const db = getDatabase(dbId);
+  await db.dexie.transaction(
+    "rw",
+    db.inputNotes,
+    db.notesScripts,
+    async (tx) => {
+      for (const note of notes) {
+        await upsertInputNote(
+          dbId,
+          note.detailsCommitment,
+          note.noteId,
+          note.noteAssets,
+          note.attachments,
+          note.serialNumber,
+          note.inputs,
+          note.noteScriptRoot,
+          note.noteScript,
+          note.nullifier,
+          note.createdAt,
+          note.stateDiscriminant,
+          note.state,
+          note.consumedBlockHeight,
+          note.consumedTxOrder,
+          note.consumerAccountId,
+          tx
+        );
+      }
+    }
+  );
+}
+
 const INPUT_NOTE_CONSUMPTION_INDEX =
   "[consumerAccountId+consumedBlockHeight+consumedTxOrder+detailsCommitment]";
 
