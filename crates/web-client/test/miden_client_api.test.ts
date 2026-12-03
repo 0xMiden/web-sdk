@@ -1651,6 +1651,27 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     }
   );
 
+  mockTest(
+    "keystore.getAccountId returns null for a commitment with no account",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const client = await window.MidenClient.createMock();
+        const wallet = await client.accounts.create();
+        const [commitment] = await client.keystore.getCommitments(wallet.id());
+        const held = await client.keystore.getAccountId(commitment);
+        const unknown = await client.keystore.getAccountId(
+          window.Word.fromHex("0x" + "ab".repeat(32))
+        );
+        return {
+          held: held?.toString() === wallet.id().toString(),
+          unknown: unknown === null,
+        };
+      });
+
+      expect(result).toEqual({ held: true, unknown: true });
+    }
+  );
+
   mockTest("standalone buildSwapTag returns a NoteTag", async ({ page }) => {
     const result = await page.evaluate(async () => {
       const client = await window.MidenClient.createMock();
