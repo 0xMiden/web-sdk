@@ -266,4 +266,80 @@ describe("usePswapLineage", () => {
 
     expect(getPswapLineage).toHaveBeenCalledTimes(2);
   });
+
+  // The result belongs to the order id it was read for.
+  const lineageA = createMockPswapLineageRecord("42");
+
+  describe("when the order id changes", () => {
+    const setup = (read: ReturnType<typeof vi.fn>) => {
+      const mockClient = createMockWebClient({ getPswapLineage: read });
+      useMidenStore.getState().setClient(mockClient as any);
+      mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+      return renderHook(({ key }) => usePswapLineage(key), {
+        initialProps: { key: "42" as string | null },
+      });
+    };
+
+    it("does not keep the previous result once the order id is cleared", async () => {
+      const read = vi.fn().mockResolvedValue(lineageA);
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.lineage).toEqual(lineageA));
+
+      rerender({ key: null });
+
+      expect(result.current.lineage).toEqual(null);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+
+    it("does not show the previous result while the next one loads or next to its error", async () => {
+      let rejectNext: (error: Error) => void = () => {};
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce(lineageA)
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectNext = reject;
+            })
+        );
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.lineage).toEqual(lineageA));
+
+      rerender({ key: "43" });
+      expect(result.current.lineage).toEqual(null);
+      await waitFor(() => expect(result.current.isLoading).toBe(true));
+
+      await act(async () => {
+        rejectNext(new Error("next read failed"));
+      });
+      expect(result.current.error?.message).toBe("next read failed");
+      expect(result.current.lineage).toEqual(null);
+    });
+
+    it("does not show the previous error for the next order id", async () => {
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("first read failed"))
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = setup(read);
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe("first read failed")
+      );
+
+      rerender({ key: "43" });
+
+      expect(result.current.error).toBeNull();
+    });
+
+    it("clears isLoading when the order id is cleared during a read", async () => {
+      const read = vi.fn().mockImplementationOnce(() => new Promise(() => {}));
+      const { result, rerender } = setup(read);
+      await waitFor(() => expect(result.current.isLoading).toBe(true));
+
+      rerender({ key: null });
+
+      expect(result.current.isLoading).toBe(false);
+    });
+  });
 });
