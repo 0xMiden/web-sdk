@@ -513,6 +513,10 @@ export interface FundingNote {
   transactionId: string | null;
   /** Expected chain fee asset issuer, as a hex account ID. */
   faucetId: string;
+  /**
+   * Requested amount in base units, defaulting to the faucet metadata's
+   * `base_amount`. The mint response does not confirm the amount.
+   */
   amount: bigint;
 }
 
@@ -1506,10 +1510,11 @@ export interface AccountsResource {
   ): Promise<FundingNote>;
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note, wait until it is committed locally, verify that it contains the
-   * native fee asset, consume it, and wait for confirmation. A fresh wallet
-   * can pay its first fee from this note. After a failure that retains a note
-   * id, resume that note instead of requesting funds again.
+   * note, wait until it is committed locally, and verify that its native fee
+   * asset meets or exceeds the requested amount recorded in the receipt. Then
+   * consume it and wait for confirmation. A fresh wallet can pay its first fee
+   * from this note. After a failure that retains a note id, resume that note
+   * instead of requesting funds again.
    *
    * @param account - Tracked account to fund.
    * @param options - Faucet URL, amount, and per-stage timeouts.
