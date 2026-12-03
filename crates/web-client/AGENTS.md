@@ -66,9 +66,10 @@ On testnet and devnet, `accounts.requestFundingNote(account, options?)` and
 `accounts.fundAccount(account, options?)` request the native fee asset from the
 public faucet. `requestFundingNote` returns the faucet receipt
 `{ noteId, transactionId, faucetId, amount }`, with a `null` mint transaction ID
-when the faucet omits it. `fundAccount` waits for the public P2ID note, checks
-that it contains the fee asset, and returns `{ noteId, transactionId, balance }`
-with the consumption transaction ID.
+when the faucet omits it. `fundAccount` waits for the public P2ID note and checks
+that it contains the fee asset. It rejects the note when its fee asset is below
+the requested amount recorded in the receipt. On success it returns
+`{ noteId, transactionId, balance }` with the consumption transaction ID.
 Defaults come from the RPC endpoint;
 other networks need `faucetUrl`. The mint request is never retried: after a
 failure that retains a `noteId`, resume that note instead of calling the faucet

@@ -252,7 +252,7 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
     }
   });
 
-  it("fundAccount never consumes a note carrying less than the confirmed amount", async () => {
+  it("fundAccount never consumes a note carrying less than the requested amount", async () => {
     const { resource, client, fetchFn } = setup(happyFetch);
     client.notes.get.mockResolvedValue(
       noteRecord("Committed", P2ID_ROOT, [FEE], 1n)
@@ -274,7 +274,7 @@ describe("AccountsResource.requestFundingNote / fundAccount", () => {
     expect(client.transactions.consume).not.toHaveBeenCalled();
   });
 
-  it("fundAccount consumes a modern faucet note carrying the confirmed amount next to other assets", async () => {
+  it("fundAccount consumes a modern faucet note carrying the requested amount next to other assets", async () => {
     const { resource, client, fetchFn } = setup(modernFetch);
     client.notes.get.mockResolvedValue(
       noteRecord("Committed", P2ID_ROOT, ["0xother", FEE], 1_000_000n)
