@@ -50,12 +50,25 @@ export function useTransactionHistory(
     return null;
   }, [options.id, options.ids]);
 
-  const idsHex = useMemo(() => {
+  const allTransactionIds = useMemo(
+    () => rawIds !== null && rawIds.every((id) => typeof id !== "string"),
+    [rawIds]
+  );
+
+  const idsKey = useMemo(() => {
     if (!rawIds) return null;
-    return rawIds.map((id) =>
-      normalizeHex(typeof id === "string" ? id : id.toHex())
+    return JSON.stringify(
+      rawIds.map((id) => normalizeHex(typeof id === "string" ? id : id.toHex()))
     );
   }, [rawIds]);
+
+  // Keyed by the ids' hex, not by `options.ids`: an array literal is a new
+  // value on every render, and a refetch keyed by it would refetch after the
+  // render each fetch causes, without end.
+  const idsHex = useMemo(
+    () => (idsKey === null ? null : (JSON.parse(idsKey) as string[])),
+    [idsKey]
+  );
 
   const filter = options.filter;
   const refreshOnSync = options.refreshOnSync !== false;
@@ -74,7 +87,7 @@ export function useTransactionHistory(
     try {
       const { filter: resolvedFilter, localFilterHexes } = buildFilter(
         filter,
-        rawIds,
+        allTransactionIds,
         idsHex
       );
       const fetched = await client.getTransactions(resolvedFilter);
@@ -94,7 +107,7 @@ export function useTransactionHistory(
     } finally {
       if (latestRequestRef.current === request) setIsLoading(false);
     }
-  }, [client, isReady, filter, rawIds, idsHex]);
+  }, [client, isReady, filter, allTransactionIds, idsHex]);
 
   // MidenProvider stores `lastSyncTime` before it sets the client, so the hook
   // becomes ready on a commit that already carries a stamp. One effect keeps
@@ -154,7 +167,7 @@ type FilterBuildResult = {
 
 function buildFilter(
   filter: TransactionHistoryOptions["filter"],
-  ids: Array<string | TransactionId> | null,
+  allTransactionIds: boolean,
   idsHex: string[] | null
 ): FilterBuildResult {
   if (filter) {
@@ -163,24 +176,23 @@ function buildFilter(
     return { filter: typeof filter === "function" ? filter() : filter };
   }
 
-  if (!ids || ids.length === 0) {
+  if (!idsHex) {
     return { filter: TransactionFilter.all() };
   }
 
   // `TransactionFilter.ids` takes its handles by value, so every refetch builds
   // fresh ones from the hex snapshot rather than handing on the caller's.
-  const allTransactionIds = ids.every((id) => typeof id !== "string");
   if (allTransactionIds) {
     return {
       filter: TransactionFilter.ids(
-        (idsHex ?? []).map((hex) => TransactionId.fromHex(hex))
+        idsHex.map((hex) => TransactionId.fromHex(hex))
       ),
     };
   }
 
   return {
     filter: TransactionFilter.all(),
-    localFilterHexes: idsHex ?? [],
+    localFilterHexes: idsHex,
   };
 }
 
