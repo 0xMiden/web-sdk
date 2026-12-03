@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { NoteFile } from "@miden-sdk/miden-sdk";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 
 export interface UseImportNoteResult {
   /** Import a note from serialized bytes (e.g. from QR code or dApp request) */
@@ -39,6 +40,8 @@ export function useImportNote(): UseImportNoteResult {
 
   const [isImporting, setIsImporting] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Only the latest call, and nothing after reset(), publishes state.
+  const { begin, current } = useLatestInvocation();
 
   const importNote = useCallback(
     async (noteBytes: Uint8Array): Promise<string> => {
@@ -46,6 +49,7 @@ export function useImportNote(): UseImportNoteResult {
         throw new Error("Miden client is not ready");
       }
 
+      const epoch = begin();
       setIsImporting(true);
       setError(null);
 
@@ -60,19 +64,20 @@ export function useImportNote(): UseImportNoteResult {
         return noteId.toString();
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
+        if (current(epoch)) setError(error);
         throw error;
       } finally {
-        setIsImporting(false);
+        if (current(epoch)) setIsImporting(false);
       }
     },
-    [client, isReady, runExclusive, sync]
+    [client, isReady, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setIsImporting(false);
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     importNote,

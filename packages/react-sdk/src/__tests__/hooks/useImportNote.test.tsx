@@ -165,4 +165,115 @@ describe("useImportNote", () => {
       expect(result.current.isImporting).toBe(false);
     });
   });
+
+  // A newer call or reset() invalidates the state an earlier call writes.
+  describe("latest call", () => {
+    const deferred = <T,>() => {
+      let resolve: (value: T) => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const setup = (gates: { promise: Promise<unknown> }[]) => {
+      const importNoteFile = vi.fn();
+      for (const gate of gates)
+        importNoteFile.mockReturnValueOnce(gate.promise);
+      mockUseMiden.mockReturnValue({
+        client: createMockWebClient({ importNoteFile }),
+        isReady: true,
+        runExclusive: vi.fn((fn: () => unknown) => fn()),
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+      return renderHook(() => useImportNote());
+    };
+
+    it.each(["resolves", "rejects"] as const)(
+      "keeps the state cleared when a call running at reset %s",
+      async (outcome) => {
+        const gate = deferred<{ toString: () => string }>();
+        const { result } = setup([gate]);
+
+        let pending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          pending = result.current.importNote(new Uint8Array([1]));
+        });
+        act(() => {
+          result.current.reset();
+        });
+
+        let rejected = false;
+        await act(async () => {
+          if (outcome === "resolves")
+            gate.resolve({ toString: () => "0xnote" });
+          else gate.reject(new Error("stale failure"));
+          await pending.catch(() => {
+            rejected = true;
+          });
+        });
+
+        // The call's own promise still settles with its outcome.
+        expect(rejected).toBe(outcome === "rejects");
+        expect(result.current.error).toBeNull();
+        expect(result.current.isImporting).toBe(false);
+      }
+    );
+
+    it("keeps isImporting set until the latest call settles", async () => {
+      const first = deferred<{ toString: () => string }>();
+      const second = deferred<{ toString: () => string }>();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.importNote(new Uint8Array([1]));
+      });
+      act(() => {
+        secondCall = result.current.importNote(new Uint8Array([1]));
+      });
+
+      await act(async () => {
+        first.resolve({ toString: () => "0xnote" });
+        await firstCall;
+      });
+      expect(result.current.isImporting).toBe(true);
+
+      await act(async () => {
+        second.resolve({ toString: () => "0xnote" });
+        await secondCall;
+      });
+      expect(result.current.isImporting).toBe(false);
+    });
+
+    it("does not show an earlier call's error after the latest call succeeds", async () => {
+      const first = deferred<{ toString: () => string }>();
+      const second = deferred<{ toString: () => string }>();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.importNote(new Uint8Array([1]));
+      });
+      act(() => {
+        secondCall = result.current.importNote(new Uint8Array([1]));
+      });
+
+      await act(async () => {
+        second.resolve({ toString: () => "0xnote" });
+        await secondCall;
+      });
+      await act(async () => {
+        first.reject(new Error("earlier failure"));
+        await firstCall.catch(() => {});
+      });
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.isImporting).toBe(false);
+    });
+  });
 });
