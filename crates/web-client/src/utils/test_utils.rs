@@ -1,16 +1,12 @@
-use idxdb_store::IdxdbStore;
 use miden_client::Serializable;
 use miden_client::account::AccountId as NativeAccountId;
 use miden_client::assembly::Assembler as NativeAssembler;
-use miden_client::note::Note as NativeNote;
-use miden_client::store::{InputNoteRecord, Store};
 use miden_client::testing::account_id::ACCOUNT_ID_REGULAR_PRIVATE_ACCOUNT_UPDATABLE_CODE;
 use miden_client::vm::TargetType as NativeTargetType;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::js_sys::Uint8Array;
 
 use crate::models::account_id::AccountId;
-use crate::models::miden_arrays::NoteArray;
 
 #[wasm_bindgen]
 pub struct TestUtils;
@@ -22,16 +18,6 @@ impl TestUtils {
         let native_account_id: NativeAccountId =
             ACCOUNT_ID_REGULAR_PRIVATE_ACCOUNT_UPDATABLE_CODE.try_into().unwrap();
         native_account_id.into()
-    }
-
-    #[wasm_bindgen(js_name = "upsertInputNotes")]
-    pub async fn upsert_input_notes(store_name: String, notes: &NoteArray) -> Result<(), JsValue> {
-        let store = IdxdbStore::new(store_name).await?;
-        let records: Vec<InputNoteRecord> =
-            notes.iter().map(NativeNote::from).map(InputNoteRecord::from).collect();
-        Store::upsert_input_notes(&store, &records)
-            .await
-            .map_err(|err| JsValue::from_str(&err.to_string()))
     }
 
     #[wasm_bindgen(js_name = "createMockSerializedLibraryPackage")]
