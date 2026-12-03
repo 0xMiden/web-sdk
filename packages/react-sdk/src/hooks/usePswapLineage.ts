@@ -32,12 +32,23 @@ export function usePswapLineage(
   const { client, isReady } = useMiden();
   const { lastSyncTime } = useSyncStateStore();
 
-  const [lineage, setLineage] =
-    useCacheGenerationState<PswapLineageRecord | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useCacheGenerationState<Error | null>(null);
-
   const orderIdStr = orderId == null ? null : String(orderId);
+
+  // Each value is kept with the order id it was read for, so one order's
+  // lineage, error or pending read is never shown for another order or for
+  // no order.
+  const [loaded, setLoaded] = useCacheGenerationState<{
+    orderId: string;
+    lineage: PswapLineageRecord | null;
+  } | null>(null);
+  const [failed, setFailed] = useCacheGenerationState<{
+    orderId: string;
+    error: Error;
+  } | null>(null);
+  const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null);
+  const lineage = loaded?.orderId === orderIdStr ? loaded.lineage : null;
+  const error = failed?.orderId === orderIdStr ? failed.error : null;
+  const isLoading = orderIdStr !== null && loadingOrderId === orderIdStr;
 
   // Generation counter: an in-flight fetch skips setState once a newer fetch
   // or unmount bumps it — stops stale results from overwriting fresh data.
@@ -51,21 +62,27 @@ export function usePswapLineage(
 
     const { cacheGeneration } = useMidenStore.getState();
     const gen = ++fetchGenRef.current;
-    setIsLoading(true);
-    setError(null, cacheGeneration);
+    setLoadingOrderId(orderIdStr);
+    setFailed(null, cacheGeneration);
 
     try {
       const fetched = await client.getPswapLineage(orderIdStr);
       if (isCurrent() && gen === fetchGenRef.current)
-        setLineage(fetched ?? null, cacheGeneration);
+        setLoaded(
+          { orderId: orderIdStr, lineage: fetched ?? null },
+          cacheGeneration
+        );
     } catch (err) {
       if (isCurrent() && gen === fetchGenRef.current)
-        setError(
-          err instanceof Error ? err : new Error(String(err)),
+        setFailed(
+          {
+            orderId: orderIdStr,
+            error: err instanceof Error ? err : new Error(String(err)),
+          },
           cacheGeneration
         );
     } finally {
-      if (gen === fetchGenRef.current) setIsLoading(false);
+      if (gen === fetchGenRef.current) setLoadingOrderId(null);
     }
   }, [client, isReady, orderIdStr]);
 
