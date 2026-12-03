@@ -12,7 +12,11 @@ import {
   insertTransactionScript,
 } from "./transactions.js";
 
-import { upsertInputNote, upsertOutputNote } from "./notes.js";
+import {
+  upsertInputNote,
+  upsertOutputNote,
+  type SerializedInputNoteData,
+} from "./notes.js";
 
 import {
   applyAccountPatch,
@@ -142,24 +146,6 @@ export async function removeNoteTag(
 interface FlattenedU8Vec {
   data(): Uint8Array;
   lengths(): number[];
-}
-
-interface SerializedInputNoteData {
-  detailsCommitment: string;
-  noteId?: string;
-  noteAssets: Uint8Array;
-  attachments: Uint8Array;
-  serialNumber: Uint8Array;
-  inputs: Uint8Array;
-  noteScriptRoot: string;
-  noteScript: Uint8Array;
-  nullifier?: string;
-  createdAt: string;
-  stateDiscriminant: number;
-  state: Uint8Array;
-  consumedBlockHeight?: number;
-  consumedTxOrder?: number;
-  consumerAccountId?: string;
 }
 
 interface SerializedOutputNoteData {

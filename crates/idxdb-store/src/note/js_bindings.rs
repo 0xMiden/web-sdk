@@ -69,25 +69,8 @@ extern "C" {
     // INSERTS
     // ================================================================================================
 
-    #[wasm_bindgen(js_name = upsertInputNote)]
-    pub fn idxdb_upsert_input_note(
-        db_id: &str,
-        details_commitment: String,
-        note_id: Option<String>,
-        assets: Vec<u8>,
-        attachments: Vec<u8>,
-        serial_number: Vec<u8>,
-        inputs: Vec<u8>,
-        note_script_root: String,
-        serialized_note_script: Vec<u8>,
-        nullifier: Option<String>,
-        serialized_created_at: String,
-        state_discriminant: u8,
-        state: Vec<u8>,
-        consumed_block_height: Option<u32>,
-        consumed_tx_order: Option<u32>,
-        consumer_account_id: Option<String>,
-    ) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = upsertInputNotes)]
+    pub fn idxdb_upsert_input_notes(db_id: &str, notes: JsValue) -> js_sys::Promise;
 
     // The cursor is passed field by field because `wasm_bindgen` cannot carry a client type
     // across the boundary. All three are set together or all three are absent.

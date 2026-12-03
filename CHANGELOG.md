@@ -11,6 +11,7 @@
 
 ### Fixes
 
+* [FIX][web] Roll back the entire IndexedDB input-note batch if any note or script write fails ([#104](https://github.com/0xMiden/web-sdk/issues/104)).
 * [FIX][vite] `@miden-sdk/vite-plugin` declares support for Vite 7 and 8, so strict peer installs work on both majors ([#674](https://github.com/0xMiden/web-sdk/pull/674)).
 * [FIX][web] `accounts.requestFundingNote` and `accounts.fundAccount` support Faucet 0.17 on Testnet and Devnet. A request receipt has `transactionId: null` when the faucet omits the mint transaction ID. `fundAccount` checks for the chain's fee asset in the committed payment note before consuming it and returns the consumption transaction ID ([#672](https://github.com/0xMiden/web-sdk/issues/672), [#673](https://github.com/0xMiden/web-sdk/pull/673)).
 * [FIX][web] Browser `from_str_err` paths now throw a real JavaScript `Error` (same shape as `from_str_err_with_code`) instead of a bare string, so `instanceof Error`, `.message`, and `.stack` work for validation failures such as `new Felt` / `NoteAssets` and for calls made with `useWorker: false`. This includes a library that fails to build (`buildLibrary`, also an inline `{ namespace, code }` library), which in the browser threw a bare string in 0.18.x and now throws an `Error` with `code: "MASM_COMPILE_FAILED"`. ([#106](https://github.com/0xMiden/web-sdk/issues/106)).

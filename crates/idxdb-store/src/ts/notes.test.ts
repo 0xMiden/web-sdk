@@ -4,6 +4,7 @@ import * as notesModule from "./notes.js";
 import { openDatabase, getDatabase } from "./schema.js";
 import {
   upsertInputNote,
+  upsertInputNotes,
   upsertOutputNote,
   upsertNoteScript,
   getInputNoteAfter,
@@ -1369,6 +1370,49 @@ describe("input note keying", () => {
     await insertNote(dbId, "note-b", { detailsCommitment: "commitment-b" });
 
     expect(await db.inputNotes.count()).toBe(2);
+  });
+});
+
+describe("upsertInputNotes", () => {
+  it("rolls back notes and scripts if a later note write fails", async () => {
+    const dbId = await openTestDb();
+    const db = getDatabase(dbId);
+    const notes = ["first", "second"].map((id) => ({
+      detailsCommitment: id,
+      noteAssets: DUMMY_BYTES,
+      attachments: DUMMY_BYTES,
+      serialNumber: DUMMY_BYTES,
+      inputs: DUMMY_BYTES,
+      noteScriptRoot: `script-${id}`,
+      noteScript: DUMMY_BYTES,
+      createdAt: id,
+      stateDiscriminant: STATE_EXPECTED,
+      state: DUMMY_BYTES,
+    }));
+    const failSecondWrite = (key: unknown) => {
+      if (key === "second") throw new Error("second note write failed");
+    };
+
+    db.inputNotes.hook("creating", failSecondWrite);
+    try {
+      await expect(upsertInputNotes(dbId, notes)).rejects.toThrow(
+        "second note write failed"
+      );
+      expect(await db.inputNotes.count()).toBe(0);
+      expect(await db.notesScripts.count()).toBe(0);
+    } finally {
+      db.inputNotes.hook("creating").unsubscribe(failSecondWrite);
+    }
+
+    await upsertInputNotes(dbId, notes);
+    expect(await db.inputNotes.toCollection().primaryKeys()).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(await db.notesScripts.toCollection().primaryKeys()).toEqual([
+      "script-first",
+      "script-second",
+    ]);
   });
 });
 
