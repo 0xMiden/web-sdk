@@ -37,9 +37,23 @@ function makeWasm(builder, component) {
       fromPackage: vi.fn().mockReturnValue(component),
     },
     Package: { deserialize: vi.fn().mockReturnValue({ deserialized: true }) },
+    // Mirrors the browser array: `push` borrows and stores a clone, `get`
+    // returns a fresh clone, so nothing read back is the caller's object.
     StorageSlotArray: class StorageSlotArray {
-      constructor(items) {
-        this.items = items;
+      constructor() {
+        this.items = [];
+      }
+      push(item) {
+        this.items.push({ copyOf: item });
+      }
+      get(i) {
+        return { ...this.items[i] };
+      }
+      length() {
+        return this.items.length;
+      }
+      free() {
+        this.items = [];
       }
     },
     TransactionScript: { fromPackage: vi.fn().mockReturnValue("txFromPkg") },
@@ -129,15 +143,66 @@ describe("CompilerResource", () => {
       );
     });
 
-    it("passes slots to AccountComponent.compile", async () => {
+    it("passes copies of the slots to AccountComponent.compile", async () => {
       builder.compileAccountComponentCode.mockReturnValue("compiled");
       const slots = ["slot1", "slot2"];
       const resource = new CompilerResource(inner, getWasm, client);
       await resource.component({ code: "code", slots });
-      expect(wasm.AccountComponent.compile).toHaveBeenCalledWith(
-        "compiled",
-        slots
+      expect(wasm.AccountComponent.compile).toHaveBeenCalledWith("compiled", [
+        { copyOf: "slot1" },
+        { copyOf: "slot2" },
+      ]);
+    });
+
+    // The binding takes its slots by value and frees them in the browser, so
+    // handing it the caller's objects broke a second call with the same slots.
+    it("source compile frees the staging StorageSlotArray after extracting clones", async () => {
+      builder.compileAccountComponentCode.mockReturnValue("compiled");
+      const get = vi.spyOn(wasm.StorageSlotArray.prototype, "get");
+      const free = vi.spyOn(wasm.StorageSlotArray.prototype, "free");
+      const slot = { slot: 1 };
+      const slots = [slot];
+      const resource = new CompilerResource(inner, getWasm, client);
+      await resource.component({ code: "code", slots });
+      await resource.component({ code: "code", slots });
+      expect(wasm.AccountComponent.compile).toHaveBeenCalledTimes(2);
+      for (const [, passed] of wasm.AccountComponent.compile.mock.calls) {
+        expect(passed).not.toBe(slots);
+        expect(passed).toHaveLength(1);
+        expect(passed[0]).not.toBe(slot);
+        expect(passed[0]).toEqual({ copyOf: slot });
+      }
+      expect(free).toHaveBeenCalledTimes(2);
+      expect(free.mock.contexts[0]).toBe(get.mock.contexts[0]);
+      expect(free.mock.contexts[1]).toBe(get.mock.contexts[1]);
+    });
+
+    it("source compile frees the staging StorageSlotArray when slot extraction throws", async () => {
+      const error = new Error("slot read failed");
+      vi.spyOn(wasm.StorageSlotArray.prototype, "get").mockImplementation(
+        () => {
+          throw error;
+        }
       );
+      const free = vi.spyOn(wasm.StorageSlotArray.prototype, "free");
+      const resource = new CompilerResource(inner, getWasm, client);
+
+      await expect(
+        resource.component({ code: "code", slots: [{ slot: 1 }] })
+      ).rejects.toBe(error);
+      expect(wasm.AccountComponent.compile).not.toHaveBeenCalled();
+      expect(free).toHaveBeenCalledOnce();
+    });
+
+    it("passes the slots through when the module has no StorageSlotArray", async () => {
+      builder.compileAccountComponentCode.mockReturnValue("compiled");
+      delete wasm.StorageSlotArray;
+      const slots = ["slot1"];
+      const resource = new CompilerResource(inner, getWasm, client);
+      await resource.component({ code: "code", slots });
+      await resource.component({ package: { isPackage: true }, slots });
+      expect(wasm.AccountComponent.compile.mock.calls[0][1]).toBe(slots);
+      expect(wasm.AccountComponent.fromPackage.mock.calls[0][1]).toBe(slots);
     });
 
     it("warns, without throwing, when the compiled component has no procedures", async () => {
@@ -453,7 +518,8 @@ describe("CompilerResource", () => {
       const [passedPkg, passedSlots] =
         wasm.AccountComponent.fromPackage.mock.calls[0];
       expect(passedPkg).toBe(pkg);
-      expect(passedSlots.items).toEqual(slots);
+      expect(passedSlots.items).toEqual([{ copyOf: slots[0] }]);
+      expect(passedSlots.items[0]).not.toBe(slots[0]);
       expect(wasm.AccountComponent.compile).not.toHaveBeenCalled();
       expect(inner.createCodeBuilder).not.toHaveBeenCalled();
       expect(component.withSupportsAllTypes).toHaveBeenCalledOnce();
