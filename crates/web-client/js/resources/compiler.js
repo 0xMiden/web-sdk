@@ -154,7 +154,17 @@ function copySlots(wasm, slots) {
 
 // The browser array is not iterable; `get` returns a fresh clone of each slot.
 function readSlots(slotArray) {
-  return Array.from({ length: slotArray.length() }, (_, i) => slotArray.get(i));
+  try {
+    return Array.from({ length: slotArray.length() }, (_, i) =>
+      slotArray.get(i)
+    );
+  } finally {
+    try {
+      slotArray.free();
+    } catch {
+      // Cleanup must preserve the slot read's outcome.
+    }
+  }
 }
 
 // Serialized `.masp` bytes become a Package; a Package passes through. The binding borrows it, so
