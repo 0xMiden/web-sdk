@@ -50,9 +50,7 @@ export class CompilerResource {
         );
       }
       // The browser binding takes a typed array; Node unwraps this one too.
-      const slotArray = wasm.StorageSlotArray
-        ? new wasm.StorageSlotArray(slots)
-        : slots;
+      const slotArray = wasm.StorageSlotArray ? copySlots(wasm, slots) : slots;
       component = wasm.AccountComponent.fromPackage(
         toPackage(wasm, pkg),
         slotArray
@@ -66,7 +64,10 @@ export class CompilerResource {
       const compiled = namespace
         ? builder.compileAccountComponentCodeWithPath(namespace, code)
         : builder.compileAccountComponentCode(code);
-      component = wasm.AccountComponent.compile(compiled, slots);
+      component = wasm.AccountComponent.compile(
+        compiled,
+        wasm.StorageSlotArray ? readSlots(copySlots(wasm, slots)) : slots
+      );
     }
     if (component.getProcedures().length === 0) {
       console.warn(
@@ -135,6 +136,34 @@ function assertOneSource(caller, code, pkg, libraries = []) {
     throw new TypeError(
       `${caller}: \`libraries\` do not apply to a \`package\``
     );
+  }
+}
+
+// `AccountComponent.compile` and `fromPackage` take their storage slots by value, so the browser
+// binding frees every `StorageSlot` it is handed, and a second `compile.component` call with the
+// same `slots` fails. Hand it copies instead: `StorageSlotArray.push` borrows and clones each slot,
+// and reading the array back yields fresh clones. On Node the array is a JS container and napi
+// clones on entry, so the copy is a pass-through there.
+function copySlots(wasm, slots) {
+  const copies = new wasm.StorageSlotArray();
+  for (const slot of slots) {
+    copies.push(slot);
+  }
+  return copies;
+}
+
+// The browser array is not iterable; `get` returns a fresh clone of each slot.
+function readSlots(slotArray) {
+  try {
+    return Array.from({ length: slotArray.length() }, (_, i) =>
+      slotArray.get(i)
+    );
+  } finally {
+    try {
+      slotArray.free();
+    } catch {
+      // Cleanup must preserve the slot read's outcome.
+    }
   }
 }
 

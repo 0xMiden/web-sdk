@@ -207,8 +207,9 @@ import { RpcClient, Endpoint } from "@miden-sdk/miden-sdk";
 
 const client = useMidenClient();
 // client.endpoint() is the node URL the client was created against, read
-// synchronously. Endpoint also has new Endpoint(url) and the Endpoint.testnet() /
-// Endpoint.devnet() / Endpoint.localhost() factories (src/models/endpoint.rs).
+// synchronously. Endpoint also has new Endpoint(url) and the Endpoint.mainnet() /
+// Endpoint.testnet() / Endpoint.devnet() / Endpoint.localhost() factories
+// (src/models/endpoint.rs).
 const rpc = new RpcClient(new Endpoint(client.endpoint()!));
 
 // signature: getBlockHeaderByNumber(blockNum?: number, includeMmrProof?: boolean)
