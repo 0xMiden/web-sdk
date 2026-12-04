@@ -88,8 +88,7 @@ export function sentNoteOwed(
 
 /**
  * Relays each note through `runExclusiveSafe`, attempting every one whatever
- * happened to the previous. `sendPrivateOutputNote` takes the address by value,
- * so each call parses its own.
+ * happened to the previous. Each call parses its own address from `to`.
  */
 export async function deliverPrivateNotes(
   client: ClientWithRelay,
