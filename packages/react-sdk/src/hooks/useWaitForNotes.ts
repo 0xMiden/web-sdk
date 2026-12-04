@@ -1,6 +1,10 @@
 import { useCallback } from "react";
 import { useMiden } from "../context/MidenProvider";
-import { isConsumableNow, isStandardPayment } from "@miden-sdk/miden-sdk";
+import {
+  AccountId,
+  isConsumableNow,
+  isStandardPayment,
+} from "@miden-sdk/miden-sdk";
 import type { ConsumableNoteRecord } from "@miden-sdk/miden-sdk";
 import type { WaitForNotesOptions } from "../types";
 import { parseAccountId } from "../utils/accountParsing";
@@ -36,15 +40,18 @@ export function useWaitForNotes(): UseWaitForNotesResult {
         : flooredInterval;
       const minCount = Math.max(1, options.minCount ?? 1);
       const deadline = Date.now() + timeoutMs;
+      // Read once: an AccountId passed in is the caller's handle, and is only
+      // read here, never handed to the binding.
+      const accountIdHex = parseAccountId(options.accountId).toString();
 
       while (Date.now() < deadline) {
         await runExclusiveSafe(() =>
           (client as unknown as ClientWithNotes).syncState()
         );
-        // getConsumableNotes takes the AccountId by value, so each poll needs
-        // its own: reusing one across iterations reads a freed handle.
-        const accountId = parseAccountId(options.accountId);
-        const accountIdHex = accountId.toString();
+        // getConsumableNotes takes the AccountId by value and frees it, so each
+        // poll hands it a copy of its own: passing the caller's AccountId would
+        // free their handle, and the next poll would read a freed one.
+        const accountId = AccountId.fromHex(accountIdHex);
         const consumable = (
           await runExclusiveSafe(() =>
             (client as unknown as ClientWithNotes).getConsumableNotes(accountId)
