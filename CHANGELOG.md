@@ -16,6 +16,7 @@
 
 ### Fixes
 
+* [FIX][docs] The custom signer provider example in the `@miden-sdk/react` `AGENTS.md` passes `storageMode` as an `AccountStorageMode` instance (`AccountStorageMode.private()`), as `SignerAccountConfig` declares. It passed the string `"private"`, so building the signer's account failed with `expected instance of AccountStorageMode`. The example also drops `accountType`, which is deprecated and ignored ([web-sdk#724](https://github.com/0xMiden/web-sdk/pull/724)).
 * [FIX][web] `accounts.fundAccount` checks that the funding note carries the chain's fee asset and meets the requested amount recorded in the receipt. It checked only that the note held some of the fee asset, so a note with 1 base unit was consumed and reported as a successful 1,000,000-unit funding ([#700](https://github.com/0xMiden/web-sdk/issues/700)).
 * [FIX][web] IndexedDB reads only the requested storage maps for filtered account storage reads, so Guardian transaction history no longer slows lookups of unrelated maps ([#686](https://github.com/0xMiden/web-sdk/issues/686)).
 * [FIX][web] In the browser, `notes.listSent({ scriptRoots })` returns the sent notes running one of the given scripts, as the Node.js build already does. The IndexedDB store answered every script-root query on sent notes with no notes, a limitation carried over from before the SQLite store started filtering sent notes by script; a sent note whose recipient is not known still never matches ([web-sdk#694](https://github.com/0xMiden/web-sdk/pull/694)).

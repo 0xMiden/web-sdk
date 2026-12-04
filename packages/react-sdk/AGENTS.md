@@ -692,6 +692,7 @@ if (!isConnected) {
 
 ### Building a Custom Signer Provider
 ```tsx
+import { AccountStorageMode } from "@miden-sdk/miden-sdk";
 import { SignerContext } from "@miden-sdk/react";
 
 <SignerContext.Provider value={{
@@ -700,8 +701,7 @@ import { SignerContext } from "@miden-sdk/react";
   isConnected: true,
   accountConfig: {
     publicKeyCommitment: userPublicKeyCommitment,  // Uint8Array
-    accountType: "RegularAccountUpdatableCode",
-    storageMode: "private",
+    storageMode: AccountStorageMode.private(),  // an instance, not a string
   },
   signCb: async (pubKey, signingInputs) => {
     // Route to your signing service
