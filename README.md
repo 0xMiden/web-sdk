@@ -49,10 +49,14 @@ Everything is published from this monorepo, in lockstep with the upstream Rust [
 ### Vanilla JavaScript
 
 ```ts
-import { MidenClient } from "@miden-sdk/miden-sdk";
+import {
+  AccountInterface,
+  MidenClient,
+  NetworkId,
+} from "@miden-sdk/miden-sdk";
 
 const client = await MidenClient.create({
-  endpoint: "https://rpc.testnet.miden.xyz",
+  rpcUrl: "testnet", // or "mainnet", "devnet", "localhost", or a node URL
   // Optional: the faucet the chain mints its fee asset from, bech32 or hex.
   // The client receives the chain's protocol configuration, which names the
   // fee asset, from the node when it syncs (`client.protocolConfig()` reads
@@ -61,9 +65,12 @@ const client = await MidenClient.create({
 });
 
 const account = await client.accounts.create({ storage: "public" });
-console.log("New account:", account.id().toBech32());
+console.log(
+  "New account:",
+  account.id().toBech32(NetworkId.testnet(), AccountInterface.BasicWallet),
+);
 
-await client.syncState();
+await client.sync();
 ```
 
 ### React
@@ -73,7 +80,7 @@ import { MidenProvider, useAccount, useSend } from "@miden-sdk/react";
 
 function App() {
   return (
-    <MidenProvider config={{ endpoint: "https://rpc.testnet.miden.xyz" }}>
+    <MidenProvider config={{ rpcUrl: "testnet" }}>
       <Wallet senderId="mtst1q...sender" />
     </MidenProvider>
   );
@@ -90,13 +97,13 @@ function Wallet({ senderId }: { senderId: string }) {
       assetId: "mtst1q...faucet",
       amount: 100n,
     });
-    console.log("Tx:", result.transactionId);
+    console.log("Tx:", result.txId);
   };
 
   if (isLoading || !account) return <p>Loading…</p>;
   return (
     <button onClick={handleSend} disabled={sending}>
-      {sending ? stage : `Send from ${account.id().toBech32()}`}
+      {sending ? stage : `Send from ${account.bech32id()}`}
       {error && <span> — {error.message}</span>}
     </button>
   );
