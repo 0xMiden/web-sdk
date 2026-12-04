@@ -44,6 +44,33 @@ test.describe("basic fungible faucet", () => {
     expect(result.externalLink).toBeUndefined();
   });
 
+  test("fromAccount leaves the account usable", async ({ run }) => {
+    const result = await run(async ({ client, sdk }) => {
+      const faucet = await client.newFaucet(
+        sdk.AccountStorageMode.tryFromStr("public"),
+        false,
+        "DAG Token",
+        "DAG",
+        8,
+        sdk.u64(10000000),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+
+      // Read the metadata, then keep using the same account: read it again and
+      // take its ID, as an app does when it shows a faucet next to its token.
+      const first = sdk.BasicFungibleFaucetComponent.fromAccount(faucet);
+      const second = sdk.BasicFungibleFaucetComponent.fromAccount(faucet);
+      return {
+        symbols: [first.symbol().toString(), second.symbol().toString()],
+        id: faucet.id().toString(),
+        isFaucet: faucet.isFaucet(),
+      };
+    });
+    expect(result.symbols).toEqual(["DAG", "DAG"]);
+    expect(result.id).toMatch(/^0x[0-9a-f]+$/);
+    expect(result.isFaucet).toBe(true);
+  });
+
   test("creates a basic fungible faucet component from account storage", async ({
     run,
   }) => {
