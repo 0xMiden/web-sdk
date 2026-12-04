@@ -22,8 +22,10 @@ impl AccountCode {
     }
 
     /// Returns true if the account code exports a procedure with the given MAST root.
+    ///
+    /// The MAST root is borrowed, so the caller can reuse it for later calls.
     #[js_export(js_name = "hasProcedure")]
-    pub fn has_procedure(&self, mast_root: Word) -> bool {
+    pub fn has_procedure(&self, mast_root: &Word) -> bool {
         self.0.has_procedure(mast_root.into())
     }
 }

@@ -25,8 +25,10 @@ impl Signature {
     }
 
     /// Converts the signature to the prepared field elements expected by verifying code.
+    ///
+    /// The message is borrowed, so the caller can reuse it, e.g. to verify the signature.
     #[js_export(js_name = "toPreparedSignature")]
-    pub fn to_prepared_signature(&self, message: Word) -> Vec<Felt> {
+    pub fn to_prepared_signature(&self, message: &Word) -> Vec<Felt> {
         self.0
             .to_encoded_signature(message.into())
             .into_iter()
