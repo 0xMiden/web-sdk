@@ -52,6 +52,9 @@ function makeWasm(builder, component) {
       length() {
         return this.items.length;
       }
+      free() {
+        this.items = [];
+      }
     },
     TransactionScript: { fromPackage: vi.fn().mockReturnValue("txFromPkg") },
     NoteScript: { fromPackage: vi.fn().mockReturnValue("noteFromPkg") },
@@ -153,8 +156,10 @@ describe("CompilerResource", () => {
 
     // The binding takes its slots by value and frees them in the browser, so
     // handing it the caller's objects broke a second call with the same slots.
-    it("never hands the caller's slots to the binding, so they can be reused", async () => {
+    it("source compile frees the staging StorageSlotArray after extracting clones", async () => {
       builder.compileAccountComponentCode.mockReturnValue("compiled");
+      const get = vi.spyOn(wasm.StorageSlotArray.prototype, "get");
+      const free = vi.spyOn(wasm.StorageSlotArray.prototype, "free");
       const slot = { slot: 1 };
       const slots = [slot];
       const resource = new CompilerResource(inner, getWasm, client);
@@ -167,6 +172,26 @@ describe("CompilerResource", () => {
         expect(passed[0]).not.toBe(slot);
         expect(passed[0]).toEqual({ copyOf: slot });
       }
+      expect(free).toHaveBeenCalledTimes(2);
+      expect(free.mock.contexts[0]).toBe(get.mock.contexts[0]);
+      expect(free.mock.contexts[1]).toBe(get.mock.contexts[1]);
+    });
+
+    it("source compile frees the staging StorageSlotArray when slot extraction throws", async () => {
+      const error = new Error("slot read failed");
+      vi.spyOn(wasm.StorageSlotArray.prototype, "get").mockImplementation(
+        () => {
+          throw error;
+        }
+      );
+      const free = vi.spyOn(wasm.StorageSlotArray.prototype, "free");
+      const resource = new CompilerResource(inner, getWasm, client);
+
+      await expect(
+        resource.component({ code: "code", slots: [{ slot: 1 }] })
+      ).rejects.toBe(error);
+      expect(wasm.AccountComponent.compile).not.toHaveBeenCalled();
+      expect(free).toHaveBeenCalledOnce();
     });
 
     it("passes the slots through when the module has no StorageSlotArray", async () => {
