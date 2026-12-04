@@ -505,6 +505,9 @@ for (const update of updates) {
 }
 ```
 
+`Endpoint.mainnet()`, `Endpoint.devnet()` and `Endpoint.localhost()` name the
+other networks; `new Endpoint(rpcUrl)` takes any node URL.
+
 `syncNullifiers(prefixes, blockFrom, blockTo)` includes both range bounds and
 handles chunking and pagination internally. It returns prefix matches, so
 filter by the full nullifier when tracking particular notes. Keep `blockTo`

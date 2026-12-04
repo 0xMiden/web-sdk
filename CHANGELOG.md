@@ -8,6 +8,7 @@
 * [FEATURE][react] Set `MidenConfig.storeName` to open a named local store and keep a separate session account per workspace. Connected signers select their own stores ([#670](https://github.com/0xMiden/web-sdk/issues/670)).
 * [FEATURE][web] Use `notes.listPage` for bounded browser input-note reads and `notes.list({ detailsCommitments })` for exact matches. `InputNoteRecord.recoveryNoteFile()` preserves the stored scan hint or inclusion proof of an unspent note. Browser construction also accepts `indexedDb` for write durability and storage failure reporting ([#548](https://github.com/0xMiden/web-sdk/pull/548)).
 * [FEATURE][react] `MidenConfig.network` (`"mainnet" | "testnet" | "devnet"`) sets the bech32 prefix of account addresses and wins over the network inferred from `rpcUrl`. Without it, an `rpcUrl` naming no network, such as `https://rpc.cedar.miden.io`, now formats mainnet (`mm1`) addresses instead of returning the hex ID; testnet, devnet and local URLs keep their prefixes ([#478](https://github.com/0xMiden/web-sdk/issues/478)).
+* [FEATURE][web] `Endpoint.mainnet()` returns the mainnet RPC endpoint (`https://rpc.mainnet.miden.io`), next to `Endpoint.testnet()`, `Endpoint.devnet()` and `Endpoint.localhost()`, so `new RpcClient(Endpoint.mainnet())` reaches mainnet without spelling out its URL ([web-sdk#719](https://github.com/0xMiden/web-sdk/pull/719)).
 
 ### Changes
 

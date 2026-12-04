@@ -75,6 +75,26 @@ test.describe("MidenClient API - Mock Chain", () => {
     expect(rpcClient.endpoint()).toBe(sdk.Endpoint.devnet().toString());
   });
 
+  test("Endpoint names mainnet, testnet, devnet and a local node", async ({
+    sdk,
+  }) => {
+    const mainnet = sdk.Endpoint.mainnet();
+    expect(mainnet.toString()).toBe("https://rpc.mainnet.miden.io");
+    expect(mainnet.protocol).toBe("https");
+    expect(mainnet.host).toBe("rpc.mainnet.miden.io");
+    expect(mainnet.port).toBeUndefined();
+    expect(new sdk.RpcClient(sdk.Endpoint.mainnet()).endpoint()).toBe(
+      mainnet.toString()
+    );
+    expect(sdk.Endpoint.testnet().toString()).toBe(
+      "https://rpc.testnet.miden.io"
+    );
+    expect(sdk.Endpoint.devnet().toString()).toBe(
+      "https://rpc.devnet.miden.io"
+    );
+    expect(sdk.Endpoint.localhost().toString()).toBe("http://localhost:57291");
+  });
+
   test("full flow: create accounts, mint, consume, check balance", async ({
     sdk,
   }) => {

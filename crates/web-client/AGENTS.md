@@ -98,6 +98,9 @@ const rpc = new RpcClient(Endpoint.testnet());
 const updates = await rpc.syncNullifiers(new Uint16Array([0x1234]), 100, 200);
 ```
 
+`Endpoint.mainnet()`, `Endpoint.devnet()` and `Endpoint.localhost()` name the
+other networks; `new Endpoint(rpcUrl)` takes any node URL.
+
 `syncNullifiers` copies prefixes before asynchronous work and scans duplicate
 prefixes once without changing the input array. On Node.js, use an
 `ArrayBuffer`-backed `Uint16Array`; shared backing memory is rejected during
