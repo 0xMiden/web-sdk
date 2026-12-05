@@ -84,21 +84,21 @@ Access wallet state and functionality with the `useWallet` hook:
 import { useWallet, SendTransaction } from '@miden-sdk/miden-wallet-adapter';
 
 function SendComponent() {
-  const { wallet, address, connected } = useWallet();
+  const { address, connected, requestSend } = useWallet();
 
   const handleSend = async () => {
-    if (!wallet || !address) return;
+    if (!requestSend || !address) return;
 
     const transaction = new SendTransaction(
       address,
       'recipient_address_here',
       'faucet_id_here',
       'public', // or 'private'
-      BigInt(1000) // amount
+      1000 // amount
     );
 
     try {
-      await wallet.adapter.requestSend(transaction);
+      await requestSend(transaction);
       console.log('Transaction sent successfully!');
     } catch (error) {
       console.error('Transaction failed:', error);
@@ -121,20 +121,21 @@ function SendComponent() {
 #### Custom Transaction
 
 ```tsx
-import { useWallet, CustomTransaction } from '@miden-sdk/miden-wallet-adapter';
+import { useWallet, Transaction } from '@miden-sdk/miden-wallet-adapter';
 
 function CustomTransactionComponent() {
-  const { wallet, address, requestTransaction } = useWallet();
+  const { address, requestTransaction } = useWallet();
 
   const handleCustomTransaction = async () => {
-    if (!wallet || !address) return;
+    if (!requestTransaction || !address) return;
 
-    const customTransaction = new CustomTransaction(
+    const transaction = Transaction.createCustomTransaction(
       address,
+      'recipient_address_here',
       transactionRequest // TransactionRequest from Miden Web SDK
     );
 
-    await requestTransaction(customTransaction);
+    await requestTransaction(transaction);
   };
 
   return <button onClick={handleCustomTransaction}>Execute Custom Transaction</button>;
