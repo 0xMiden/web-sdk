@@ -106,8 +106,10 @@ impl Address {
     }
 
     /// Encodes the address using the provided network prefix.
+    ///
+    /// The network ID is borrowed, so one `NetworkId` can encode any number of addresses.
     #[js_export(js_name = "toBech32")]
-    pub fn to_bech32(&self, network_id: NetworkId) -> Result<String, JsErr> {
+    pub fn to_bech32(&self, network_id: &NetworkId) -> Result<String, JsErr> {
         let net_id: NativeNetworkId = network_id.into();
         Ok(self.0.encode(net_id))
     }

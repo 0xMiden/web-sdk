@@ -160,6 +160,44 @@ test.describe("Bech32 tests", () => {
   });
 });
 
+test.describe("Bech32 with one NetworkId", () => {
+  test("toBech32 leaves the NetworkId usable", async ({ run }) => {
+    const result = await run(async ({ client, sdk }) => {
+      const first = await client.newWallet(
+        sdk.AccountStorageMode.private(),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      const second = await client.newWallet(
+        sdk.AccountStorageMode.private(),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      const wallet = sdk.AccountInterface.BasicWallet;
+      const addressOf = (account) =>
+        sdk.Address.fromAccountId(account.id(), "BasicWallet");
+
+      // One NetworkId for every encoding, as when rendering a list of accounts.
+      const network = sdk.NetworkId.testnet();
+      const shared = {
+        firstId: first.id().toBech32(network, wallet),
+        secondId: second.id().toBech32(network, wallet),
+        firstAddress: addressOf(first).toBech32(network),
+        secondAddress: addressOf(second).toBech32(network),
+      };
+      const fresh = {
+        firstId: first.id().toBech32(sdk.NetworkId.testnet(), wallet),
+        secondId: second.id().toBech32(sdk.NetworkId.testnet(), wallet),
+        firstAddress: addressOf(first).toBech32(sdk.NetworkId.testnet()),
+        secondAddress: addressOf(second).toBech32(sdk.NetworkId.testnet()),
+      };
+      return { shared, fresh };
+    });
+    expect(result.shared).toEqual(result.fresh);
+    expect(result.shared.firstId).toMatch(/^mtst1/);
+    expect(result.shared.firstId).not.toBe(result.shared.secondId);
+    expect(result.shared.firstAddress).not.toBe(result.shared.secondAddress);
+  });
+});
+
 test.describe("Note tag tests", () => {
   test("note tag is returned and read", async ({ run }) => {
     const result = await run(async ({ client, sdk }) => {

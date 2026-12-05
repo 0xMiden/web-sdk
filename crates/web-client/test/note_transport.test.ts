@@ -145,3 +145,57 @@ test("sendPrivateNote leaves its arguments usable for a retry", async ({
   expect(result.addressAccount).toBe(result.recipient);
   expect(result.stored).toBe(1);
 });
+
+test("sendPrivateOutputNote leaves the address usable for a retry", async ({
+  run,
+}) => {
+  const result = await run(async ({ sdk, helpers }) => {
+    const mockClient = await helpers.createFreshMockClient();
+
+    const recipient = await mockClient.newWallet(
+      sdk.AccountStorageMode.private(),
+      sdk.AuthScheme.AuthRpoFalcon512
+    );
+    const faucet = await mockClient.newFaucet(
+      sdk.AccountStorageMode.private(),
+      false,
+      "DAG",
+      "DAG",
+      8,
+      sdk.u64(10000000),
+      sdk.AuthScheme.AuthRpoFalcon512
+    );
+
+    // A private output note with an inclusion proof: mint it, then sync past
+    // its commitment.
+    const mintRequest = await mockClient.newMintTransactionRequest(
+      recipient.id(),
+      faucet.id(),
+      sdk.NoteType.Private,
+      sdk.u64(1000)
+    );
+    const mintTxId = await mockClient.submitNewTransaction(
+      faucet.id(),
+      mintRequest
+    );
+    await mockClient.proveBlock();
+    await mockClient.syncState();
+    const [mintTx] = await mockClient.getTransactions(
+      sdk.TransactionFilter.ids([mintTxId])
+    );
+    const noteId = mintTx.outputNotes().notes()[0].id().toString();
+
+    // The docs say to retry by calling again with the same note id. Use the
+    // very same address twice: the second call must not see a freed handle.
+    const address = sdk.Address.fromAccountId(recipient.id(), "BasicWallet");
+    await mockClient.sendPrivateOutputNote(noteId, address);
+    await mockClient.sendPrivateOutputNote(noteId, address);
+
+    return {
+      addressAccount: address.accountId().toString(),
+      recipient: recipient.id().toString(),
+    };
+  });
+
+  expect(result.addressAccount).toBe(result.recipient);
+});
