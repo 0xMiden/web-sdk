@@ -206,7 +206,9 @@ export async function createParaMidenClient(
       sign: signCallback,
     },
     callbackTimeoutMs: opts.callbackTimeoutMs,
-    autoSync: true,
+    autoSync: opts.autoSync ?? true,
+    proverUrl: opts.proverUrl,
+    storeName: opts.storeName,
   });
 
   let accountId: string;
