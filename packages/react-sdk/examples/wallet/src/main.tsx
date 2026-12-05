@@ -13,7 +13,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <ParaSignerProvider apiKey={import.meta.env.VITE_PARA_API_KEY} environment="BETA">
         <SignerSlot />
       </ParaSignerProvider>
-      <TurnkeySignerProvider>
+      <TurnkeySignerProvider config={{ defaultOrganizationId: import.meta.env.VITE_TURNKEY_ORG_ID }}>
         <SignerSlot />
       </TurnkeySignerProvider>
       <MidenFiSignerProvider network="testnet" autoConnect={false}>

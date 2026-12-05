@@ -5,7 +5,9 @@ import { MidenProvider } from "@miden-sdk/react";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(
-  <TurnkeySignerProvider>
+  <TurnkeySignerProvider
+    config={{ defaultOrganizationId: import.meta.env.VITE_TURNKEY_ORG_ID }}
+  >
     <MidenProvider config={{ rpcUrl: "devnet", prover: "devnet" }}>
       <App />
     </MidenProvider>
