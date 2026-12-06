@@ -20,23 +20,25 @@ impl WebClient {
     #[js_export(js_name = "importAccountFile")]
     pub async fn import_account_file(&self, account_file: &AccountFile) -> Result<String, JsErr> {
         let keystore = self.get_keystore().await?;
-        let mut guard = self.get_mut_inner().await;
-        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
         let account_data: NativeAccountFile = account_file.clone().into();
         let account_id = account_data.account().id().to_string();
         let (account, auth_secret_keys) = account_data.into_parts();
+        let account_id_native = account.id();
 
-        client
-            .add_account(&account.clone(), false)
-            .await
-            .map_err(|err| js_error_with_context(err, "failed to import account"))?;
-
+        // Add keys first, then account - so failed key insertion leaves no tracked account without key
         for key in &auth_secret_keys {
             keystore
-                .add_key(key, account.id())
+                .add_key(key, account_id_native)
                 .await
                 .map_err(|err| from_str_err(&err.to_string()))?;
         }
+
+        let mut guard = self.get_mut_inner().await;
+        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        client
+            .add_account(&account, false)
+            .await
+            .map_err(|err| js_error_with_context(err, "failed to import account"))?;
 
         Ok(format!("Imported account with ID: {account_id}"))
     }
@@ -54,19 +56,18 @@ impl WebClient {
 
         let native_id = generated_acct.id();
 
-        {
-            let mut guard = self.get_mut_inner().await;
-            let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-            client
-                .import_account_by_id(native_id)
-                .await
-                .map_err(|err| js_error_with_context(err, "failed to import public account"))?;
-        }
-
+        // Add key first, then account - so failed key insertion leaves no tracked account without key
         keystore
             .add_key(&key_pair, native_id)
             .await
             .map_err(|err| from_str_err(&err.to_string()))?;
+
+        let mut guard = self.get_mut_inner().await;
+        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        client
+            .import_account_by_id(native_id)
+            .await
+            .map_err(|err| js_error_with_context(err, "failed to import public account"))?;
 
         Ok(Account::from(generated_acct))
     }
