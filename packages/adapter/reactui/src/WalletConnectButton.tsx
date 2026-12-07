@@ -32,7 +32,7 @@ export const WalletConnectButton: FC<ButtonProps> = ({
           allowedPrivateData ?? AllowedPrivateData.None
         ).catch(() => {});
     },
-    [onClick, connect]
+    [onClick, connect, privateDataPermission, network, allowedPrivateData]
   );
 
   const content = useMemo(() => {
