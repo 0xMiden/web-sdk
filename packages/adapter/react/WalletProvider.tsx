@@ -299,6 +299,9 @@ export const WalletProvider: FC<WalletProviderProps> = ({
     readyState,
     handleError,
     setName,
+    privateDataPermission,
+    network,
+    allowedPrivateData,
   ]);
 
   // Disconnect the adapter from the wallet

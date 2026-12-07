@@ -2,7 +2,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
+  AllowedPrivateData,
   EventEmitter,
+  PrivateDataPermission,
+  WalletAdapterNetwork,
   WalletReadyState,
   type Adapter,
   WalletError,
@@ -178,6 +181,50 @@ describe("connect re-drive when already connected (useWallet, 0xMiden/wallet#470
       await connectWithoutPerCallSettings(result.current);
     });
     expect(stubAdapter.connect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("connect forwards the provider's current props (useWallet)", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("passes the props the provider has when connect() is called", async () => {
+    const stubAdapter = new StubAdapter();
+    let props = {
+      network: WalletAdapterNetwork.Testnet,
+      privateDataPermission: PrivateDataPermission.UponRequest,
+      allowedPrivateData: AllowedPrivateData.None,
+    };
+
+    const { result, rerender } = renderHook(() => useWallet(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <WalletProvider wallets={[stubAdapter]} {...props}>
+          {children}
+        </WalletProvider>
+      ),
+    });
+
+    await act(() => result.current.select(stubAdapter.name));
+
+    // The app switches network and permissions after the wallet is selected.
+    props = {
+      network: WalletAdapterNetwork.Mainnet,
+      privateDataPermission: PrivateDataPermission.Auto,
+      allowedPrivateData: AllowedPrivateData.Assets,
+    };
+    rerender();
+
+    await act(async () => {
+      await connectWithoutPerCallSettings(result.current);
+    });
+
+    expect(stubAdapter.connect).toHaveBeenCalledWith(
+      PrivateDataPermission.Auto,
+      WalletAdapterNetwork.Mainnet,
+      AllowedPrivateData.Assets
+    );
   });
 });
 
