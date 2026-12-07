@@ -68,7 +68,9 @@ export function MultiSignerProvider({ children }: { children: ReactNode }) {
         prev.name !== value.name ||
         prev.isConnected !== value.isConnected ||
         prev.storeName !== value.storeName ||
-        prev.accountConfig !== value.accountConfig
+        prev.accountConfig !== value.accountConfig ||
+        !prev.getKeyCb !== !value.getKeyCb ||
+        !prev.insertKeyCb !== !value.insertKeyCb
       ) {
         updateSnapshot();
       }
@@ -125,6 +127,34 @@ export function MultiSignerProvider({ children }: { children: ReactNode }) {
     return signer.disconnect();
   }, [activeSignerName]);
 
+  // The keystore callbacks are optional, so they are forwarded only when the
+  // active signer provides them: MidenProvider's client falls back to its
+  // IndexedDB keystore for a callback that is absent.
+  const stableGetKeyCb = useCallback(
+    async (pubKey: Uint8Array) => {
+      const name = activeSignerName;
+      if (!name) throw new Error("No active signer (signer was disconnected)");
+      const getKeyCb = signersRef.current.get(name)?.getKeyCb;
+      if (!getKeyCb) throw new Error(`Signer "${name}" has no getKeyCb`);
+      return getKeyCb(pubKey);
+    },
+    [activeSignerName]
+  );
+
+  const stableInsertKeyCb = useCallback(
+    (pubKey: Uint8Array, secretKey: Uint8Array) => {
+      const name = activeSignerName;
+      if (!name) throw new Error("No active signer (signer was disconnected)");
+      const insertKeyCb = signersRef.current.get(name)?.insertKeyCb;
+      if (!insertKeyCb) throw new Error(`Signer "${name}" has no insertKeyCb`);
+      return insertKeyCb(pubKey, secretKey);
+    },
+    [activeSignerName]
+  );
+
+  const hasGetKeyCb = activeSigner?.getKeyCb !== undefined;
+  const hasInsertKeyCb = activeSigner?.insertKeyCb !== undefined;
+
   // Forwarded value for MidenProvider's SignerContext
   // Keyed on activeSignerName + isConnected + storeName to minimize reference changes
   const forwardedValue = useMemo<SignerContextValue | null>(() => {
@@ -137,6 +167,8 @@ export function MultiSignerProvider({ children }: { children: ReactNode }) {
       signCb: stableSignCb,
       connect: stableConnect,
       disconnect: stableDisconnect,
+      ...(hasGetKeyCb ? { getKeyCb: stableGetKeyCb } : {}),
+      ...(hasInsertKeyCb ? { insertKeyCb: stableInsertKeyCb } : {}),
     };
   }, [
     activeSigner?.name,
@@ -146,6 +178,10 @@ export function MultiSignerProvider({ children }: { children: ReactNode }) {
     stableSignCb,
     stableConnect,
     stableDisconnect,
+    hasGetKeyCb,
+    hasInsertKeyCb,
+    stableGetKeyCb,
+    stableInsertKeyCb,
   ]);
 
   // Helper to update both state and ref in sync
