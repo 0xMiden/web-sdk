@@ -64,6 +64,36 @@ export async function getInputNotes(dbId: string, states: Uint8Array) {
   }
 }
 
+export async function getInputNotesPage(
+  dbId: string,
+  after: string | undefined,
+  limit: number
+) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
+    throw new RangeError(
+      "Input note page limit must be an integer from 1 to 256"
+    );
+  }
+  const db = getDatabase(dbId);
+  const { notes, scripts } = await db.dexie.transaction(
+    "r",
+    [db.inputNotes, db.notesScripts],
+    async () => {
+      const query =
+        after === undefined
+          ? db.inputNotes.orderBy("detailsCommitment")
+          : db.inputNotes.where("detailsCommitment").above(after);
+      const notes = await query.limit(limit).toArray();
+      const scripts = await getNoteScripts(
+        dbId,
+        notes.map((note) => note.scriptRoot)
+      );
+      return { notes, scripts };
+    }
+  );
+  return processInputNotes(notes, scripts);
+}
+
 export async function getInputNotesFromIds(dbId: string, noteIds: string[]) {
   try {
     const db = getDatabase(dbId);
@@ -349,6 +379,59 @@ export async function upsertInputNote(
   };
   if (tx) return doWork(tx);
   return db.dexie.transaction("rw", db.inputNotes, db.notesScripts, doWork);
+}
+
+export interface SerializedInputNoteData {
+  detailsCommitment: string;
+  noteId?: string;
+  noteAssets: Uint8Array;
+  attachments: Uint8Array;
+  serialNumber: Uint8Array;
+  inputs: Uint8Array;
+  noteScriptRoot: string;
+  noteScript: Uint8Array;
+  nullifier?: string;
+  createdAt: string;
+  stateDiscriminant: number;
+  state: Uint8Array;
+  consumedBlockHeight?: number;
+  consumedTxOrder?: number;
+  consumerAccountId?: string;
+}
+
+export async function upsertInputNotes(
+  dbId: string,
+  notes: SerializedInputNoteData[]
+) {
+  const db = getDatabase(dbId);
+  await db.dexie.transaction(
+    "rw",
+    db.inputNotes,
+    db.notesScripts,
+    async (tx) => {
+      for (const note of notes) {
+        await upsertInputNote(
+          dbId,
+          note.detailsCommitment,
+          note.noteId,
+          note.noteAssets,
+          note.attachments,
+          note.serialNumber,
+          note.inputs,
+          note.noteScriptRoot,
+          note.noteScript,
+          note.nullifier,
+          note.createdAt,
+          note.stateDiscriminant,
+          note.state,
+          note.consumedBlockHeight,
+          note.consumedTxOrder,
+          note.consumerAccountId,
+          tx
+        );
+      }
+    }
+  );
 }
 
 const INPUT_NOTE_CONSUMPTION_INDEX =

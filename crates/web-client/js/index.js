@@ -195,6 +195,7 @@ const LOCAL_READ_METHODS = new Set([
   "getAccounts",
   "getInputNote",
   "getInputNotes",
+  "getInputNotesPage",
   "getOutputNote",
   "getOutputNotes",
   "getPswapLineage",
@@ -231,6 +232,33 @@ const MOCK_STORE_NAME = "mock_client_db";
 // warnings for those two.
 void WRITE_METHODS;
 void READ_METHODS;
+
+function clientStorageOptions(options) {
+  const indexedDb = options?.indexedDb;
+  if (indexedDb === undefined) return undefined;
+  if (!indexedDb || typeof indexedDb !== "object" || Array.isArray(indexedDb)) {
+    throw new TypeError("indexedDb must be an options object");
+  }
+  const { durability, onFailure } = indexedDb;
+  if (
+    durability !== undefined &&
+    !["default", "strict", "relaxed"].includes(durability)
+  ) {
+    throw new TypeError("indexedDb.durability is invalid");
+  }
+  if (onFailure !== undefined && typeof onFailure !== "function") {
+    throw new TypeError("indexedDb.onFailure must be a function");
+  }
+  return { durability, onFailure };
+}
+
+const storageErrorKinds = new Map([
+  ["QuotaExceededError", "quota"],
+  ["UnknownError", "io"],
+  ["SecurityError", "unavailable"],
+  ["InvalidStateError", "unavailable"],
+  ["MissingAPIError", "unavailable"],
+]);
 
 function wrapObservedCall(fn, opName, observeSensitive, gate) {
   // Opt-in twice over: with no op name or nobody listening, `fn` runs
@@ -667,6 +695,7 @@ class WebClient {
     this._noteTransportMaxRetries = noteTransportMaxRetries;
     this._noteTransportRetryIntervalMs = noteTransportRetryIntervalMs;
     this._callbackTimeoutMs = validateCallbackTimeoutMs(callbackTimeoutMs);
+    this._storageOptions = clientStorageOptions(observability);
     this.useWorker = useWorker !== false;
 
     // Check if Web Workers are available AND the caller didn't opt out via
@@ -740,6 +769,25 @@ class WebClient {
         // Worker ready.
         if (data.ready) {
           this.readyResolver();
+          return;
+        }
+
+        if (data.action === WorkerAction.INDEXED_DB_FAILURE) {
+          const callback = this._storageOptions?.onFailure;
+          const { phase, kind, errorName } = data.failure ?? {};
+          if (
+            callback &&
+            !this._terminated &&
+            ["open", "read", "write", "commit"].includes(phase) &&
+            storageErrorKinds.has(errorName) &&
+            storageErrorKinds.get(errorName) === kind
+          ) {
+            try {
+              await callback({ phase, kind, errorName });
+            } catch {
+              // Feedback cannot change the worker's original result.
+            }
+          }
           return;
         }
 
@@ -1177,6 +1225,17 @@ class WebClient {
     if (WebClient._shouldUseClassicWorker()) {
       wasmUrl = await resolveWasmUrl();
     }
+    const indexedDb = this._storageOptions;
+    const storageArgs = indexedDb
+      ? [
+          {
+            indexedDb: {
+              durability: indexedDb.durability,
+              notify: Boolean(indexedDb.onFailure),
+            },
+          },
+        ]
+      : [];
     this.worker.postMessage({
       action: WorkerAction.INIT,
       args: [
@@ -1194,6 +1253,7 @@ class WebClient {
         this._noteTransportRetryIntervalMs,
         this._callbackTimeoutMs,
         wasmUrl,
+        ...storageArgs,
       ],
     });
   }
@@ -1299,7 +1359,8 @@ class WebClient {
         network,
         feeFaucetId,
         noteTransportMaxRetries,
-        noteTransportRetryIntervalMs
+        noteTransportRetryIntervalMs,
+        ...(instance._storageOptions ? [instance._storageOptions] : [])
       );
 
       // Wait for the worker to be ready
@@ -1399,7 +1460,8 @@ class WebClient {
         insertKeyCb,
         signCb,
         noteTransportMaxRetries,
-        noteTransportRetryIntervalMs
+        noteTransportRetryIntervalMs,
+        ...(instance._storageOptions ? [instance._storageOptions] : [])
       );
 
       await instance.ready;

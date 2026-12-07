@@ -695,6 +695,10 @@ const { noteId, transactionId, balance } =
 const receipt = await client.accounts.requestFundingNote(wallet);
 ```
 
+The request-only receipt reports a mint `transactionId` of `null` on faucets
+that omit it. `fundAccount` verifies the committed payment note contains the
+chain's fee asset before consuming it and returns the consumption transaction ID.
+
 Defaults use `https://faucet-api.testnet.miden.io` /
 `https://faucet-api.devnet.miden.io` from the RPC endpoint. Other networks need
 `faucetUrl`. The mint request is never retried: after a failure that retains a
@@ -781,6 +785,22 @@ for (const record of all) {
   }
 }
 ```
+
+### Browser Storage and Note Recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ### Decode Standard Notes
 

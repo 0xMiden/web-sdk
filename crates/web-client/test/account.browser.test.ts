@@ -1,5 +1,5 @@
 // Browser-only tests preserved from `next`.
-import test from "./playwright.global.setup";
+import test, { getFeeFaucetId } from "./playwright.global.setup";
 import { expect } from "@playwright/test";
 import {
   StorageMode,
@@ -12,19 +12,27 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
   test("returns vault details based on known_vault_commitment parameter", async ({
     page,
   }) => {
-    // Create public wallet and faucet, then fund the wallet so it has assets on-chain
-    const walletResult = await createNewWallet(page, {
-      storageMode: StorageMode.PUBLIC,
-      authSchemeId: 2,
-    });
-    const faucetResult = await createNewFaucet(page, StorageMode.PUBLIC);
-    await fundAccountFromFaucet(page, walletResult.id, faucetResult.id);
+    let walletId = process.env.TEST_MIDEN_GENESIS_FUNDING_ACCOUNT_ID;
+    let faucetId = getFeeFaucetId();
+    const useGenesis = walletId !== undefined && faucetId !== undefined;
+    // The local funding account is unchanged at the tip in this browser suite.
+    const expectedAmount = useGenesis ? 100_000_000_000 : 1000;
+    if (!useGenesis) {
+      const wallet = await createNewWallet(page, {
+        storageMode: StorageMode.PUBLIC,
+        authSchemeId: 2,
+      });
+      const faucet = await createNewFaucet(page, StorageMode.PUBLIC);
+      walletId = wallet.id;
+      faucetId = faucet.id;
+      await fundAccountFromFaucet(page, walletId, faucetId);
+    }
 
     const proofResults = await page.evaluate(
       async ({ walletId, faucetId }) => {
         const endpoint = new window.Endpoint(window.rpcUrl);
         const rpcClient = new window.RpcClient(endpoint);
-        const accountId = window.AccountId.fromHex(walletId);
+        const accountId = window.AccountId.fromHex(walletId!);
 
         const emptyWord = new window.Word(new BigUint64Array([0n, 0n, 0n, 0n]));
 
@@ -63,13 +71,13 @@ test.describe("getAccountProof vault commitment (browser-only)", () => {
           numVaultAssetsQuery3: proof3.vaultFungibleAssets()?.length ?? null,
         };
       },
-      { walletId: walletResult.id, faucetId: faucetResult.id }
+      { walletId, faucetId }
     );
 
     // EMPTY_WORD: always fetches vault data with correct content (fee asset may also be present)
     expect(proofResults.numVaultAssetsQuery1).toBeGreaterThanOrEqual(1);
-    expect(proofResults.vaultAssetFaucetId).toBe(faucetResult.id);
-    expect(proofResults.vaultAssetAmount).toBe(1000);
+    expect(proofResults.vaultAssetFaucetId).toBe(faucetId);
+    expect(proofResults.vaultAssetAmount).toBe(expectedAmount);
     // Actual vault commitment — matches, node skips vault data
     expect(proofResults.numVaultAssetsQuery2).toBe(0);
     // undefined — vault data not requested

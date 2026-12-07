@@ -25,7 +25,7 @@ use miden_client_proto::{
 use serde::Serialize;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use super::js_bindings::{idxdb_upsert_input_note, idxdb_upsert_note_script};
+use super::js_bindings::idxdb_upsert_note_script;
 use super::{InputNoteIdxdbObject, OutputNoteIdxdbObject};
 use crate::note::models::NoteScriptIdxdbObject;
 use crate::promise::await_js_value;
@@ -146,32 +146,6 @@ pub(crate) fn serialize_input_note(note: &InputNoteRecord) -> SerializedInputNot
         consumed_tx_order,
         consumer_account_id,
     }
-}
-
-pub async fn upsert_input_note_tx(db_id: &str, note: &InputNoteRecord) -> Result<(), StoreError> {
-    let serialized_data = serialize_input_note(note);
-
-    let promise = idxdb_upsert_input_note(
-        db_id,
-        serialized_data.details_commitment,
-        serialized_data.note_id,
-        serialized_data.note_assets,
-        serialized_data.attachments,
-        serialized_data.serial_number,
-        serialized_data.inputs,
-        serialized_data.note_script_root,
-        serialized_data.note_script,
-        serialized_data.nullifier,
-        serialized_data.created_at,
-        serialized_data.state_discriminant,
-        serialized_data.state,
-        serialized_data.consumed_block_height,
-        serialized_data.consumed_tx_order,
-        serialized_data.consumer_account_id,
-    );
-    await_js_value(promise, "failed to upsert input note").await?;
-
-    Ok(())
 }
 
 pub async fn upsert_note_script_tx(
