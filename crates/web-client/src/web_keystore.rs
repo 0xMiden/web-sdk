@@ -153,12 +153,16 @@ impl<R: Rng> WebKeyStore<R> {
             )),
         };
 
-        // The external store may have saved the key before its response failed.
-        if !matches().await?
-            && let Err(err) = self.add_key_without_account(key).await
-            && !matches().await?
-        {
-            return Err(err);
+        if !matches().await? {
+            if self.callbacks.insert_key.is_none() {
+                return Err(Self::missing_insert_key_error());
+            }
+            // The external store may have saved the key before its response failed.
+            if let Err(err) = self.add_key_without_account(key).await
+                && !matches().await?
+            {
+                return Err(err);
+            }
         }
         self.store_key_mapping(account_id, commitment).await
     }
@@ -184,11 +188,21 @@ impl<R: Rng> WebKeyStore<R> {
     /// Adds a secret key to the keystore without updating account mappings.
     ///
     /// This is an internal method. Use [`Keystore::add_key`] instead.
+    fn missing_insert_key_error() -> KeyStoreError {
+        KeyStoreError::StorageError(
+            "External keystore cannot store secret keys without an insertKey callback".to_string(),
+        )
+    }
+
     async fn add_key_without_account(&self, key: &AuthSecretKey) -> Result<(), KeyStoreError> {
         if let Some(insert_key_cb) = &self.callbacks.as_ref().insert_key {
             let sk = WebAuthSecretKey::from(key.clone());
             insert_key_cb.insert_key(&sk).await?;
             return Ok(());
+        }
+
+        if self.callbacks.get_key.is_some() {
+            return Err(Self::missing_insert_key_error());
         }
 
         let pub_key_commitment = NativeWord::from(key.public_key().to_commitment()).to_hex();
