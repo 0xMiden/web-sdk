@@ -353,6 +353,90 @@ test("account file import writes the local secret when an insert-only keystore l
   expect(result.keyCount).toBe(1);
 });
 
+test("public seed import writes keys before RPC lookup and reuses saved keys on retry", async ({
+  run,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === "nodejs" || !isLocalhost(),
+    "requires browser keystore callbacks and a local test node"
+  );
+
+  const result = await run(async ({ sdk }) => {
+    const seed = new Uint8Array(32);
+    crypto.getRandomValues(seed);
+    const keys = new Map<string, Uint8Array>();
+    let storageAvailable = false;
+    let writes = 0;
+
+    const restored = await sdk.WasmWebClient.createClientWithExternalKeystore(
+      window.rpcUrl,
+      undefined,
+      undefined,
+      `${window.storeName}-seed-import-order`,
+      async (commitment) => keys.get(commitment.toString()),
+      async (commitment, key) => {
+        if (!storageAvailable) throw new Error("key storage unavailable");
+        const id = commitment.toString();
+        if (keys.has(id)) throw new Error("key already stored");
+        writes++;
+        keys.set(id, key);
+      },
+      undefined,
+      undefined,
+      false,
+      undefined,
+      window.feeFaucetId
+    );
+
+    const readImportError = () =>
+      restored
+        .importPublicAccountFromSeed(seed, sdk.AuthScheme.AuthRpoFalcon512)
+        .then(
+          () => null,
+          (error) => (error instanceof Error ? error.message : String(error))
+        );
+
+    try {
+      const storageError = await readImportError();
+      const writesAfterStorageFailure = writes;
+      const keysAfterStorageFailure = keys.size;
+
+      storageAvailable = true;
+      const rpcError = await readImportError();
+      const writesAfterFirstRpcFailure = writes;
+      const keysAfterFirstRpcFailure = keys.size;
+
+      const retryRpcError = await readImportError();
+      const writesAfterRetry = writes;
+
+      const accounts = await restored.getAccounts();
+      return {
+        storageError,
+        writesAfterStorageFailure,
+        keysAfterStorageFailure,
+        rpcError,
+        writesAfterFirstRpcFailure,
+        keysAfterFirstRpcFailure,
+        retryRpcError,
+        writesAfterRetry,
+        trackedAccounts: accounts.length,
+      };
+    } finally {
+      restored.terminate();
+    }
+  });
+
+  expect(result.storageError).toContain("key storage unavailable");
+  expect(result.writesAfterStorageFailure).toBe(0);
+  expect(result.keysAfterStorageFailure).toBe(0);
+  expect(result.rpcError).toContain("failed to import public account");
+  expect(result.writesAfterFirstRpcFailure).toBe(1);
+  expect(result.keysAfterFirstRpcFailure).toBe(1);
+  expect(result.retryRpcError).toContain("failed to import public account");
+  expect(result.writesAfterRetry).toBe(1);
+  expect(result.trackedAccounts).toBe(0);
+});
+
 test.describe("import from seed", () => {
   test("should import same public account from seed", async ({ run }) => {
     test.slow();
@@ -462,34 +546,58 @@ test.describe("import from seed", () => {
       if (!integration2) return { skip: true };
       const { client: freshClient } = integration2;
 
-      await freshClient.syncState();
-      const restoredAccount = await freshClient.importPublicAccountFromSeed(
-        walletSeed,
-        sdk.AuthScheme.AuthRpoFalcon512
-      );
+      try {
+        await freshClient.syncState();
+        const restoredAccount = await freshClient.importPublicAccountFromSeed(
+          walletSeed,
+          sdk.AuthScheme.AuthRpoFalcon512
+        );
 
-      const restoredAccountId = restoredAccount.id().toString();
+        const restoredAccountId = restoredAccount.id().toString();
 
-      const restoredAccountObj = await freshClient.getAccount(
-        sdk.AccountId.fromHex(restoredAccountId)
-      );
-      const restoredAccountCommitment = restoredAccountObj
-        .to_commitment()
-        .toHex();
+        const restoredAccountObj = await freshClient.getAccount(
+          sdk.AccountId.fromHex(restoredAccountId)
+        );
+        const restoredAccountCommitment = restoredAccountObj
+          .to_commitment()
+          .toHex();
 
-      const restoredBalance = restoredAccountObj
-        .vault()
-        .getBalance(sdk.AccountId.fromHex(faucetId.toString()));
+        const restoredBalance = restoredAccountObj
+          .vault()
+          .getBalance(sdk.AccountId.fromHex(faucetId.toString()));
 
-      return {
-        skip: false,
-        initialWalletIdStr: initialWalletId.toString(),
-        restoredAccountId,
-        initialBalance,
-        restoredBalance: restoredBalance.toString(),
-        initialCommitment,
-        restoredAccountCommitment,
-      };
+        const restoredKeyCount = Number(
+          (
+            await freshClient.exportAccountFile(
+              sdk.AccountId.fromHex(restoredAccountId)
+            )
+          ).authSecretKeyCount()
+        );
+        const duplicateError = await freshClient
+          .importPublicAccountFromSeed(
+            walletSeed,
+            sdk.AuthScheme.AuthRpoFalcon512
+          )
+          .then(
+            () => null,
+            (error) => (error instanceof Error ? error.message : String(error))
+          );
+
+        return {
+          skip: false,
+          initialWalletIdStr: initialWalletId.toString(),
+          restoredAccountId,
+          initialBalance,
+          restoredBalance: restoredBalance.toString(),
+          initialCommitment,
+          restoredAccountCommitment,
+          restoredKeyCount,
+          duplicateError,
+        };
+      } finally {
+        freshClient.terminate?.();
+        intClient.terminate?.();
+      }
     });
     if (result.skip) {
       test.skip(true, "requires running node");
@@ -498,18 +606,19 @@ test.describe("import from seed", () => {
     expect(result.restoredAccountId).toEqual(result.initialWalletIdStr);
     expect(result.restoredBalance).toEqual(result.initialBalance);
     expect(result.restoredAccountCommitment).toEqual(result.initialCommitment);
+    expect(result.restoredKeyCount).toBe(1);
+    expect(result.duplicateError).toContain("already being tracked");
   });
 
   test("raw client resolves friendly AuthScheme strings", async ({
     run,
   }, testInfo) => {
     // Covers the napi client wrapper; js/__tests__/client.test.js covers the
-    // browser one. The import below runs on the client that created the
-    // account, because the napi mock RPC serves no other client's accounts and
-    // the IndexedDB store rejects re-importing an account it already tracks.
+    // browser one. Serialize the mock chain into a fresh mock client so the
+    // seed import runs on a store that does not already track the account.
     test.skip(testInfo.project.name !== "nodejs", "napi client wrapper only");
     test.slow();
-    const result = await run(async ({ client, sdk }) => {
+    const result = await run(async ({ client, sdk, helpers }) => {
       await client.syncState();
 
       const ecdsaWallet = await client.newWallet(
@@ -559,18 +668,43 @@ test.describe("import from seed", () => {
       await client.proveBlock();
       await client.syncState();
 
-      const imported = await client.importPublicAccountFromSeed(
+      const alreadyTrackedError = await client
+        .importPublicAccountFromSeed(walletSeed, "falcon")
+        .then(
+          () => null,
+          (error) => (error instanceof Error ? error.message : String(error))
+        );
+
+      const serializedChain = Array.from(await client.serializeMockChain());
+      const freshClient = await helpers.createFreshMockClient(serializedChain);
+      const imported = await freshClient.importPublicAccountFromSeed(
         walletSeed,
         "falcon"
       );
+      const importedKeyCount = Number(
+        (await freshClient.exportAccountFile(wallet.id())).authSecretKeyCount()
+      );
+      const duplicateError = await freshClient
+        .importPublicAccountFromSeed(walletSeed, "falcon")
+        .then(
+          () => null,
+          (error) => (error instanceof Error ? error.message : String(error))
+        );
+
       return {
         ecdsaWalletId: ecdsaWallet.id().toString(),
         walletId: wallet.id().toString(),
         importedId: imported.id().toString(),
+        importedKeyCount,
+        alreadyTrackedError,
+        duplicateError,
       };
     });
     expect(result.ecdsaWalletId).toBeTruthy();
     expect(result.importedId).toEqual(result.walletId);
+    expect(result.importedKeyCount).toBe(1);
+    expect(result.alreadyTrackedError).toContain("already being tracked");
+    expect(result.duplicateError).toContain("already being tracked");
   });
 });
 

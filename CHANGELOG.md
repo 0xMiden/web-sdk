@@ -11,7 +11,7 @@
 
 ### Fixes
 
-* [FIX][web] Account file imports save their keys before tracking the account. Retrying after a key write fails reuses keys already saved for the account ([#650](https://github.com/0xMiden/web-sdk/issues/650)).
+* [FIX][web] Account file and public-seed imports save their keys before tracking the account, verify or reuse keys already saved on retry, and reject already-tracked accounts ([#650](https://github.com/0xMiden/web-sdk/issues/650)).
 * [FIX][web] Roll back the entire IndexedDB input-note batch if any note or script write fails ([#104](https://github.com/0xMiden/web-sdk/issues/104)).
 * [FIX][vite] `@miden-sdk/vite-plugin` declares support for Vite 7 and 8, so strict peer installs work on both majors ([#674](https://github.com/0xMiden/web-sdk/pull/674)).
 * [FIX][web] `accounts.requestFundingNote` and `accounts.fundAccount` support Faucet 0.17 on Testnet and Devnet. A request receipt has `transactionId: null` when the faucet omits the mint transaction ID. `fundAccount` checks for the chain's fee asset in the committed payment note before consuming it and returns the consumption transaction ID ([#672](https://github.com/0xMiden/web-sdk/issues/672), [#673](https://github.com/0xMiden/web-sdk/pull/673)).

@@ -135,14 +135,11 @@ impl<R: Rng> WebKeyStore<R> {
         key: &AuthSecretKey,
         account_id: AccountId,
     ) -> Result<(), KeyStoreError> {
-        let commitment = key.public_key().to_commitment();
         let Some(get_key) = &self.callbacks.get_key else {
-            if self.get_account_key_commitments(&account_id).await?.contains(&commitment) {
-                return Ok(());
-            }
             return self.add_key(key, account_id).await;
         };
 
+        let commitment = key.public_key().to_commitment();
         let matches = async || match get_key.get_secret_key(commitment).await? {
             None => Ok(false),
             Some(stored)
