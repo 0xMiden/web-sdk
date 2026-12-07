@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NotesResource } from "../../resources/notes.js";
 
 const P2ID_ROOT = "0xp2id";
@@ -363,6 +363,77 @@ describe("NotesResource", () => {
       const resource = makeResource();
       const result = await resource.listAvailable({ account: ACC });
       expect(result).toEqual([]);
+    });
+  });
+
+  describe("waitFor", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      client.sync = vi.fn().mockResolvedValue(undefined);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("polls until minCount and returns all available payments with progress counts", async () => {
+      const first = consumableNote("first");
+      const order = consumableNote("order", null, PSWAP_ROOT);
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([first, order])
+        .mockResolvedValue([
+          first,
+          order,
+          consumableNote("second", null, P2IDE_ROOT),
+          consumableNote("third"),
+        ]);
+      const resource = makeResource();
+      const onProgress = vi.fn();
+      const onSettled = vi.fn();
+
+      expect(resource.waitFor).toBeTypeOf("function");
+      const wait = resource.waitFor({
+        account: ACC,
+        minCount: 2,
+        interval: 100,
+        onProgress,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(99);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(onProgress.mock.calls).toEqual([[1]]);
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.sync).toHaveBeenCalledTimes(2);
+      expect(inner.getConsumableNotes).toHaveBeenCalledTimes(2);
+      expect(onProgress.mock.calls).toEqual([[1], [3]]);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["first", "second", "third"]);
+    });
+
+    it("times out before a longer polling interval without polling again", async () => {
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const resource = makeResource();
+      const onSettled = vi.fn();
+
+      expect(resource.waitFor).toBeTypeOf("function");
+      const wait = resource.waitFor({
+        account: ACC,
+        timeout: 50,
+        interval: 5000,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(49);
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      await expect(wait).rejects.toThrow(/timed out/i);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
     });
   });
 
