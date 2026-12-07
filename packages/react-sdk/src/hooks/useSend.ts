@@ -62,7 +62,7 @@ export interface UseSendResult {
  *         assetId,
  *         amount: 100n,
  *       });
- *       console.log('Transaction ID:', result.transactionId);
+ *       console.log('Transaction ID:', result.txId);
  *     } catch (err) {
  *       console.error('Send failed:', err);
  *     }
