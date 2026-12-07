@@ -436,6 +436,24 @@ export function isQueryLimit(limit) {
 }
 
 /**
+ * Sleeps one polling interval, cut short at a finite `timeout` measured from
+ * `start`, so a polling loop gives up at its deadline rather than up to one
+ * interval after it. `timeout: 0` (poll indefinitely) sleeps the full interval.
+ *
+ * @param {number} start - `Date.now()` when polling began.
+ * @param {number} timeout - The polling timeout in ms, or 0 for none.
+ * @param {number} interval - The polling interval in ms.
+ * @returns {Promise<void>}
+ */
+export function waitBeforeNextPoll(start, timeout, interval) {
+  const sleepMs =
+    timeout > 0
+      ? Math.max(0, Math.min(interval, timeout - (Date.now() - start)))
+      : interval;
+  return new Promise((resolve) => setTimeout(resolve, sleepMs));
+}
+
+/**
  * Validates the note transport send-retry options before any worker or WASM
  * call sees them. Validation lives here because wasm-bindgen converts a JS
  * number to `u32` with `>>> 0` (so `-1` silently becomes `4294967295`), while

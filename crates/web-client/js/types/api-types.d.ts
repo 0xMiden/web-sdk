@@ -1313,6 +1313,19 @@ export type TransactionQuery =
 // Note types
 // ════════════════════════════════════════════════════════════════
 
+export interface WaitForNotesOptions {
+  /** Account to check for available payments. */
+  account: AccountRef;
+  /** Minimum available payments to wait for. A positive integer (default: 1). */
+  minCount?: number;
+  /** Polling timeout in ms. A non-negative integer (default: 60_000). Use 0 to disable the timeout. */
+  timeout?: number;
+  /** Time between checks in ms. An integer from 1 to 2_147_483_647 (default: 5_000). */
+  interval?: number;
+  /** Called after each query with the current available payment count. */
+  onProgress?: (availableCount: number) => void;
+}
+
 /** Discriminated union for note queries. */
 export type NoteQuery =
   | {
@@ -2144,6 +2157,15 @@ export interface NotesResource {
    * @param options - Options containing the account to check availability for.
    */
   listAvailable(options: { account: AccountRef }): Promise<InputNoteRecord[]>;
+
+  /**
+   * Runs {@link MidenClient.sync} before each {@link NotesResource.listAvailable}
+   * check. Returns every currently consumable P2ID and P2IDE payment once
+   * `minCount` is reached, including any payments that were already available.
+   * Sync, query, and termination errors reject the wait. A pending sync or
+   * query can finish before the timeout is observed.
+   */
+  waitFor(options: WaitForNotesOptions): Promise<InputNoteRecord[]>;
 
   /**
    * List notes consumable by an account, including block-locked ones and

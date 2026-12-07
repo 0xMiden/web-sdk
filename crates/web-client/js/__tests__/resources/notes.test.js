@@ -435,6 +435,104 @@ describe("NotesResource", () => {
       expect(client.sync).toHaveBeenCalledOnce();
       expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
     });
+
+    it("uses the default count and interval and preserves an AccountId across polls", async () => {
+      const account = { toString: () => ACC };
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([consumableNote("payment")]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({ account });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["payment"]);
+      const [firstCall, secondCall] = inner.getConsumableNotes.mock.calls;
+      expect(firstCall[0]).not.toBe(account);
+      expect(secondCall[0]).not.toBe(firstCall[0]);
+    });
+
+    it("uses a 60-second timeout by default", async () => {
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({ account: ACC, interval: 70_000 });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(onSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      await expect(wait).rejects.toThrow(/timed out/i);
+    });
+
+    it("keeps polling beyond the default deadline when timeout is zero", async () => {
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([consumableNote("payment")]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({
+        account: ACC,
+        timeout: 0,
+        interval: 70_000,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(69_999);
+      expect(onSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["payment"]);
+    });
+
+    it.each([
+      ["minCount", 0],
+      ["minCount", 1.5],
+      ["timeout", -1],
+      ["timeout", Infinity],
+      ["interval", 0],
+      ["interval", 1.5],
+      ["interval", 2_147_483_648],
+    ])("rejects invalid %s (%s) before syncing", async (option, value) => {
+      await expect(
+        makeResource().waitFor({ account: ACC, [option]: value })
+      ).rejects.toThrow(RangeError);
+      expect(client.sync).not.toHaveBeenCalled();
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+    });
+
+    it("propagates termination before syncing", async () => {
+      const error = new Error("client terminated");
+      client.assertNotTerminated.mockImplementation(() => {
+        throw error;
+      });
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(client.sync).not.toHaveBeenCalled();
+    });
+
+    it("propagates a full sync failure without querying notes", async () => {
+      const error = new Error("sync failed");
+      client.sync.mockRejectedValue(error);
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+    });
+
+    it("propagates a note query failure", async () => {
+      const error = new Error("query failed");
+      inner.getConsumableNotes.mockRejectedValue(error);
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(client.sync).toHaveBeenCalledOnce();
+    });
   });
 
   describe("listConsumable", () => {

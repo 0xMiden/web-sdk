@@ -1848,15 +1848,19 @@ await client.transactions.consumeAll({
 
 ```typescript
 await client.sync();
-const before = (await client.notes.listAvailable({ account: wallet })).length;
-
-while (true) {
-  await new Promise((r) => setTimeout(r, 3000));
-  await client.sync();
-  const now = (await client.notes.listAvailable({ account: wallet })).length;
-  if (now > before) break;
-}
+const available = await client.notes.listAvailable({ account: wallet });
+const payments = await client.notes.waitFor({
+  account: wallet,
+  minCount: available.length + 1,
+});
 ```
+
+`waitFor` runs full sync before each check and returns every currently
+consumable P2ID or P2IDE payment. Existing payments count toward `minCount`
+(default 1), so use the last available count plus one when waiting for the
+total to increase. The default timeout is 60,000 ms and the interval is
+5,000 ms. Pass `timeout: 0` to keep waiting or `onProgress` to receive each
+count.
 
 ## Common Pitfalls
 
