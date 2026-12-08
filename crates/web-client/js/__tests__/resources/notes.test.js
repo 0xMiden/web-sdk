@@ -73,6 +73,14 @@ function makeInner() {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function makeClient() {
   return { assertNotTerminated: vi.fn() };
 }
@@ -522,15 +530,19 @@ describe("NotesResource", () => {
       inner.getConsumableNotes.mockResolvedValue([]);
       const midenClient = new MidenClient(inner, getWasm);
       const onRejected = vi.fn();
+      const onProgress = vi.fn();
       const wait = midenClient.notes.waitFor({
         account: ACC,
         timeout: 0,
         interval: 2_147_483_647,
+        onProgress,
       });
       void wait.catch(onRejected);
 
       await vi.advanceTimersByTimeAsync(0);
       expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(inner.syncState).toHaveBeenCalledOnce();
+      expect(onProgress).toHaveBeenCalledExactlyOnceWith(0);
       expect(vi.getTimerCount()).toBe(1);
 
       midenClient.terminate();
@@ -541,8 +553,64 @@ describe("NotesResource", () => {
         expect.objectContaining({ message: "Client terminated" })
       );
       expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_147_483_647);
+      expect(inner.syncState).toHaveBeenCalledOnce();
       expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(onProgress).toHaveBeenCalledExactlyOnceWith(0);
     });
+
+    it("waits for an in-flight sync to settle before rejecting on termination", async () => {
+      const sync = deferred();
+      inner.syncState = vi.fn().mockReturnValue(sync.promise);
+      const midenClient = new MidenClient(inner, getWasm);
+      const settled = vi.fn();
+      const wait = midenClient.notes.waitFor({ account: ACC });
+      void wait.then(settled, settled);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(inner.syncState).toHaveBeenCalledOnce();
+      midenClient.terminate();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).not.toHaveBeenCalled();
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+
+      sync.resolve();
+      await expect(wait).rejects.toThrow("Client terminated");
+    });
+
+    it.each([false, true])(
+      "lets the pending query settle on termination (has payment: %s)",
+      async (hasPayment) => {
+        const query = deferred();
+        inner.syncState = vi.fn().mockResolvedValue(undefined);
+        inner.getConsumableNotes.mockReturnValue(query.promise);
+        const midenClient = new MidenClient(inner, getWasm);
+        const settled = vi.fn();
+        const wait = midenClient.notes.waitFor({
+          account: ACC,
+          timeout: 0,
+          interval: 2_147_483_647,
+        });
+        void wait.then(settled, settled);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+        midenClient.terminate();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).not.toHaveBeenCalled();
+
+        query.resolve(hasPayment ? [consumableNote("payment")] : []);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).toHaveBeenCalledOnce();
+        if (hasPayment) {
+          expect(names(await wait)).toEqual(["payment"]);
+        } else {
+          await expect(wait).rejects.toThrow("Client terminated");
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        expect(inner.syncState).toHaveBeenCalledOnce();
+      }
+    );
 
     it("propagates a full sync failure without querying notes", async () => {
       const error = new Error("sync failed");
