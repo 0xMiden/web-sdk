@@ -52,6 +52,10 @@ fill, pass it by name to `transactions.consume({ account, notes })` or use
 consumable P2ID and P2IDE payments once the account reaches the requested count.
 Payments already available count toward the minimum.
 
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
 ```typescript
 const payments = await client.notes.waitFor({ account: wallet, minCount: 2 });
 ```

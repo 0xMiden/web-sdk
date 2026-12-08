@@ -2164,6 +2164,9 @@ export interface NotesResource {
    * `minCount` is reached, including any payments that were already available.
    * Sync, query, and termination errors reject the wait. A pending sync or
    * query can finish before the timeout is observed.
+   * `terminate()` rejects an idle wait with `Client terminated` and clears its
+   * timer. An in-flight sync or query still finishes, and a count that already
+   * meets `minCount` still resolves.
    */
   waitFor(options: WaitForNotesOptions): Promise<InputNoteRecord[]>;
 

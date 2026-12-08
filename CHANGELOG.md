@@ -4,7 +4,7 @@
 
 ### Enhancements
 
-* [FEATURE][web] Use `notes.waitFor({ account, minCount })` to sync and wait for currently consumable payments ([#735](https://github.com/0xMiden/web-sdk/pull/735)).
+* [FEATURE][web] Use `notes.waitFor({ account, minCount })` to sync and wait for currently consumable payments. Terminating the client clears idle waits ([#735](https://github.com/0xMiden/web-sdk/pull/735)).
 
 * [FEATURE][react] Set `MidenConfig.storeName` to open a named local store and keep a separate session account per workspace. Connected signers select their own stores ([#670](https://github.com/0xMiden/web-sdk/issues/670)).
 

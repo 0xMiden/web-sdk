@@ -82,7 +82,10 @@ function deferred() {
 }
 
 function makeClient() {
-  return { assertNotTerminated: vi.fn() };
+  return {
+    assertNotTerminated: vi.fn(),
+    _adoptIdleNoteWait: () => () => {},
+  };
 }
 
 describe("NotesResource", () => {

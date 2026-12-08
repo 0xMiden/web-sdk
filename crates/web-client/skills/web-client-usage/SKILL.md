@@ -1862,6 +1862,10 @@ total to increase. The default timeout is 60,000 ms and the interval is
 5,000 ms. Pass `timeout: 0` to keep waiting or `onProgress` to receive each
 count.
 
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
 ## Common Pitfalls
 
 1. **Forgetting to sync.** Notes won't appear, balances will be stale, foreign

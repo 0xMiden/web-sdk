@@ -79,6 +79,9 @@ export class NotesResource {
    * Resolves with all available P2ID and P2IDE records once `minCount` is met.
    * Existing payments count, and `onProgress` receives each check's count.
    * A sync or query already in flight can finish before a timeout is observed.
+   * `terminate()` rejects an idle wait with `Client terminated` and clears its
+   * timer. An in-flight sync or query still finishes, and a count that already
+   * meets `minCount` still resolves.
    *
    * @param {import("../types/api-types").WaitForNotesOptions} options
    * @returns {Promise<InputNoteRecord[]>}
@@ -125,7 +128,9 @@ export class NotesResource {
       onProgress?.(payments.length);
       if (payments.length >= minCount) return payments;
 
-      await waitBeforeNextPoll(start, timeout, interval);
+      await waitBeforeNextPoll(start, timeout, interval, (cancel) =>
+        this.#client._adoptIdleNoteWait(cancel)
+      );
     }
   }
 

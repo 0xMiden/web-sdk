@@ -443,14 +443,34 @@ export function isQueryLimit(limit) {
  * @param {number} start - `Date.now()` when polling began.
  * @param {number} timeout - The polling timeout in ms, or 0 for none.
  * @param {number} interval - The polling interval in ms.
+ * @param {(cancel: (error: Error) => void) => () => void} [arm] - Notes polling
+ * registers cancellation with the client. Without it the timer runs to expiry.
  * @returns {Promise<void>}
  */
-export function waitBeforeNextPoll(start, timeout, interval) {
+export function waitBeforeNextPoll(start, timeout, interval, arm) {
   const sleepMs =
     timeout > 0
       ? Math.max(0, Math.min(interval, timeout - (Date.now() - start)))
       : interval;
-  return new Promise((resolve) => setTimeout(resolve, sleepMs));
+  if (!arm) return new Promise((resolve) => setTimeout(resolve, sleepMs));
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let unregister = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unregister();
+      resolve();
+    }, sleepMs);
+    unregister = arm((error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unregister();
+      reject(error);
+    });
+  });
 }
 
 /**
