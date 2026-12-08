@@ -5,14 +5,14 @@ test("notes.waitFor finds a committed payment on the mock chain", async ({
   run,
 }) => {
   test.slow();
-  const result = await run(async ({ sdk, helpers }) => {
+  const result = await run(async ({ helpers }) => {
     const client = await helpers.createMidenMockClient({
       storeName: "notes_wait_for",
     });
     try {
       const wallet = await client.accounts.create();
       const faucet = await client.accounts.create({
-        type: sdk.FaucetType.FungibleFaucet,
+        type: "FungibleFaucet",
         symbol: "DAG",
         decimals: 8,
         maxSupply: 10_000_000n,
