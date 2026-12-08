@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MidenClient } from "../../client.js";
 import { NotesResource } from "../../resources/notes.js";
 
 const P2ID_ROOT = "0xp2id";
@@ -514,6 +515,33 @@ describe("NotesResource", () => {
         error
       );
       expect(client.sync).not.toHaveBeenCalled();
+    });
+
+    it("rejects and clears the polling timer when the client terminates", async () => {
+      inner.syncState = vi.fn().mockResolvedValue(undefined);
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const midenClient = new MidenClient(inner, getWasm);
+      const onRejected = vi.fn();
+      const wait = midenClient.notes.waitFor({
+        account: ACC,
+        timeout: 0,
+        interval: 2_147_483_647,
+      });
+      void wait.catch(onRejected);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(1);
+
+      midenClient.terminate();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(onRejected).toHaveBeenCalledOnce();
+      expect(onRejected).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "Client terminated" })
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
     });
 
     it("propagates a full sync failure without querying notes", async () => {
