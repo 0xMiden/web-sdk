@@ -46,6 +46,26 @@ To consume a note running another script, such as a PSWAP order you mean to
 fill, pass it by name to `transactions.consume({ account, notes })` or use
 `transactions.pswapConsume`.
 
+## Waiting for payments
+
+`notes.waitFor` runs full sync before each check and returns all currently
+consumable P2ID and P2IDE payments once the account reaches the requested count.
+Payments already available count toward the minimum.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
+```typescript
+const payments = await client.notes.waitFor({ account: wallet, minCount: 2 });
+```
+
+The defaults are one payment, a 60-second timeout, and a 5-second polling
+interval. Set `timeout: 0` to keep waiting or pass `onProgress` to receive the
+count after each check. Sync and query failures reject the wait. If a sync or
+query is already in flight when the timeout expires, it can finish before the
+wait observes the deadline.
+
 ## Querying notes by nullifier
 
 `notes.list` and `notes.listSent` take a `status`, `ids`, `scriptRoots` or

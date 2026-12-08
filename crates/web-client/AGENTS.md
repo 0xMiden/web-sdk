@@ -80,6 +80,15 @@ State is split across resources rather than living on the client:
 `syncChain`, `syncNoteTransport`, `getSyncHeight`, `waitForIdle` and
 `terminate`.
 
+Wait for the account to have at least one consumable P2ID or P2IDE payment
+with `client.notes.waitFor({ account: wallet })`. It runs full sync before
+each check and returns all qualifying payments, including existing ones. Set
+`minCount` to wait for a higher total or `onProgress` to receive each count.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
 `client.checkHealth()` resolves to `{ reachable: true, version, chainTip,
 genesisCommitment?, blockProducer? }` or `{ reachable: false, error }` and never
 rejects for a node problem, so do not wrap it in `try`.

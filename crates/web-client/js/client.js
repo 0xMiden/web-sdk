@@ -39,6 +39,7 @@ export class MidenClient {
   #healthRpc = null;
   #healthRpcUsers = 0;
   #healthMonitors = new Set();
+  #idleNoteWaits = new Set();
 
   constructor(inner, getWasm, defaultProver) {
     this.#inner = inner;
@@ -479,6 +480,9 @@ export class MidenClient {
   terminate() {
     this.#terminated = true;
     for (const stop of this.#healthMonitors) stop();
+    for (const cancel of [...this.#idleNoteWaits]) {
+      cancel(new Error("Client terminated"));
+    }
     this.#releaseHealthRpc();
     const defaultProver = this.#defaultProver;
     this.#defaultProver = null;
@@ -850,6 +854,19 @@ export class MidenClient {
   }
 
   // ── Internal ──
+
+  /** @internal Registers an idle note wait until it settles. */
+  _adoptIdleNoteWait(cancel) {
+    if (this.#terminated) {
+      cancel(new Error("Client terminated"));
+      return () => {};
+    }
+
+    this.#idleNoteWaits.add(cancel);
+    return () => {
+      this.#idleNoteWaits.delete(cancel);
+    };
+  }
 
   /** @internal Throws if the client has been terminated. */
   assertNotTerminated() {

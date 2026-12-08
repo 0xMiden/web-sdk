@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { MidenClient } from "../../client.js";
 import { NotesResource } from "../../resources/notes.js";
 
 const P2ID_ROOT = "0xp2id";
@@ -72,8 +73,19 @@ function makeInner() {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function makeClient() {
-  return { assertNotTerminated: vi.fn() };
+  return {
+    assertNotTerminated: vi.fn(),
+    _adoptIdleNoteWait: () => () => {},
+  };
 }
 
 describe("NotesResource", () => {
@@ -363,6 +375,262 @@ describe("NotesResource", () => {
       const resource = makeResource();
       const result = await resource.listAvailable({ account: ACC });
       expect(result).toEqual([]);
+    });
+  });
+
+  describe("waitFor", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      client.sync = vi.fn().mockResolvedValue(undefined);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("polls until minCount and returns all available payments with progress counts", async () => {
+      const first = consumableNote("first");
+      const order = consumableNote("order", null, PSWAP_ROOT);
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([first, order])
+        .mockResolvedValue([
+          first,
+          order,
+          consumableNote("second", null, P2IDE_ROOT),
+          consumableNote("third"),
+        ]);
+      const resource = makeResource();
+      const onProgress = vi.fn();
+      const onSettled = vi.fn();
+
+      expect(resource.waitFor).toBeTypeOf("function");
+      const wait = resource.waitFor({
+        account: ACC,
+        minCount: 2,
+        interval: 100,
+        onProgress,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(99);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(onProgress.mock.calls).toEqual([[1]]);
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.sync).toHaveBeenCalledTimes(2);
+      expect(inner.getConsumableNotes).toHaveBeenCalledTimes(2);
+      expect(onProgress.mock.calls).toEqual([[1], [3]]);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["first", "second", "third"]);
+    });
+
+    it("times out before a longer polling interval without polling again", async () => {
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const resource = makeResource();
+      const onSettled = vi.fn();
+
+      expect(resource.waitFor).toBeTypeOf("function");
+      const wait = resource.waitFor({
+        account: ACC,
+        timeout: 50,
+        interval: 5000,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(49);
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      await expect(wait).rejects.toThrow(/timed out/i);
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+    });
+
+    it("uses the default count and interval and preserves an AccountId across polls", async () => {
+      const account = { toString: () => ACC };
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([consumableNote("payment")]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({ account });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(client.sync).toHaveBeenCalledOnce();
+      expect(onSettled).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["payment"]);
+      const [firstCall, secondCall] = inner.getConsumableNotes.mock.calls;
+      expect(firstCall[0]).not.toBe(account);
+      expect(secondCall[0]).not.toBe(firstCall[0]);
+    });
+
+    it("uses a 60-second timeout by default", async () => {
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({ account: ACC, interval: 70_000 });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(onSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      await expect(wait).rejects.toThrow(/timed out/i);
+    });
+
+    it("keeps polling beyond the default deadline when timeout is zero", async () => {
+      inner.getConsumableNotes
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([consumableNote("payment")]);
+      const onSettled = vi.fn();
+      const wait = makeResource().waitFor({
+        account: ACC,
+        timeout: 0,
+        interval: 70_000,
+      });
+      wait.then(onSettled, onSettled);
+
+      await vi.advanceTimersByTimeAsync(69_999);
+      expect(onSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onSettled).toHaveBeenCalledOnce();
+      expect(names(await wait)).toEqual(["payment"]);
+    });
+
+    it.each([
+      ["minCount", 0],
+      ["minCount", 1.5],
+      ["timeout", -1],
+      ["timeout", Infinity],
+      ["interval", 0],
+      ["interval", 1.5],
+      ["interval", 2_147_483_648],
+    ])("rejects invalid %s (%s) before syncing", async (option, value) => {
+      await expect(
+        makeResource().waitFor({ account: ACC, [option]: value })
+      ).rejects.toThrow(RangeError);
+      expect(client.sync).not.toHaveBeenCalled();
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+    });
+
+    it("propagates termination before syncing", async () => {
+      const error = new Error("client terminated");
+      client.assertNotTerminated.mockImplementation(() => {
+        throw error;
+      });
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(client.sync).not.toHaveBeenCalled();
+    });
+
+    it("rejects and clears the polling timer when the client terminates", async () => {
+      inner.syncState = vi.fn().mockResolvedValue(undefined);
+      inner.getConsumableNotes.mockResolvedValue([]);
+      const midenClient = new MidenClient(inner, getWasm);
+      const onRejected = vi.fn();
+      const onProgress = vi.fn();
+      const wait = midenClient.notes.waitFor({
+        account: ACC,
+        timeout: 0,
+        interval: 2_147_483_647,
+        onProgress,
+      });
+      void wait.catch(onRejected);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(inner.syncState).toHaveBeenCalledOnce();
+      expect(onProgress).toHaveBeenCalledExactlyOnceWith(0);
+      expect(vi.getTimerCount()).toBe(1);
+
+      midenClient.terminate();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(onRejected).toHaveBeenCalledOnce();
+      expect(onRejected).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "Client terminated" })
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2_147_483_647);
+      expect(inner.syncState).toHaveBeenCalledOnce();
+      expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+      expect(onProgress).toHaveBeenCalledExactlyOnceWith(0);
+    });
+
+    it("waits for an in-flight sync to settle before rejecting on termination", async () => {
+      const sync = deferred();
+      inner.syncState = vi.fn().mockReturnValue(sync.promise);
+      const midenClient = new MidenClient(inner, getWasm);
+      const settled = vi.fn();
+      const wait = midenClient.notes.waitFor({ account: ACC });
+      void wait.then(settled, settled);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(inner.syncState).toHaveBeenCalledOnce();
+      midenClient.terminate();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).not.toHaveBeenCalled();
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+
+      sync.resolve();
+      await expect(wait).rejects.toThrow("Client terminated");
+    });
+
+    it.each([false, true])(
+      "lets the pending query settle on termination (has payment: %s)",
+      async (hasPayment) => {
+        const query = deferred();
+        inner.syncState = vi.fn().mockResolvedValue(undefined);
+        inner.getConsumableNotes.mockReturnValue(query.promise);
+        const midenClient = new MidenClient(inner, getWasm);
+        const settled = vi.fn();
+        const wait = midenClient.notes.waitFor({
+          account: ACC,
+          timeout: 0,
+          interval: 2_147_483_647,
+        });
+        void wait.then(settled, settled);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(inner.getConsumableNotes).toHaveBeenCalledOnce();
+        midenClient.terminate();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).not.toHaveBeenCalled();
+
+        query.resolve(hasPayment ? [consumableNote("payment")] : []);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).toHaveBeenCalledOnce();
+        if (hasPayment) {
+          expect(names(await wait)).toEqual(["payment"]);
+        } else {
+          await expect(wait).rejects.toThrow("Client terminated");
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        expect(inner.syncState).toHaveBeenCalledOnce();
+      }
+    );
+
+    it("propagates a full sync failure without querying notes", async () => {
+      const error = new Error("sync failed");
+      client.sync.mockRejectedValue(error);
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(inner.getConsumableNotes).not.toHaveBeenCalled();
+    });
+
+    it("propagates a note query failure", async () => {
+      const error = new Error("query failed");
+      inner.getConsumableNotes.mockRejectedValue(error);
+      await expect(makeResource().waitFor({ account: ACC })).rejects.toBe(
+        error
+      );
+      expect(client.sync).toHaveBeenCalledOnce();
     });
   });
 

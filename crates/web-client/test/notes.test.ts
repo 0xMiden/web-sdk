@@ -1,6 +1,52 @@
 // @ts-nocheck
 import { test, expect } from "./test-setup";
 
+test("notes.waitFor finds a committed payment on the mock chain", async ({
+  run,
+}) => {
+  test.slow();
+  const result = await run(async ({ helpers }) => {
+    const client = await helpers.createMidenMockClient({
+      storeName: "notes_wait_for",
+    });
+    try {
+      const wallet = await client.accounts.create();
+      const faucet = await client.accounts.create({
+        type: "FungibleFaucet",
+        symbol: "DAG",
+        decimals: 8,
+        maxSupply: 10_000_000n,
+      });
+      const { result: mint } = await client.transactions.mint({
+        account: faucet,
+        to: wallet,
+        amount: 1000n,
+        type: "public",
+      });
+      const [minted] = mint.executedTransaction().userOutputNotes();
+      const mintedId = minted.id().toString();
+      await client.proveBlock();
+
+      const progress = [];
+      const payments = await client.notes.waitFor({
+        account: wallet.id(),
+        onProgress: (count) => progress.push(count),
+      });
+      return {
+        progress,
+        paymentIds: payments.map((note) => note.id().toString()),
+        mintedId,
+      };
+    } finally {
+      client.terminate();
+    }
+  });
+
+  expect(result.mintedId).toBeTruthy();
+  expect(result.paymentIds).toEqual([result.mintedId]);
+  expect(result.progress).toEqual([1]);
+});
+
 test.describe("get_input_note", () => {
   test("retrieve input note that does not exist", async ({ run }) => {
     const result = await run(async ({ sdk, helpers }) => {

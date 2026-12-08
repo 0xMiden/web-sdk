@@ -6,6 +6,7 @@ import {
   resolveNoteType,
   resolveTransactionIdHex,
   toAmount,
+  waitBeforeNextPoll,
 } from "../utils.js";
 
 /** Preview operations that build their own request, and so cannot be anchored. */
@@ -138,24 +139,6 @@ function applyAfterSubmitError(applyError, txId, height) {
   wrapped.transactionId = txIdHex;
   wrapped.submissionHeight = height;
   return wrapped;
-}
-
-/**
- * Sleeps one polling interval, cut short at a finite `timeout` measured from
- * `start`, so a polling loop gives up at its deadline rather than up to one
- * interval after it. `timeout: 0` (poll indefinitely) sleeps the full interval.
- *
- * @param {number} start - `Date.now()` when polling began.
- * @param {number} timeout - The polling timeout in ms, or 0 for none.
- * @param {number} interval - The polling interval in ms.
- * @returns {Promise<void>}
- */
-function waitBeforeNextPoll(start, timeout, interval) {
-  const sleepMs =
-    timeout > 0
-      ? Math.max(0, Math.min(interval, timeout - (Date.now() - start)))
-      : interval;
-  return new Promise((resolve) => setTimeout(resolve, sleepMs));
 }
 
 export class TransactionsResource {

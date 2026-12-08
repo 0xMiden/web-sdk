@@ -749,6 +749,24 @@ const txId = await client.transactions.send({
 });
 ```
 
+### Wait for Payments
+
+`notes.waitFor` runs full sync before each check and returns all currently
+consumable P2ID and P2IDE payments once the account reaches the requested count.
+Payments already available count toward the minimum.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
+```typescript
+const payments = await client.notes.waitFor({ account: wallet, minCount: 2 });
+```
+
+The defaults are one payment, a 60-second timeout, and a 5-second polling
+interval. Set `timeout: 0` to keep waiting or pass `onProgress` to receive the
+count after each check.
+
 ### Consume Notes
 
 ```typescript
