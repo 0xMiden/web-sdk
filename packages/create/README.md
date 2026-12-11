@@ -30,7 +30,7 @@ That is all this command does.
 |---|---|
 | `AGENTS.md` | Adds a marker-delimited block pointing at the installed packages' guides. Existing content is preserved; re-running updates the block in place. |
 | `CLAUDE.md` | Created as `@AGENTS.md` so Claude Code picks up the same file. An existing `CLAUDE.md` is left alone if it already imports `AGENTS.md`. |
-| `package.json` | Adds `"prepare": "miden-skills sync \|\| true"`, chained onto any existing `prepare`. |
+| `package.json` | Adds `"prepare": "miden-skills sync \|\| exit 0"`, chained onto any existing `prepare`. Re-running rewrites the `\|\| true` fallback that earlier versions wrote. |
 | `.gitignore` | Ignores `.claude/skills/`, which is generated rather than committed. |
 | `.claude/skills/` | Skills copied out of `node_modules`. |
 
@@ -49,9 +49,10 @@ This is the same mechanism husky uses. It is unaffected by pnpm's blocking of
 dependency lifecycle scripts, because it is *your* project's script rather than
 a dependency's.
 
-The `|| true` is deliberate: `pnpm prune --prod` runs `prepare` after removing
+The `|| exit 0` is deliberate: `pnpm prune --prod` runs `prepare` after removing
 devDependencies, so the sync has to tolerate its own absence rather than break
-the build.
+the build. It is `exit 0` rather than `true` because package managers run
+scripts through `cmd.exe` on Windows, which has no `true` command.
 
 Even if `prepare` never runs - `--ignore-scripts`, a production install - the
 committed block still names the paths under `node_modules`, which exist after

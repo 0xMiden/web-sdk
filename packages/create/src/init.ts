@@ -13,15 +13,23 @@ export const MARKER_END = "<!-- END:miden-agent-rules -->";
  * It tolerates its own absence on purpose: `pnpm prune --prod` runs `prepare`
  * *after* removing devDependencies, which is a well-known way to break Docker
  * builds, and a missing skill sync should never fail an install.
+ *
+ * The fallback is `exit 0` because npm, pnpm and Yarn run scripts through
+ * `cmd.exe` on Windows, which has no `true` command: there, `|| true` fails
+ * the install with "'true' is not recognized" exactly when the sync is
+ * missing. `exit 0` means the same in `sh` and in `cmd.exe`.
  */
-export const PREPARE_COMMAND = "miden-skills sync || true";
+export const PREPARE_COMMAND = "miden-skills sync || exit 0";
 
 /**
  * Parenthesized so that chaining cannot swallow the exit code of whatever came
- * before it - `a && b || true` is `(a && b) || true`, which would turn a real
- * failure in the existing script into a silent success.
+ * before it - `a && b || exit 0` is `(a && b) || exit 0`, which would turn a
+ * real failure in the existing script into a silent success.
  */
-const PREPARE_COMMAND_CHAINED = "(miden-skills sync || true)";
+const PREPARE_COMMAND_CHAINED = "(miden-skills sync || exit 0)";
+
+/** The fallback earlier versions wrote, which fails the install on Windows. */
+const LEGACY_PREPARE_COMMAND = "miden-skills sync || true";
 
 /**
  * The block written into the consumer's own agent instructions. This is the
@@ -128,7 +136,8 @@ function ensureClaudeFile(projectRoot: string, block: string): FileChange {
 /**
  * Adds the `prepare` script that re-syncs skills after any install, including
  * a fresh clone by someone who never ran this tool. Chains onto an existing
- * `prepare` rather than replacing it.
+ * `prepare` rather than replacing it, and rewrites the `|| true` fallback that
+ * earlier versions wrote to the one that also works on Windows.
  */
 export function ensurePrepareScript(
   manifest: Record<string, unknown>
@@ -138,6 +147,13 @@ export function ensurePrepareScript(
 
   if (current === undefined || current.trim() === "") {
     scripts.prepare = PREPARE_COMMAND;
+    return true;
+  }
+
+  if (current.includes(LEGACY_PREPARE_COMMAND)) {
+    scripts.prepare = current
+      .split(LEGACY_PREPARE_COMMAND)
+      .join(PREPARE_COMMAND);
     return true;
   }
 
