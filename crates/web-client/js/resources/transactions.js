@@ -1202,6 +1202,39 @@ export class TransactionsResource {
   }
 
   /**
+   * Records the transaction of a guarded multisig summary, which another
+   * party (for example Guardian) executes and submits, as a pending
+   * transaction. The account and its notes reflect the transaction right
+   * away, and a later sync commits or discards it.
+   *
+   * Call it before the transaction can be included in a block, while the
+   * local account is at the state the summary was built against.
+   *
+   * @param {TransactionSummary} summary - The summary of the transaction.
+   * @returns {Promise<TransactionId>} The ID of the pending transaction.
+   */
+  async insertPending(summary) {
+    this.#client.assertNotTerminated();
+    return await this.#inner.insertPendingTransaction(summary);
+  }
+
+  /**
+   * Discards a pending transaction, for example one that Guardian failed to
+   * execute, restoring the account and releasing its input notes.
+   *
+   * @param {string|TransactionId} txId - The ID of the pending transaction.
+   * @returns {Promise<boolean>} `false` if there is no pending transaction
+   *   with that ID.
+   */
+  async discardPending(txId) {
+    this.#client.assertNotTerminated();
+    const wasm = await this.#getWasm();
+    return await this.#inner.discardPendingTransaction(
+      wasm.TransactionId.fromHex(resolveTransactionIdHex(txId))
+    );
+  }
+
+  /**
    * Lists transactions, optionally narrowed by status or by id.
    *
    * Omitting `query`, or passing a shape this method does not recognise, returns every stored
