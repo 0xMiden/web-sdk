@@ -30,6 +30,7 @@ use miden_client::transaction::{
     TransactionExecutorError,
     TransactionRequest as NativeTransactionRequest,
     TransactionRequestBuilder as NativeTransactionRequestBuilder,
+    TransactionSummary as NativeTransactionSummary,
 };
 use miden_client::usdcx::note::xreserve_burn::XReserveBurnNote;
 use miden_client::{Client, ClientError, Word as NativeWord};
@@ -955,6 +956,39 @@ impl WebClient {
             .map_err(|err| js_post_submit_error(err, "failed to apply transaction result"))?;
 
         Ok(update)
+    }
+
+    /// Records the transaction of a guarded multisig `summary`, which another party (for example
+    /// Guardian) executes and submits, as a pending transaction, and returns its ID. A later sync
+    /// commits or discards it.
+    #[js_export(js_name = "insertPendingTransaction")]
+    pub async fn insert_pending_transaction(
+        &self,
+        summary: &TransactionSummary,
+    ) -> Result<TransactionId, JsErr> {
+        let mut guard = self.get_mut_inner().await;
+        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        let summary = NativeTransactionSummary::from(summary);
+        let fut = Box::pin(client.insert_pending_transaction(&summary));
+        maybe_wrap_send(fut)
+            .await
+            .map(Into::into)
+            .map_err(|err| js_error_with_context(err, "failed to insert pending transaction"))
+    }
+
+    /// Discards a pending transaction, restoring the account and releasing its input notes.
+    /// Returns `false` if there is no pending transaction with that ID.
+    #[js_export(js_name = "discardPendingTransaction")]
+    pub async fn discard_pending_transaction(
+        &self,
+        transaction_id: &TransactionId,
+    ) -> Result<bool, JsErr> {
+        let mut guard = self.get_mut_inner().await;
+        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        let fut = Box::pin(client.discard_pending_transaction(transaction_id.into()));
+        maybe_wrap_send(fut)
+            .await
+            .map_err(|err| js_error_with_context(err, "failed to discard pending transaction"))
     }
 
     /// Builds a request consuming `list_of_notes`, to be executed by `consuming_account_id`.
