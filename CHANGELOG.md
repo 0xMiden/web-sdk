@@ -13,8 +13,7 @@
 
 ### Changes
 
-* [CHANGE][web] Upgraded `miden-client` to 0.19.1.
-* [CHANGE][web] Upgraded `miden-client` to 0.19.0 (from 0.18.2), which adopts protocol 0.19.0 and node proto 0.18.4 and raises its MSRV to 1.100.1, moving the pinned nightly to `nightly-2026-11-06`. A sync follows the validator quorum changes of the network through the node's `SyncChainMmrV2` endpoint, and an SDK before this version cannot sync after the first change. A node that does not serve `SyncChainMmrV2`, such as 0.18.3, still works: the client falls back to `SyncChainMmr` (client [#2849](https://github.com/0xMiden/rust-sdk/pull/2849)).
+* [CHANGE][web] Upgraded `miden-client` to 0.19.1 (from 0.18.2), which adopts protocol 0.19.0 and node proto 0.18.4 and raises its MSRV to 1.100.1, moving the pinned nightly to `nightly-2026-11-06`. A sync follows the validator quorum changes of the network through the node's `SyncChainMmrV2` endpoint, and an SDK before this version cannot sync after the first change. A node that does not serve `SyncChainMmrV2`, such as 0.18.3, still works: the client falls back to `SyncChainMmr` (client [#2849](https://github.com/0xMiden/rust-sdk/pull/2849)).
 
 ### Fixes
 
