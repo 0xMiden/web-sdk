@@ -31,7 +31,7 @@ else alone.
 |---|---|
 | `AGENTS.md` | A marker-delimited block pointing at the guides of the `@miden-sdk/*` packages actually installed. Surrounding content is preserved; a re-run replaces the block in place. |
 | `CLAUDE.md` | Created as `@AGENTS.md`, because Claude Code reads that name and not `AGENTS.md`. An existing file that already imports `AGENTS.md` is left untouched. |
-| `package.json` | A `prepare` script, `miden-skills sync \|\| true`, chained onto any existing one. |
+| `package.json` | A `prepare` script, `miden-skills sync \|\| exit 0`, chained onto any existing one. A re-run rewrites the `\|\| true` fallback that earlier versions wrote. |
 | `.gitignore` | Ignores `.claude/skills/`. |
 | `.claude/skills/` | Skills copied out of `node_modules`. Regenerated, never committed. |
 
@@ -44,15 +44,18 @@ to true, so a dependency carrying an install script makes `pnpm install` exit
 non-zero. A `prepare` script the consumer owns is unaffected, which is the same
 route husky takes.
 
-**Chaining needs the parentheses.** `existing && miden-skills sync || true`
-parses as `(existing && sync) || true`, which would swallow a real failure in
+**Chaining needs the parentheses.** `existing && miden-skills sync || exit 0`
+parses as `(existing && sync) || exit 0`, which would swallow a real failure in
 the consumer's own prepare script and report success. The chained form is
-`existing && (miden-skills sync || true)`, and a regression test runs both
+`existing && (miden-skills sync || exit 0)`, and a regression test runs both
 through `/bin/sh` and asserts their exit codes differ. Do not "simplify" it.
 
-The `|| true` is equally deliberate: `pnpm prune --prod` runs `prepare` after
+The `|| exit 0` is equally deliberate: `pnpm prune --prod` runs `prepare` after
 removing devDependencies, a well-known way to break Docker builds, and a missing
-skill sync must never fail an install.
+skill sync must never fail an install. It is `exit 0` and not `true` because
+npm, pnpm and Yarn run scripts through `cmd.exe` on Windows, which has no `true`
+command, so `|| true` fails the install there exactly when the sync is missing.
+A test runs the script with the shell the package manager uses.
 
 ## The block this writes and the block in the READMEs must agree
 
