@@ -226,11 +226,11 @@ test.describe("pending transactions tests", () => {
           to: multisig.id(),
           amount: sdk.u64(100),
         });
-        proposer.proveBlock();
+        await proposer.proveBlock();
         await proposer.sync();
 
         const beforeAccount = await proposer.accounts.get(multisig.id());
-        const beforeCommitment = beforeAccount.toCommitment().toHex();
+        const beforeCommitment = beforeAccount.to_commitment().toHex();
         const beforeNonce = beforeAccount.nonce().toString();
         const beforeBalance = beforeAccount
           .vault()
@@ -340,7 +340,7 @@ test.describe("pending transactions tests", () => {
           pendingListDuring1,
           isPendingDuring1:
             txRecordDuring1?.transactionStatus().isPending() ?? false,
-          commitmentDuring1: accountDuring1.toCommitment().toHex(),
+          commitmentDuring1: accountDuring1.to_commitment().toHex(),
           nonceDuring1: accountDuring1.nonce().toString(),
           balanceDuring1: accountDuring1
             .vault()
@@ -352,7 +352,7 @@ test.describe("pending transactions tests", () => {
           discarded1,
           discardedAgain1,
           discardedUnknown,
-          commitmentAfterDiscard1: accountAfterDiscard1.toCommitment().toHex(),
+          commitmentAfterDiscard1: accountAfterDiscard1.to_commitment().toHex(),
           nonceAfterDiscard1: accountAfterDiscard1.nonce().toString(),
           balanceAfterDiscard1: accountAfterDiscard1
             .vault()
@@ -369,7 +369,7 @@ test.describe("pending transactions tests", () => {
           pendingTxHex2,
           pendingListDuring2,
           discarded2,
-          commitmentAfterDiscard2: accountAfterDiscard2.toCommitment().toHex(),
+          commitmentAfterDiscard2: accountAfterDiscard2.to_commitment().toHex(),
           committedAfterDiscard2,
         };
       } finally {
@@ -521,7 +521,7 @@ test.describe("pending transactions tests", () => {
 
       // Raw WebClient happy path + discard rollback.
       const beforeAccount = await client.getAccount(guardedAccount.id());
-      const beforeCommitment = beforeAccount.toCommitment().toHex();
+      const beforeCommitment = beforeAccount.to_commitment().toHex();
       const beforeNonce = beforeAccount.nonce().toString();
       const committedBefore = await client.getInputNotes(
         new sdk.NoteFilter(sdk.NoteFilterTypes.Committed, undefined)
@@ -572,13 +572,13 @@ test.describe("pending transactions tests", () => {
           uncommittedDuring[0]?.transactionStatus().isPending() ?? false,
         beforeCommitment,
         beforeNonce,
-        duringCommitment: duringAccount.toCommitment().toHex(),
+        duringCommitment: duringAccount.to_commitment().toHex(),
         duringNonce: duringAccount.nonce().toString(),
         duringBalance: duringAccount.vault().getBalance(faucet.id()).toString(),
         processingDuringIds: processingDuring.map((n) => n.id().toString()),
         discarded,
         discardedSecond,
-        afterCommitment: afterAccount.toCommitment().toHex(),
+        afterCommitment: afterAccount.to_commitment().toHex(),
         afterNonce: afterAccount.nonce().toString(),
         afterBalance: afterAccount.vault().getBalance(faucet.id()).toString(),
         committedAfterIds: committedAfter.map((n) => n.id().toString()),
@@ -737,7 +737,7 @@ test.describe("pending transactions tests", () => {
         guardianFinalCommitment = executed.result
           .executedTransaction()
           .finalAccountHeader()
-          .toCommitment()
+          .to_commitment()
           .toHex();
         const proven = await executed.prove({
           prover: sdk.TransactionProver.newLocalProver(),
@@ -779,7 +779,7 @@ test.describe("pending transactions tests", () => {
         afterSyncCommitted:
           afterSyncTx?.transactionStatus().isCommitted() ?? false,
         discardAfterCommit,
-        finalCommitment: finalAccount.toCommitment().toHex(),
+        finalCommitment: finalAccount.to_commitment().toHex(),
         finalBalance: finalAccount.vault().getBalance(faucet.id()).toString(),
         consumedAfterIds: consumedAfter.map((n) => n.id().toString()),
       };
