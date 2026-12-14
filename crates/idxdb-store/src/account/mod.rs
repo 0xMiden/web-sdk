@@ -51,7 +51,7 @@ use crate::account::utils::{
     parse_account_address_idxdb_object,
     remove_account_address,
 };
-use crate::promise::{await_js, await_js_value, js_error_message};
+use crate::promise::{await_js, await_js_value};
 use crate::sync::JsAccountPatchUpdate;
 
 mod js_bindings;
@@ -525,14 +525,7 @@ impl IdxdbStore {
         initial_address: Address,
         client_account_type: ClientAccountType,
     ) -> Result<(), StoreError> {
-        insert_account(self.db_id(), account, initial_address, client_account_type)
-            .await
-            .map_err(|js_error| {
-                StoreError::DatabaseError(format!(
-                    "failed to insert account: {}",
-                    js_error_message(&js_error)
-                ))
-            })?;
+        insert_account(self.db_id(), account, initial_address, client_account_type).await?;
 
         self.smt_forest.write().rebuild_account(account)?;
 
@@ -548,14 +541,7 @@ impl IdxdbStore {
             .await?
             .ok_or(StoreError::AccountDataNotFound(account_id))?;
 
-        apply_full_account_state(self.db_id(), new_account_state)
-            .await
-            .map_err(|js_error| {
-                StoreError::DatabaseError(format!(
-                    "failed to update account: {}",
-                    js_error_message(&js_error)
-                ))
-            })?;
+        apply_full_account_state(self.db_id(), new_account_state).await?;
 
         self.smt_forest.write().rebuild_account(new_account_state)?;
 
@@ -844,25 +830,13 @@ impl IdxdbStore {
         address: Address,
         account_id: &AccountId,
     ) -> Result<(), StoreError> {
-        insert_account_address(self.db_id(), account_id, address)
-            .await
-            .map_err(|js_error| {
-                StoreError::DatabaseError(format!(
-                    "failed to insert account addresses: {}",
-                    js_error_message(&js_error),
-                ))
-            })?;
+        insert_account_address(self.db_id(), account_id, address).await?;
 
         Ok(())
     }
 
     pub(crate) async fn remove_address(&self, address: Address) -> Result<bool, StoreError> {
-        remove_account_address(self.db_id(), address).await.map_err(|js_error| {
-            StoreError::DatabaseError(format!(
-                "failed to remove account address: {}",
-                js_error_message(&js_error)
-            ))
-        })
+        remove_account_address(self.db_id(), address).await
     }
 
     pub(crate) async fn prune_account_history(
