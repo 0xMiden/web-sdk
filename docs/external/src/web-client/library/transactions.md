@@ -502,6 +502,27 @@ Notes:
 
 Available from `0.17.0-rc.4`.
 
+### Transactions Another Party Executes
+
+A guarded multisig proposal can be executed and submitted by another party, such as Guardian, instead of by one of its co-signers. Record it in the local store first with `client.transactions.insertPending(summary)`, passing the signed `TransactionSummary`. It returns the transaction's ID. The account and its notes, private output notes included, reflect the transaction right away, and a later sync commits it once it lands, as for a transaction the client submitted itself.
+
+```typescript
+const txId = await client.transactions.insertPending(summary);
+try {
+  await requestExecution(summary);
+} catch (error) {
+  await client.transactions.discardPending(txId);
+  throw error;
+}
+```
+
+- **Call it first.** The local account must be at the state the summary was built against, and the transaction must not be able to land before the call.
+- **Guarded multisig only.** After it computes the summary, the guarded multisig auth procedure marks the transaction as executed. The summary does not include that change, so the client applies it itself, which gives the wrong final state for any other auth component. The summary must also set an approval expiration: a pending transaction that never lands expires at that block.
+- **Signatures are not checked.** The summary carries none, so only record a summary that has been sent to be executed.
+- **Rolling back.** When the execution fails before the transaction can land, `client.transactions.discardPending(txId)` restores the account and releases its input notes. It returns `false` when no pending transaction has that ID.
+
+Available from `0.19.1`.
+
 ## Chain-Anchored Execution
 
 For a multisig proposal, use the flow in the previous section instead. The rest of this section applies when the summary binds the **reference block**, as a single-signature (`signature.masm`) account's does: signatures collected over that summary only authorize an execution whose reference block is the one the summary was built at.
