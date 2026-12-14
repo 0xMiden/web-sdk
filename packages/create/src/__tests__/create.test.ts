@@ -392,18 +392,21 @@ describe("ensurePrepareScript", () => {
     }
   });
 
-  it("keeps trailing commands running in /bin/sh after rerun on a consumer-extended script", async () => {
-    const manifest = {
-      scripts: { prepare: "miden-skills sync || true && echo TRAILING_RAN" },
-    };
-    ensurePrepareScript(manifest);
+  it.skipIf(process.platform === "win32")(
+    "keeps trailing commands running in /bin/sh after rerun on a consumer-extended script",
+    async () => {
+      const manifest = {
+        scripts: { prepare: "miden-skills sync || true && echo TRAILING_RAN" },
+      };
+      ensurePrepareScript(manifest);
 
-    const { stdout } = await runPrepareInShell(
-      manifest.scripts.prepare,
-      "/bin/sh"
-    );
-    expect(stdout.trim()).toBe("TRAILING_RAN");
-  });
+      const { stdout } = await runPrepareInShell(
+        manifest.scripts.prepare,
+        "/bin/sh"
+      );
+      expect(stdout.trim()).toBe("TRAILING_RAN");
+    }
+  );
 
   it("succeeds when miden-skills is not installed, in the shell the package manager uses", async () => {
     const manifest: Record<string, unknown> = {};
@@ -420,16 +423,19 @@ describe("ensurePrepareScript", () => {
     await expect(runPrepareInShell(prepare, shell)).resolves.toBeDefined();
   });
 
-  it("groups the chained command so it cannot swallow the existing script's failure", async () => {
-    const manifest = { scripts: { prepare: "false" } };
-    ensurePrepareScript(manifest);
+  it.skipIf(process.platform === "win32")(
+    "groups the chained command so it cannot swallow the existing script's failure",
+    async () => {
+      const manifest = { scripts: { prepare: "false" } };
+      ensurePrepareScript(manifest);
 
-    const { promisify } = await import("node:util");
-    const exec = promisify((await import("node:child_process")).exec);
-    await expect(
-      exec(manifest.scripts.prepare, { shell: "/bin/sh" })
-    ).rejects.toThrow();
-  });
+      const { promisify } = await import("node:util");
+      const exec = promisify((await import("node:child_process")).exec);
+      await expect(
+        exec(manifest.scripts.prepare, { shell: "/bin/sh" })
+      ).rejects.toThrow();
+    }
+  );
 
   it("replaces an empty prepare script", () => {
     const manifest = { scripts: { prepare: "  " } };
