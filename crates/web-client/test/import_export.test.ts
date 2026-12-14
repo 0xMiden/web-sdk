@@ -121,8 +121,18 @@ test.describe("export and import the db", () => {
         throw new Error("simulated export read failure");
       };
       let exportReadError = null;
+      let exportConstraintError = null;
       try {
         exportReadError = await captureError(() =>
+          window.exportStore(exportFailStoreName)
+        );
+        IDBObjectStore.prototype.getAll = function () {
+          throw new DOMException(
+            "simulated constraint failure",
+            "ConstraintError"
+          );
+        };
+        exportConstraintError = await captureError(() =>
           window.exportStore(exportFailStoreName)
         );
       } finally {
@@ -134,6 +144,7 @@ test.describe("export and import the db", () => {
         exportOpenError,
         importOpenError,
         exportReadError,
+        exportConstraintError,
       };
     });
 
@@ -141,12 +152,26 @@ test.describe("export and import the db", () => {
     expect(result.invalidJsonError?.message).toContain(
       "failed to import store"
     );
+    expect(result.invalidJsonError?.message).not.toContain("JsValue(");
     expect(result.exportOpenError?.isError).toBe(true);
     expect(result.exportOpenError?.message).toContain("failed to open store");
+    expect(result.exportOpenError?.message).toContain("simulated open failure");
+    expect(result.exportOpenError?.message).not.toContain("JsValue(");
     expect(result.importOpenError?.isError).toBe(true);
     expect(result.importOpenError?.message).toContain("failed to open store");
+    expect(result.importOpenError?.message).toContain("simulated open failure");
+    expect(result.importOpenError?.message).not.toContain("JsValue(");
     expect(result.exportReadError?.isError).toBe(true);
     expect(result.exportReadError?.message).toContain("failed to export store");
+    expect(result.exportReadError?.message).toContain(
+      "Error: simulated export read failure"
+    );
+    expect(result.exportReadError?.message).not.toContain("JsValue(");
+    expect(result.exportConstraintError?.isError).toBe(true);
+    expect(result.exportConstraintError?.message).toContain(
+      "Failed to export store: ConstraintError: simulated constraint failure"
+    );
+    expect(result.exportConstraintError?.message).not.toContain("JsValue(");
   });
 });
 

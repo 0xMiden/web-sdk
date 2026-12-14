@@ -72,6 +72,7 @@ pub mod sync;
 pub mod transaction;
 
 use forest::AccountForest;
+pub use promise::js_error_message;
 
 pub(crate) const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -515,7 +516,7 @@ impl Store for IdxdbStore {
 /// Returns the current UTC timestamp as `u64` (non-leap seconds since Unix epoch).
 pub(crate) fn current_timestamp_u64() -> u64 {
     let now = chrono::Utc::now();
-    u64::try_from(now.timestamp()).expect("timestamp is always after epoch")
+    u64::try_from(now.timestamp()).expect_throw("timestamp is always after epoch")
 }
 
 /// Helper function to decode a base64 string to a `Vec<u8>`.

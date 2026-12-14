@@ -905,10 +905,7 @@ pub(crate) fn create_rng(seed: Option<Vec<u8>>) -> Result<StdRng, JsErr> {
 /// store's own reason, such as a store written by a newer client.
 #[cfg(feature = "browser")]
 pub(crate) fn idxdb_store_init_error(err: &JsValue) -> JsErr {
-    let cause = match err.dyn_ref::<js_sys::Error>() {
-        Some(error) => String::from(error.message()),
-        None => err.as_string().unwrap_or_else(|| format!("{err:?}")),
-    };
+    let cause = idxdb_store::js_error_message(err);
     from_str_err(&format!("Failed to initialize IdxdbStore: {cause}"))
 }
 

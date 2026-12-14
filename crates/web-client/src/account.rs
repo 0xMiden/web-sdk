@@ -289,8 +289,8 @@ impl WebClient {
             .prune_account_history(account_id.into(), up_to_nonce.into())
             .await
             .map_err(|err| js_error_with_context(err, "failed to prune account history"))?;
-        // SAFETY: on wasm32 usize is 32 bits, so this conversion is infallible
-        Ok(u32::try_from(deleted).expect("deleted count should fit in u32"))
+        u32::try_from(deleted)
+            .map_err(|_| from_str_err("deleted account history count exceeds u32::MAX"))
     }
 
     // ACCOUNT REGISTRATION
