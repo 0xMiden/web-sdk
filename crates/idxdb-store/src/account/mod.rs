@@ -51,7 +51,7 @@ use crate::account::utils::{
     parse_account_address_idxdb_object,
     remove_account_address,
 };
-use crate::promise::{await_js, await_js_value};
+use crate::promise::{await_js, await_js_value, js_error_message};
 use crate::sync::JsAccountPatchUpdate;
 
 mod js_bindings;
@@ -528,7 +528,10 @@ impl IdxdbStore {
         insert_account(self.db_id(), account, initial_address, client_account_type)
             .await
             .map_err(|js_error| {
-                StoreError::DatabaseError(format!("failed to insert account: {js_error:?}"))
+                StoreError::DatabaseError(format!(
+                    "failed to insert account: {}",
+                    js_error_message(&js_error)
+                ))
             })?;
 
         self.smt_forest.write().rebuild_account(account)?;
@@ -547,7 +550,12 @@ impl IdxdbStore {
 
         apply_full_account_state(self.db_id(), new_account_state)
             .await
-            .map_err(|_| StoreError::DatabaseError("failed to update account".to_string()))?;
+            .map_err(|js_error| {
+                StoreError::DatabaseError(format!(
+                    "failed to update account: {}",
+                    js_error_message(&js_error)
+                ))
+            })?;
 
         self.smt_forest.write().rebuild_account(new_account_state)?;
 
@@ -840,7 +848,8 @@ impl IdxdbStore {
             .await
             .map_err(|js_error| {
                 StoreError::DatabaseError(format!(
-                    "failed to insert account addresses: {js_error:?}",
+                    "failed to insert account addresses: {}",
+                    js_error_message(&js_error),
                 ))
             })?;
 
@@ -849,7 +858,10 @@ impl IdxdbStore {
 
     pub(crate) async fn remove_address(&self, address: Address) -> Result<bool, StoreError> {
         remove_account_address(self.db_id(), address).await.map_err(|js_error| {
-            StoreError::DatabaseError(format!("failed to remove account address: {js_error:?}"))
+            StoreError::DatabaseError(format!(
+                "failed to remove account address: {}",
+                js_error_message(&js_error)
+            ))
         })
     }
 

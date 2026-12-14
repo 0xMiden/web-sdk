@@ -20,7 +20,7 @@ use miden_client::store::{
     OutputNoteState,
     StoreError,
 };
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsValue, UnwrapThrowExt};
 use wasm_bindgen_futures::js_sys::{Array, Promise};
 
 use super::IdxdbStore;
@@ -234,7 +234,7 @@ impl NoteFilterExt for NoteFilter {
             | NoteFilter::Unspent
             | NoteFilter::Unverified => {
                 let states = input_note_state_discriminants(self)
-                    .expect("state-based filters always return Some");
+                    .expect_throw("state-based filters always return Some");
                 idxdb_get_input_notes(db_id, states)
             },
             NoteFilter::List(ids) => {

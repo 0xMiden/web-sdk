@@ -133,7 +133,10 @@ pub(crate) struct SignCallbackError {
 impl SignCallbackError {
     fn from_js(raw: JsValue, context: &str) -> Self {
         Self {
-            auth_err: AuthenticationError::other(format!("{context}: {raw:?}")),
+            auth_err: AuthenticationError::other(format!(
+                "{context}: {}",
+                idxdb_store::js_error_message(&raw)
+            )),
             raw,
         }
     }

@@ -114,9 +114,9 @@ impl IdxdbStore {
             return Ok(MmrPeaks::new(Forest::empty(), Vec::new())?);
         }
 
-        let forest = Forest::new(
-            usize::try_from(peaks_idxdb.block_num).expect("u32 block_num should fit in usize"),
-        )?;
+        let block_num = usize::try_from(peaks_idxdb.block_num)
+            .map_err(|_| StoreError::DatabaseError("block number exceeds usize::MAX".into()))?;
+        let forest = Forest::new(block_num)?;
         Ok(decode_mmr_peaks(forest, &peaks_idxdb.peaks)?)
     }
 

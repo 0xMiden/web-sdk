@@ -178,10 +178,11 @@ impl<R: Rng> WebKeyStore<R> {
             NativeWord::from(commitment).to_hex(),
         )
         .await
-        .map_err(|_| {
-            KeyStoreError::StorageError(
-                "Failed to insert account key mapping into IndexedDB".to_string(),
-            )
+        .map_err(|err| {
+            KeyStoreError::StorageError(format!(
+                "Failed to insert account key mapping into IndexedDB: {}",
+                idxdb_store::js_error_message(&err),
+            ))
         })
     }
 
@@ -210,8 +211,11 @@ impl<R: Rng> WebKeyStore<R> {
 
         insert_account_auth(&self.db_id, pub_key_commitment, secret_key_hex)
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError("Failed to insert item into IndexedDB".to_string())
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to insert item into IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         Ok(())
@@ -325,15 +329,19 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
         // Remove all account-key mappings for this key
         remove_all_mappings_for_key(&self.db_id, pub_key_hex.clone())
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to remove account key mappings from IndexedDB".to_string(),
-                )
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to remove account key mappings from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         // Remove the key itself
-        remove_account_auth(&self.db_id, pub_key_hex).await.map_err(|_| {
-            KeyStoreError::StorageError("Failed to remove key from IndexedDB".to_string())
+        remove_account_auth(&self.db_id, pub_key_hex).await.map_err(|err| {
+            KeyStoreError::StorageError(format!(
+                "Failed to remove key from IndexedDB: {}",
+                idxdb_store::js_error_message(&err),
+            ))
         })?;
 
         Ok(())
@@ -357,10 +365,11 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
         let secret_key_hex =
             get_account_auth_by_pub_key_commitment(&self.db_id, pub_key_commitment)
                 .await
-                .map_err(|_| {
-                    KeyStoreError::StorageError(
-                        "Failed to get secret key from IndexedDB".to_string(),
-                    )
+                .map_err(|err| {
+                    KeyStoreError::StorageError(format!(
+                        "Failed to get secret key from IndexedDB: {}",
+                        idxdb_store::js_error_message(&err),
+                    ))
                 })?;
 
         let Some(secret_key_hex) = secret_key_hex else {
@@ -381,11 +390,13 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
     ) -> Result<Option<AccountId>, KeyStoreError> {
         let pub_key_hex = NativeWord::from(pub_key_commitment).to_hex();
 
-        let account_id_hex =
-            get_account_id_by_key_commitment(&self.db_id, pub_key_hex).await.map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to get account id by key commitment from IndexedDB".to_string(),
-                )
+        let account_id_hex = get_account_id_by_key_commitment(&self.db_id, pub_key_hex)
+            .await
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to get account id by key commitment from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         match account_id_hex {
@@ -407,10 +418,11 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
 
         let commitment_hexes = get_key_commitments_by_account_id(&self.db_id, account_id_hex)
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to get key commitments from IndexedDB".to_string(),
-                )
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to get key commitments from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         let commitments = commitment_hexes
