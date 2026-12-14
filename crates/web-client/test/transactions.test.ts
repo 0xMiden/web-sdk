@@ -543,6 +543,7 @@ test.describe("pending transactions tests", () => {
         validReq
       );
       const txId = await client.insertPendingTransaction(validSummary);
+      const txIdHex = txId.toHex();
 
       const uncommittedDuring = await client.getTransactions(
         sdk.TransactionFilter.uncommitted()
@@ -566,7 +567,7 @@ test.describe("pending transactions tests", () => {
         nonGuardedError,
         noExpirationError,
         noteId,
-        txIdHex: txId.toHex(),
+        txIdHex,
         uncommittedHexesDuring: uncommittedDuring.map((tx) => tx.id().toHex()),
         uncommittedPendingDuring:
           uncommittedDuring[0]?.transactionStatus().isPending() ?? false,
@@ -687,6 +688,7 @@ test.describe("pending transactions tests", () => {
         request
       );
       const pendingTxId = await client.insertPendingTransaction(summary);
+      const pendingTxIdHex = pendingTxId.toHex();
 
       const summaryCommitment = summary.toCommitment();
       const signingInputs = sdk.SigningInputs.newTransactionSummary(summary);
@@ -750,17 +752,18 @@ test.describe("pending transactions tests", () => {
       }
 
       const [beforeSyncTx] = await client.getTransactions(
-        sdk.TransactionFilter.ids([pendingTxId])
+        sdk.TransactionFilter.ids([sdk.TransactionId.fromHex(pendingTxIdHex)])
       );
 
       await client.proveBlock();
       await client.syncState();
 
       const [afterSyncTx] = await client.getTransactions(
-        sdk.TransactionFilter.ids([pendingTxId])
+        sdk.TransactionFilter.ids([sdk.TransactionId.fromHex(pendingTxIdHex)])
       );
-      const discardAfterCommit =
-        await client.discardPendingTransaction(pendingTxId);
+      const discardAfterCommit = await client.discardPendingTransaction(
+        sdk.TransactionId.fromHex(pendingTxIdHex)
+      );
       const finalAccount = await client.getAccount(guardedAccount.id());
       const consumedAfter = await client.getInputNotes(
         new sdk.NoteFilter(sdk.NoteFilterTypes.Consumed, undefined)
@@ -768,7 +771,7 @@ test.describe("pending transactions tests", () => {
 
       return {
         noteId,
-        pendingTxIdHex: pendingTxId.toHex(),
+        pendingTxIdHex,
         guardianTxIdHex,
         guardianFinalCommitment,
         beforeSyncPending:
