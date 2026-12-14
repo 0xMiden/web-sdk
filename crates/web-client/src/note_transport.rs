@@ -60,11 +60,14 @@ impl WebClient {
     /// transport failures are already retried within the call, as the client's
     /// `noteTransportMaxRetries` option sets. To try again later, call this again with the same
     /// note id; a send is idempotent by note id.
+    ///
+    /// The address is borrowed, so the caller's `Address` stays usable for a retry or for
+    /// another note.
     #[js_export(js_name = "sendPrivateOutputNote")]
     pub async fn send_private_output_note(
         &self,
         note_id: String,
-        address: crate::models::address::Address,
+        address: &crate::models::address::Address,
     ) -> Result<(), JsErr> {
         let mut guard = self.get_mut_inner().await;
         let client = guard
