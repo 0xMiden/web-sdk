@@ -2049,6 +2049,27 @@ export interface TransactionsResource {
    * @param options - Optional polling timeout, interval, and progress callback.
    */
   waitFor(txId: string | TransactionId, options?: WaitOptions): Promise<void>;
+  /**
+   * Records the transaction of a guarded multisig summary, which another
+   * party (for example Guardian) executes and submits, as a pending
+   * transaction. The account and its notes reflect the transaction right
+   * away, and a later sync commits or discards it.
+   *
+   * Call it before the transaction can be included in a block, while the
+   * local account is at the state the summary was built against.
+   *
+   * @param summary - The summary of the transaction.
+   * @returns The ID of the pending transaction.
+   */
+  insertPending(summary: TransactionSummary): Promise<TransactionId>;
+  /**
+   * Discards a pending transaction, for example one that Guardian failed to
+   * execute, restoring the account and releasing its input notes.
+   *
+   * @param txId - The ID of the pending transaction.
+   * @returns `false` if there is no pending transaction with that ID.
+   */
+  discardPending(txId: string | TransactionId): Promise<boolean>;
 }
 
 export interface PswapResource {
