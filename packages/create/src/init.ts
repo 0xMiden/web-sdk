@@ -30,6 +30,7 @@ const PREPARE_COMMAND_CHAINED = "(miden-skills sync || exit 0)";
 
 /** The fallback earlier versions wrote, which fails the install on Windows. */
 const LEGACY_PREPARE_COMMAND = "miden-skills sync || true";
+const LEGACY_PREPARE_SUFFIX = ` && (${LEGACY_PREPARE_COMMAND})`;
 
 /**
  * The block written into the consumer's own agent instructions. This is the
@@ -150,10 +151,19 @@ export function ensurePrepareScript(
     return true;
   }
 
-  if (current.includes(LEGACY_PREPARE_COMMAND)) {
-    scripts.prepare = current
-      .split(LEGACY_PREPARE_COMMAND)
-      .join(PREPARE_COMMAND);
+  const trimmed = current.trim();
+
+  // Only rewrite the exact standalone or trailing-chained legacy shapes this
+  // tool emitted; rewriting mid-chain occurrences to `exit 0` would terminate
+  // the shell before trailing consumer commands run.
+  if (trimmed === LEGACY_PREPARE_COMMAND) {
+    scripts.prepare = PREPARE_COMMAND;
+    return true;
+  }
+
+  if (trimmed.endsWith(LEGACY_PREPARE_SUFFIX)) {
+    const prefix = trimmed.slice(0, -LEGACY_PREPARE_SUFFIX.length).trimEnd();
+    scripts.prepare = `${prefix} && ${PREPARE_COMMAND_CHAINED}`;
     return true;
   }
 

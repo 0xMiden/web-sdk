@@ -317,10 +317,33 @@ describe("ensurePrepareScript", () => {
     );
   });
 
+  const runPrepareInShell = async (
+    command: string,
+    shell: string
+  ): Promise<{ stdout: string; stderr: string }> => {
+    const { dirname } = await import("node:path");
+    const { promisify } = await import("node:util");
+    const exec = promisify((await import("node:child_process")).exec);
+    const env: Record<string, string | undefined> = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => key.toUpperCase() !== "PATH"
+      )
+    );
+    env.PATH = dirname(shell);
+    return exec(command, { shell, cwd: root, env });
+  };
+
   it("rewrites the || true fallback that fails the install on Windows", () => {
     const manifest = { scripts: { prepare: "miden-skills sync || true" } };
     expect(ensurePrepareScript(manifest)).toBe(true);
     expect(manifest.scripts.prepare).toBe(PREPARE_COMMAND);
+    expect(ensurePrepareScript(manifest)).toBe(false);
+
+    const padded = {
+      scripts: { prepare: "  miden-skills sync || true  " },
+    };
+    expect(ensurePrepareScript(padded)).toBe(true);
+    expect(padded.scripts.prepare).toBe(PREPARE_COMMAND);
 
     const chained = {
       scripts: { prepare: "husky && (miden-skills sync || true)" },
@@ -329,6 +352,57 @@ describe("ensurePrepareScript", () => {
     expect(chained.scripts.prepare).toBe(
       "husky && (miden-skills sync || exit 0)"
     );
+    expect(ensurePrepareScript(chained)).toBe(false);
+
+    const paddedChained = {
+      scripts: { prepare: "husky && (miden-skills sync || true)  " },
+    };
+    expect(ensurePrepareScript(paddedChained)).toBe(true);
+    expect(paddedChained.scripts.prepare).toBe(
+      "husky && (miden-skills sync || exit 0)"
+    );
+
+    const embeddedWithTrailingChained = {
+      scripts: {
+        prepare:
+          'echo "miden-skills sync || true" && (miden-skills sync || true)',
+      },
+    };
+    expect(ensurePrepareScript(embeddedWithTrailingChained)).toBe(true);
+    expect(embeddedWithTrailingChained.scripts.prepare).toBe(
+      'echo "miden-skills sync || true" && (miden-skills sync || exit 0)'
+    );
+  });
+
+  it("leaves consumer-extended and embedded legacy scripts untouched", () => {
+    const customScripts = [
+      "miden-skills sync || true && echo TRAILING_RAN",
+      "miden-skills sync || true; postprepare",
+      "husky && (miden-skills sync || true) && postprepare",
+      "husky && miden-skills sync || true",
+      'echo "miden-skills sync || true"',
+      " && (miden-skills sync || true)",
+      "miden-skills sync || true_cmd",
+    ];
+
+    for (const prepare of customScripts) {
+      const manifest = { scripts: { prepare } };
+      expect(ensurePrepareScript(manifest)).toBe(false);
+      expect(manifest.scripts.prepare).toBe(prepare);
+    }
+  });
+
+  it("keeps trailing commands running in /bin/sh after rerun on a consumer-extended script", async () => {
+    const manifest = {
+      scripts: { prepare: "miden-skills sync || true && echo TRAILING_RAN" },
+    };
+    ensurePrepareScript(manifest);
+
+    const { stdout } = await runPrepareInShell(
+      manifest.scripts.prepare,
+      "/bin/sh"
+    );
+    expect(stdout.trim()).toBe("TRAILING_RAN");
   });
 
   it("succeeds when miden-skills is not installed, in the shell the package manager uses", async () => {
@@ -343,18 +417,7 @@ describe("ensurePrepareScript", () => {
       process.platform === "win32"
         ? (process.env.ComSpec ?? "cmd.exe")
         : "/bin/sh";
-    const { dirname } = await import("node:path");
-    const { promisify } = await import("node:util");
-    const exec = promisify((await import("node:child_process")).exec);
-    const env: Record<string, string | undefined> = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => key.toUpperCase() !== "PATH"
-      )
-    );
-    env.PATH = dirname(shell);
-    await expect(
-      exec(prepare, { shell, cwd: root, env })
-    ).resolves.toBeDefined();
+    await expect(runPrepareInShell(prepare, shell)).resolves.toBeDefined();
   });
 
   it("groups the chained command so it cannot swallow the existing script's failure", async () => {
