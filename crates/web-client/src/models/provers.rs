@@ -261,13 +261,17 @@ impl TransactionProverTrait for JsCallbackTransactionProver {
         let call_result =
             self.callback.call1(&JsValue::NULL, &input_arr.into()).map_err(|err| {
                 TransactionProverError::other(format!(
-                    "callback prover threw at invocation: {err:?}"
+                    "callback prover threw at invocation: {}",
+                    idxdb_store::js_error_message(&err)
                 ))
             })?;
 
         let resolved = if let Some(promise) = call_result.dyn_ref::<Promise>() {
             JsFuture::from(promise.clone()).await.map_err(|err| {
-                TransactionProverError::other(format!("callback prover promise rejected: {err:?}"))
+                TransactionProverError::other(format!(
+                    "callback prover promise rejected: {}",
+                    idxdb_store::js_error_message(&err)
+                ))
             })?
         } else {
             call_result

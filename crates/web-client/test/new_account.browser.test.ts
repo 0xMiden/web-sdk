@@ -50,17 +50,21 @@ test.describe("new_wallet tests (browser-only)", () => {
     expect(independentWalletId).toBe(wallet.id);
 
     // Reopening the original store must still reject the duplicate and preserve its account.
-    await expect(
-      createNewWallet(page, {
-        storageMode: StorageMode.PUBLIC,
-        authSchemeId,
-        clientSeed: clientSeed2,
-        isolatedClient: true,
-        walletSeed: walletSeed,
-      })
-    ).rejects.toThrowError(
+    const duplicateError = await createNewWallet(page, {
+      storageMode: StorageMode.PUBLIC,
+      authSchemeId,
+      clientSeed: clientSeed2,
+      isolatedClient: true,
+      walletSeed: walletSeed,
+    }).then(
+      () => null,
+      (error: Error) => error
+    );
+    expect(duplicateError).not.toBeNull();
+    expect(duplicateError?.message).toMatch(
       /storage error: Failed to insert item into IndexedDB|failed to insert new wallet/
     );
+    expect(duplicateError?.message).not.toContain("JsValue(");
     const trackedWalletIds = await page.evaluate(async () =>
       (await window.client.getAccounts()).map((account) =>
         account.id().toString()

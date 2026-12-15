@@ -13,6 +13,7 @@
 
 ### Fixes
 
+* [FIX][web] IndexedDB and JS-boundary failures in `miden-idxdb-store` and `miden-client-web` now format rejected `Error`/`DOMException` values as `<name>: <message>` (falling back to strings or `JSON.stringify`) instead of raw `JsValue(...)` debug output, and avoid unnecessary panics on WASM boundary conversions ([#79](https://github.com/0xMiden/web-sdk/issues/79)).
 * [FIX][web] Account file and public-seed imports save their keys before tracking the account, verify or reuse keys already saved on retry, and reject already-tracked accounts ([#650](https://github.com/0xMiden/web-sdk/issues/650)).
 * [FIX][web] Roll back the entire IndexedDB input-note batch if any note or script write fails ([#104](https://github.com/0xMiden/web-sdk/issues/104)).
 * [FIX][vite] `@miden-sdk/vite-plugin` declares support for Vite 7 and 8, so strict peer installs work on both majors ([#674](https://github.com/0xMiden/web-sdk/pull/674)).
