@@ -2047,7 +2047,7 @@ dependencies = [
 
 [[package]]
 name = "js-export-macro"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2388,9 +2388,9 @@ dependencies = [
 
 [[package]]
 name = "miden-client"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aecf04b35f1358551bfc29c9df5d19748c11a5a4abb6f9ecd669be18fe69e42f"
+checksum = "4f5a642f50a2c306cb98c34ac3af81b721a09a2d305de615c1d2b7425f843dfe"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2430,9 +2430,9 @@ dependencies = [
 
 [[package]]
 name = "miden-client-proto"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2b0431c90c0b84faccf2a634d93b2ee7ed2c79197bbc2b3f4aa843dc3041638"
+checksum = "2e985d663ed1253a6dca230c600d0c5e19ae067d5eebd699801d021a06a6e19c"
 dependencies = [
  "miden-client",
  "miden-objects",
@@ -2445,9 +2445,9 @@ dependencies = [
 
 [[package]]
 name = "miden-client-sqlite-store"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed0fb4b3c1fed84c3404655013fb99f3db4d9048aa7fee67aafaec8c8795e13e"
+checksum = "abbc40c51812dc6e161521fd6f18dda5f65ee2f8fd3dd5ae9f10cc72df3c143c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "miden-client-web"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "async-trait",
  "console_error_panic_hook",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "miden-idxdb-store"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "async-trait",
  "base64",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "miden-mobile-prover"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "miden-client",
 ]
@@ -4966,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "strip-masp-debug"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "miden-core",
  "miden-mast-package",
@@ -5102,7 +5102,7 @@ dependencies = [
 
 [[package]]
 name = "test-node-genesis"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "anyhow",
  "miden-agglayer",

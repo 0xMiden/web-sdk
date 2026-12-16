@@ -960,7 +960,8 @@ impl WebClient {
 
     /// Records the transaction of a guarded multisig `summary`, which another party (for example
     /// Guardian) executes and submits, as a pending transaction, and returns its ID. A later sync
-    /// commits or discards it.
+    /// commits or discards it, but never as stale: one that never lands is discarded once its
+    /// approval expiration block passes.
     #[js_export(js_name = "insertPendingTransaction")]
     pub async fn insert_pending_transaction(
         &self,
