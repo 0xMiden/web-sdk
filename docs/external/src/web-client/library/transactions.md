@@ -517,7 +517,7 @@ try {
 ```
 
 - **Call it first.** The local account must be at the state the summary was built against, and the transaction must not be able to land before the call.
-- **Guarded multisig only.** After it computes the summary, the guarded multisig auth procedure marks the transaction as executed. The summary does not include that change, so the client applies it itself, which gives the wrong final state for any other auth component. The summary must also set an approval expiration: a pending transaction that never lands expires at that block.
+- **Guarded multisig only.** After it computes the summary, the guarded multisig auth procedure marks the transaction as executed. The summary does not include that change, so the client applies it itself, which gives the wrong final state for any other auth component. The summary must also set an approval expiration: a pending transaction that never lands expires at that block. It is never discarded as stale, however long the executing party takes to submit it.
 - **Signatures are not checked.** The summary carries none, so only record a summary that has been sent to be executed.
 - **Rolling back.** When the execution fails before the transaction can land, `client.transactions.discardPending(txId)` restores the account and releases its input notes. It returns `false` when no pending transaction has that ID.
 

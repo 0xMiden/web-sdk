@@ -1188,7 +1188,9 @@ export class TransactionsResource {
    * Records the transaction of a guarded multisig summary, which another
    * party (for example Guardian) executes and submits, as a pending
    * transaction. The account and its notes reflect the transaction right
-   * away, and a later sync commits or discards it.
+   * away, and a later sync commits or discards it. It is never discarded as
+   * stale, however long the other party takes to submit it; one that never
+   * lands is discarded once its approval expiration block passes.
    *
    * Call it before the transaction can be included in a block, while the
    * local account is at the state the summary was built against.

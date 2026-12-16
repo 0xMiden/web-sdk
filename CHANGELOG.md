@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.2 (TBD)
+
+### Fixes
+
+* [FIX][web] A transaction recorded with `transactions.insertPending(summary)` is no longer discarded as stale when Guardian takes longer than the client's discard delay to submit it. Sync now discards one that never lands only once its approval expiration block passes ([web-sdk#741](https://github.com/0xMiden/web-sdk/pull/741), client [#2866](https://github.com/0xMiden/rust-sdk/pull/2866)).
+
+### Changes
+
+* [CHANGE][web] Upgraded `miden-client` to 0.19.2 (from 0.19.1) (client [#2866](https://github.com/0xMiden/rust-sdk/pull/2866)).
+
 ## 0.19.1 (2026-12-14)
 
 ### Enhancements
