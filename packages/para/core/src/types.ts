@@ -4,7 +4,7 @@ export interface MidenClientOpts {
   /**
    * Note transport URL. Defaults to the transport for a recognized network
    * endpoint; unknown, custom, proxied, or relative endpoints (for example,
-   * `"/rpc.Api"`) default to the testnet transport. Set this explicitly when
+   * "/rpc.Api") default to the testnet transport. Set this explicitly when
    * such an endpoint targets another network.
    */
   noteTransportUrl?: string;
@@ -15,6 +15,12 @@ export interface MidenClientOpts {
   seed?: string;
   /** Optional callback timeout in milliseconds. Omitted leaves signing unlimited. */
   callbackTimeoutMs?: number;
+  /** Optional prover URL. If not provided, transactions are proven locally. */
+  proverUrl?: string;
+  /** Optional store name. If not provided, the default store for the RPC URL is used. */
+  storeName?: string;
+  /** Optional auto-sync flag. If not provided, defaults to true. */
+  autoSync?: boolean;
 }
 
 export type MidenAccountStorageMode = "public" | "private";
