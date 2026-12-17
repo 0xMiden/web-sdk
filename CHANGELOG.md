@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+* [FIX][react] `MultiSignerProvider` passes the active signer's `getKeyCb` and `insertKeyCb` on to `MidenProvider`. It forwarded only the signer's name, state, account config and `signCb`, `connect` and `disconnect`, so a custom signer with its own keystore lost both callbacks under `MultiSignerProvider`: the client wrote newly generated secret keys to its IndexedDB keystore instead of calling `insertKeyCb`, and looked keys up there instead of calling `getKeyCb`. Signers without these callbacks, such as Para, Turnkey and MidenFi, are unaffected ([web-sdk#734](https://github.com/0xMiden/web-sdk/pull/734)).
+
 ## 0.19.2 (2026-12-16)
 
 ### Fixes
