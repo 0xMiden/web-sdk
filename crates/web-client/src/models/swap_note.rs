@@ -1,7 +1,15 @@
 use js_export_macro::js_export;
 use miden_client::asset::Asset as NativeAsset;
-use miden_client::note::standards::{SwapNoteStorage as NativeSwapNoteStorage, SwapPayback};
-use miden_client::note::{Note as NativeNote, SwapNote as NativeSwapNote};
+use miden_client::note::standards::{
+    P2idNoteStorage as NativeP2idNoteStorage,
+    SwapNoteStorage as NativeSwapNoteStorage,
+    SwapPayback,
+};
+use miden_client::note::{
+    Note as NativeNote,
+    P2idNote as NativeP2idNote,
+    SwapNote as NativeSwapNote,
+};
 
 use super::account_id::AccountId;
 use super::asset::VaultAsset;
@@ -79,22 +87,30 @@ impl SwapNote {
         self.storage.payback_note_type().into()
     }
 
-    /// Account the payback note pays. Set only for a public payback; a private payback keeps its
-    /// target behind [`payback_recipient`](Self::payback_recipient).
+    /// Account the payback note pays. Set only for a public payback whose recipient is a P2ID
+    /// note, which is what the SDK builds. A private payback keeps its target behind
+    /// [`payback_recipient`](Self::payback_recipient), and a public payback to another script has
+    /// no single target account.
     #[js_export(js_name = "paybackTarget")]
     pub fn payback_target(&self) -> Option<AccountId> {
         match self.storage.payback() {
-            SwapPayback::Public { payback_target_id } => Some((*payback_target_id).into()),
-            SwapPayback::Private { .. } => None,
+            SwapPayback::Public { recipient }
+                if recipient.script().root() == NativeP2idNote::script_root() =>
+            {
+                NativeP2idNoteStorage::try_from(recipient.storage().items())
+                    .ok()
+                    .map(|storage| storage.target().into())
+            },
+            SwapPayback::Public { .. } | SwapPayback::Private { .. } => None,
         }
     }
 
-    /// Recipient digest of the payback note. Set only for a private payback.
+    /// Recipient digest of the payback note, for a public and for a private payback.
     #[js_export(js_name = "paybackRecipient")]
-    pub fn payback_recipient(&self) -> Option<Word> {
+    pub fn payback_recipient(&self) -> Word {
         match self.storage.payback() {
-            SwapPayback::Private { recipient } => Some((*recipient).into()),
-            SwapPayback::Public { .. } => None,
+            SwapPayback::Private { recipient } => (*recipient).into(),
+            SwapPayback::Public { recipient } => recipient.digest().into(),
         }
     }
 

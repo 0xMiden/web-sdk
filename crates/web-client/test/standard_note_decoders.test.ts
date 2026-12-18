@@ -301,9 +301,9 @@ test.describe("standard note decoders", () => {
         expectedPublic: sdk.NoteType.Public,
         expectedPrivate: sdk.NoteType.Private,
         publicPaybackTarget: pub.paybackTarget()?.toString(),
-        publicRecipientUnset: pub.paybackRecipient() === undefined,
+        publicRecipientHex: pub.paybackRecipient().toHex(),
         privateTargetUnset: priv.paybackTarget() === undefined,
-        privateRecipientHex: priv.paybackRecipient()?.toHex(),
+        privateRecipientHex: priv.paybackRecipient().toHex(),
         noteType: pub.noteType(),
         serial: pub.serialNumber().toHex(),
         expectedSerial: publicNote.recipient().serialNum().toHex(),
@@ -326,7 +326,7 @@ test.describe("standard note decoders", () => {
     expect(result.publicPaybackType).toBe(result.expectedPublic);
     expect(result.privatePaybackType).toBe(result.expectedPrivate);
     expect(result.publicPaybackTarget).toBe(result.expectedSender);
-    expect(result.publicRecipientUnset).toBe(true);
+    expect(result.publicRecipientHex).toMatch(/^0x[0-9a-f]{64}$/);
     expect(result.privateTargetUnset).toBe(true);
     expect(result.privateRecipientHex).toMatch(/^0x[0-9a-f]{64}$/);
     expect(result.noteType).toBe(result.expectedPublic);

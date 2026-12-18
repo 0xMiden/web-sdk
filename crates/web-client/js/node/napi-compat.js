@@ -303,7 +303,7 @@ function patchSdkPrototypes(rawSdk) {
     [rawSdk.FeeSponsorshipNote, ["reclaimHeight"]],
     [rawSdk.NoteConsumptionStatus, ["consumableAfterBlock"]],
     [rawSdk.P2ideNote, ["reclaimHeight", "timelockHeight"]],
-    [rawSdk.SwapNote, ["paybackTarget", "paybackRecipient"]],
+    [rawSdk.SwapNote, ["paybackTarget"]],
     // The node holds only the commitment to the logs of a private account.
     [rawSdk.TransactionLogsInfo, ["logs"]],
   ]) {
