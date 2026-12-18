@@ -105,7 +105,9 @@ impl AccountBuilder {
             .clone()
             .build_with_schema_commitment()
             .map_err(|err| js_error_with_context(err, "Failed to build account"))?;
-        let seed = account.seed().expect("newly built account should always contain a seed");
+        let seed = account
+            .seed()
+            .ok_or_else(|| from_str_err("newly built account is missing a seed"))?;
         Ok(AccountBuilderResult {
             account: account.into(),
             seed: seed.into(),
@@ -120,7 +122,9 @@ impl AccountBuilder {
             .clone()
             .build()
             .map_err(|err| js_error_with_context(err, "Failed to build account"))?;
-        let seed = account.seed().expect("newly built account should always contain a seed");
+        let seed = account
+            .seed()
+            .ok_or_else(|| from_str_err("newly built account is missing a seed"))?;
         Ok(AccountBuilderResult {
             account: account.into(),
             seed: seed.into(),
