@@ -5,7 +5,7 @@ use super::models::transaction_filter::TransactionFilter;
 use super::models::transaction_id::TransactionId;
 use super::models::transaction_logs::TransactionLogs;
 use super::models::transaction_record::TransactionRecord;
-use crate::platform::{JsErr, from_str_err};
+use crate::platform::JsErr;
 use crate::{WebClient, js_error_with_context};
 
 #[js_export]
@@ -41,8 +41,7 @@ impl WebClient {
         &self,
         transaction_id: &TransactionId,
     ) -> Result<Option<TransactionLogs>, JsErr> {
-        let mut guard = self.get_mut_inner().await;
-        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        let client = self.get_read_client()?;
         let logs = client
             .get_transaction_logs(transaction_id.into())
             .await
