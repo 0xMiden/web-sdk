@@ -94,25 +94,24 @@ describe("pswap lineages", () => {
     await upsert(dbId, "02", "0xa", "0xt2", FULLY_FILLED);
     await upsert(dbId, "03", "0xb", "0xt3", PSWAP_STATE_ACTIVE);
 
-    expect((await getPswapLineages(dbId, false))?.sort()).toEqual([
+    expect((await getPswapLineages(dbId, "all"))?.sort()).toEqual([
       "AQ==",
       "Ag==",
       "Aw==",
     ]);
-    expect((await getPswapLineages(dbId, true))?.sort()).toEqual([
+    expect((await getPswapLineages(dbId, "active"))?.sort()).toEqual([
       "AQ==",
       "Aw==",
     ]);
-    expect((await getPswapLineages(dbId, false, "0xa"))?.sort()).toEqual([
-      "AQ==",
-      "Ag==",
-    ]);
+    expect(
+      (await getPswapLineages(dbId, { creatorAccountId: "0xa" }))?.sort()
+    ).toEqual(["AQ==", "Ag=="]);
   });
 
   it("rejects every operation on a database that was never opened", async () => {
     await expect(getPswapLineage("never-opened", "01")).rejects.toThrow();
     await expect(getPswapOrderIdByTip("never-opened", "0xt")).rejects.toThrow();
-    await expect(getPswapLineages("never-opened", false)).rejects.toThrow();
+    await expect(getPswapLineages("never-opened", "all")).rejects.toThrow();
     await expect(
       upsert("never-opened", "01", "0xa", "0xt", PSWAP_STATE_ACTIVE)
     ).rejects.toThrow();

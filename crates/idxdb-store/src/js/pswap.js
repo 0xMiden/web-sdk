@@ -23,27 +23,24 @@ export async function getPswapOrderIdByTip(dbId, tip) {
         logWebStoreError(error, `Error while fetching PSWAP lineage by tip: ${tip}`);
     }
 }
-/**
- * Returns the records of the lineages that match the filter: the active lineages if `activeOnly`
- * is true, else the lineages of `creatorAccountId` if it is set, else every lineage.
- */
-export async function getPswapLineages(dbId, activeOnly, creatorAccountId) {
+/** Returns the records of the lineages that match the filter. */
+export async function getPswapLineages(dbId, filter) {
     try {
         const table = getDatabase(dbId).pswapLineages;
         let lineages;
-        if (activeOnly) {
+        if (filter === "all") {
+            lineages = await table.toArray();
+        }
+        else if (filter === "active") {
             lineages = await table
                 .filter((l) => l.state === PSWAP_STATE_ACTIVE)
                 .toArray();
         }
-        else if (creatorAccountId !== undefined) {
+        else {
             lineages = await table
                 .where("creatorAccountId")
-                .equals(creatorAccountId)
+                .equals(filter.creatorAccountId)
                 .toArray();
-        }
-        else {
-            lineages = await table.toArray();
         }
         return lineages.map((lineage) => uint8ArrayToBase64(lineage.record));
     }
