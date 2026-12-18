@@ -139,6 +139,42 @@ export async function getInputNotesFromScriptRoots(dbId, scriptRoots) {
         logWebStoreError(err, "Failed to get input notes from script roots");
     }
 }
+// Consumed notes come back in on-chain execution order, as `Store::get_input_notes` specifies for
+// `NoteFilter::Consumed`: block height, then transaction order within the block with notes that
+// have none last, then details commitment, the tie-break `getInputNoteAfter` pages by.
+export async function getInputNotesInConsumptionOrder(dbId, states) {
+    try {
+        const db = getDatabase(dbId);
+        const { notes, scripts } = await db.dexie.transaction("r", [db.inputNotes, db.notesScripts], async () => {
+            const notes = await db.inputNotes
+                .where("stateDiscriminant")
+                .anyOf(states)
+                .toArray();
+            notes.sort(compareConsumption);
+            const scripts = await getNoteScripts(dbId, notes.map((note) => note.scriptRoot));
+            return { notes, scripts };
+        });
+        return processInputNotes(notes, scripts);
+    }
+    catch (err) {
+        logWebStoreError(err, "Failed to get input notes in consumption order");
+    }
+}
+// A missing height sorts first, as SQL NULL does in the SQLite store's ascending order, and a
+// missing tx order sorts after every tx order of its block.
+function compareConsumption(a, b) {
+    const byBlock = (a.consumedBlockHeight ?? -1) - (b.consumedBlockHeight ?? -1);
+    if (byBlock !== 0)
+        return byBlock;
+    const byMissingOrder = (a.consumedTxOrder == null ? 1 : 0) - (b.consumedTxOrder == null ? 1 : 0);
+    if (byMissingOrder !== 0)
+        return byMissingOrder;
+    const byTxOrder = (a.consumedTxOrder ?? 0) - (b.consumedTxOrder ?? 0);
+    if (byTxOrder !== 0)
+        return byTxOrder;
+    // The details commitment is the primary key, so two notes never tie here.
+    return a.detailsCommitment < b.detailsCommitment ? -1 : 1;
+}
 export async function getOutputNotesFromDetailsCommitments(dbId, detailsCommitments) {
     try {
         const db = getDatabase(dbId);
@@ -171,6 +207,29 @@ export async function getOutputNotesFromIds(dbId, noteIds) {
     }
     catch (err) {
         logWebStoreError(err, "Failed to get output notes from IDs");
+    }
+}
+// A sent note stores its script root only once its recipient is known, so a note
+// without one never matches, as in the SQLite store. Output notes have no index on
+// the root, so this reads the table through a filter.
+export async function getOutputNotesFromScriptRoots(dbId, scriptRoots) {
+    try {
+        const db = getDatabase(dbId);
+        if (scriptRoots.length === 0) {
+            return [];
+        }
+        const roots = new Set(scriptRoots);
+        const { notes, scripts } = await db.dexie.transaction("r", [db.outputNotes, db.notesScripts], async () => {
+            const notes = await db.outputNotes
+                .filter((note) => note.scriptRoot !== undefined && roots.has(note.scriptRoot))
+                .toArray();
+            const scripts = await getNoteScripts(dbId, notes.map((note) => note.scriptRoot));
+            return { notes, scripts };
+        });
+        return processOutputNotes(notes, scripts);
+    }
+    catch (err) {
+        logWebStoreError(err, "Failed to get output notes from script roots");
     }
 }
 // Expected, Unverified, Committed, ProcessingAuthenticated and ProcessingUnauthenticated.

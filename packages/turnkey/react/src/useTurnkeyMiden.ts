@@ -40,6 +40,11 @@ export function useTurnkeyMiden(
     [wallets]
   );
 
+  // The client depends on the organization id, not on the session object:
+  // Turnkey replaces that object on every session refresh, and a refresh
+  // must not rebuild the client.
+  const organizationId = opts.organizationId || session?.organizationId;
+
   useEffect(() => {
     if (embeddedWallets.length === 0) {
       setClient(null);
@@ -52,7 +57,6 @@ export function useTurnkeyMiden(
       return;
     }
 
-    const organizationId = opts.organizationId || session?.organizationId;
     if (!organizationId) {
       console.warn("No organization ID found");
       return;
@@ -113,14 +117,13 @@ export function useTurnkeyMiden(
   }, [
     embeddedWallets,
     httpClient,
-    session,
+    organizationId,
     nodeUrl,
     storageMode,
     opts.accountSeed,
     opts.noteTransportUrl,
     opts.endpoint,
     opts.callbackTimeoutMs,
-    opts.organizationId,
   ]);
 
   return {

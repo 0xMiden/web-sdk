@@ -14,6 +14,7 @@ const NODE_BINS = [
   "miden-remote-prover",
   "miden-funding-service",
   "miden-note-transport",
+  "miden-genesis",
 ];
 
 function setupFixture(t, cargoLockContent) {
@@ -234,7 +235,7 @@ test("patch-linked-test-node.sh leaves web-sdk start-test-node.sh untouched and 
   assert.match(patched, /fee-collector deploy/);
 });
 
-test("start-test-node.sh embeds matching raw-hex validator keys", () => {
+test("start-test-node.sh embeds matching validator keys", () => {
   const script = fs.readFileSync(
     path.join(__dirname, "start-test-node.sh"),
     "utf8"
@@ -251,9 +252,12 @@ test("start-test-node.sh embeds matching raw-hex validator keys", () => {
 
   assert.match(signingKey, /^[0-9a-f]{64}$/);
   assert.match(encryptionKey, /^[0-9a-f]{64}$/);
-  assert.match(validatorPublicKey, /^(02|03)[0-9a-f]{64}$/);
+  assert.match(validatorPublicKey, /^0x(02|03)[0-9a-f]{64}$/);
 
   const ecdh = require("node:crypto").createECDH("secp256k1");
   ecdh.setPrivateKey(signingKey, "hex");
-  assert.equal(ecdh.getPublicKey("hex", "compressed"), validatorPublicKey);
+  assert.equal(
+    `0x${ecdh.getPublicKey("hex", "compressed")}`,
+    validatorPublicKey
+  );
 });

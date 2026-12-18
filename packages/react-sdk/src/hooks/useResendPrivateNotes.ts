@@ -4,6 +4,7 @@ import { runExclusiveDirect } from "../utils/runExclusive";
 import { PrivateNoteDeliveryError } from "../utils/errors";
 import type { PrivateNoteResendRequest } from "../utils/errors";
 import { deliverPrivateNotes } from "../utils/privateNoteDelivery";
+import { useLatestInvocation } from "./useLatestInvocation";
 
 export interface UseResendPrivateNotesResult {
   /**
@@ -11,9 +12,9 @@ export interface UseResendPrivateNotesResult {
    * with a `PrivateNoteDeliveryError` naming the ones that still failed.
    */
   resend: (request: PrivateNoteResendRequest) => Promise<void>;
-  /** Whether a resend is in progress */
+  /** Whether the latest resend is in progress */
   isLoading: boolean;
-  /** Error from the last resend, cleared when one succeeds */
+  /** Error from the latest resend, cleared when a new resend starts */
   error: Error | null;
 }
 
@@ -57,6 +58,8 @@ export function useResendPrivateNotes(): UseResendPrivateNotesResult {
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Only the latest call publishes `isLoading` and `error`.
+  const { begin, current } = useLatestInvocation();
 
   const resend = useCallback(
     async (request: PrivateNoteResendRequest): Promise<void> => {
@@ -64,6 +67,7 @@ export function useResendPrivateNotes(): UseResendPrivateNotesResult {
         throw new Error("Miden client is not ready");
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setError(null);
 
@@ -82,13 +86,13 @@ export function useResendPrivateNotes(): UseResendPrivateNotesResult {
         }
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
+        if (current(epoch)) setError(error);
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, runExclusive]
+    [client, isReady, runExclusive, begin, current]
   );
 
   return { resend, isLoading, error };

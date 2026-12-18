@@ -228,6 +228,26 @@ test.describe("MidenClient API - Mock Chain", () => {
     expect(rpcClient.endpoint()).toBe(sdk.Endpoint.devnet().toString());
   });
 
+  test("Endpoint names mainnet, testnet, devnet and a local node", async ({
+    sdk,
+  }) => {
+    const mainnet = sdk.Endpoint.mainnet();
+    expect(mainnet.toString()).toBe("https://rpc.mainnet.miden.io");
+    expect(mainnet.protocol).toBe("https");
+    expect(mainnet.host).toBe("rpc.mainnet.miden.io");
+    expect(mainnet.port).toBeUndefined();
+    expect(new sdk.RpcClient(sdk.Endpoint.mainnet()).endpoint()).toBe(
+      mainnet.toString()
+    );
+    expect(sdk.Endpoint.testnet().toString()).toBe(
+      "https://rpc.testnet.miden.io"
+    );
+    expect(sdk.Endpoint.devnet().toString()).toBe(
+      "https://rpc.devnet.miden.io"
+    );
+    expect(sdk.Endpoint.localhost().toString()).toBe("http://localhost:57291");
+  });
+
   test("full flow: create accounts, mint, consume, check balance", async ({
     sdk,
   }) => {
@@ -465,6 +485,40 @@ test.describe("MidenClient API - Mock Chain", () => {
     const found = await client.accounts.get(wallet);
     expect(found === null).toBe(false);
     expect(found?.id() != null).toBe(true);
+  });
+
+  test("keystore.getAccountId returns null for a commitment with no account", async ({
+    sdk,
+  }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    const wallet = await client.accounts.create();
+    const [commitment] = await client.keystore.getCommitments(wallet.id());
+
+    const held = await client.keystore.getAccountId(commitment);
+    expect(held?.toString()).toBe(wallet.id().toString());
+    const unknown = await client.keystore.getAccountId(
+      sdk.Word.fromHex("0x" + "ab".repeat(32))
+    );
+    expect(unknown).toBeNull();
+  });
+
+  test("keystore.get returns null for a commitment with no key", async ({
+    sdk,
+  }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    const wallet = await client.accounts.create();
+    const [commitment] = await client.keystore.getCommitments(wallet.id());
+
+    const held = await client.keystore.get(commitment);
+    expect(held?.publicKey().toCommitment().toHex()).toBe(commitment.toHex());
+    const unknown = await client.keystore.get(
+      sdk.Word.fromHex("0x" + "ab".repeat(32))
+    );
+    expect(unknown).toBeNull();
   });
 
   test("transactions.list with no query returns all", async ({ sdk }) => {
@@ -864,6 +918,78 @@ test.describe("MidenClient API - Mock Chain", () => {
 
     const sent = await client.notes.listSent();
     expect(sent.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("absent optional values read undefined, as the declarations say", async ({
+    sdk,
+  }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    expect(sdk.TransactionProver.newLocalProver().endpoint()).toBeUndefined();
+    const pending = sdk.TransactionStatus.pending();
+    expect(pending.getBlockNum()).toBeUndefined();
+    expect(pending.getCommitTimestamp()).toBeUndefined();
+
+    const wallet = await client.accounts.create();
+    const faucet = await client.accounts.create({
+      type: "FungibleFaucet",
+      symbol: "DAG",
+      decimals: 8,
+      maxSupply: sdk.u64(10000000),
+    });
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(500),
+    });
+    client.proveBlock();
+    await client.sync();
+    // Minted again without a block, so this note is still expected.
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(7),
+    });
+
+    expect((await client.accounts.get(wallet)).networkNoteAllowlist()).toBe(
+      undefined
+    );
+    const [committed] = await client.notes.list({ status: "committed" });
+    expect(committed.consumerTransactionId()).toBeUndefined();
+    const [expectedSent] = await client.notes.listSent({ status: "expected" });
+    expect(expectedSent.inclusionProof()).toBeUndefined();
+  });
+
+  test("notes.listSent filters sent notes by script root", async ({ sdk }) => {
+    const MidenClient = await createMidenClient(sdk);
+    test.skip(!MidenClient, "requires napi binary (Node.js only)");
+    const client = await MidenClient.createMock();
+    const wallet = await client.accounts.create();
+    const faucet = await client.accounts.create({
+      type: "FungibleFaucet",
+      symbol: "DAG",
+      decimals: 8,
+      maxSupply: sdk.u64(10000000),
+    });
+
+    await client.transactions.mint({
+      account: faucet,
+      to: wallet,
+      amount: sdk.u64(500),
+    });
+    client.proveBlock();
+    await client.sync();
+
+    // The mint sends a P2ID note, so it matches the P2ID root and not P2IDE's.
+    const p2id = await client.notes.listSent({
+      scriptRoots: [sdk.NoteScript.p2id().root()],
+    });
+    const p2ide = await client.notes.listSent({
+      scriptRoots: [sdk.NoteScript.p2ide().root().toHex()],
+    });
+    expect(p2id.length).toBe(1);
+    expect(p2ide).toEqual([]);
   });
 
   test("notes.listAvailable returns consumable notes", async ({ sdk }) => {

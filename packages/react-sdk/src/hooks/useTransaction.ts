@@ -8,6 +8,7 @@ import type {
 import { parseAccountId, parseAddress } from "../utils/accountParsing";
 import { runExclusiveDirect } from "../utils/runExclusive";
 import { MidenError } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { proveWithFallback } from "../utils/prover";
 import { useMidenStore } from "../store/MidenStore";
 import {
@@ -120,6 +121,7 @@ export function useTransaction(): UseTransactionResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const execute = useCallback(
     async (options: ExecuteTransactionOptions): Promise<TransactionResult> => {
@@ -137,6 +139,7 @@ export function useTransaction(): UseTransactionResult {
       assertAnchorValueUsable(options);
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
@@ -176,7 +179,7 @@ export function useTransaction(): UseTransactionResult {
         });
 
         // Step 2: Prove (with fallback)
-        setStage("proving");
+        if (current(epoch)) setStage("proving");
         const proverConfig = useMidenStore.getState().config;
         const provenTransaction = await proveWithFallback(
           (resolvedProver) =>
@@ -187,7 +190,7 @@ export function useTransaction(): UseTransactionResult {
         );
 
         // Step 3: Submit
-        setStage("submitting");
+        if (current(epoch)) setStage("submitting");
         const submissionHeight = await runExclusiveSafe(() =>
           client.submitProvenTransaction(provenTransaction, txResult)
         );
@@ -215,29 +218,30 @@ export function useTransaction(): UseTransactionResult {
         }
 
         const txSummary = { transactionId: txIdHex };
-        setStage("complete");
-        setResult(txSummary);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(txSummary);
         await sync();
         return txSummary;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
-        setStage("idle");
+        if (current(epoch)) setError(error);
+        if (current(epoch)) setStage("idle");
         throw error;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
         isBusyRef.current = false;
       }
     },
-    [client, isReady, runExclusive, sync]
+    [client, isReady, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     execute,

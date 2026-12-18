@@ -79,6 +79,87 @@ test.describe("mock chain tests", () => {
     expect(result.finalBalance).toEqual("1000");
   });
 
+  test("consumed filter returns block order when it opposes details-commitment order", async ({
+    run,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name === "nodejs",
+      "IndexedDB dispatch is browser-only"
+    );
+    const result = await run(async ({ client, sdk }) => {
+      await client.syncState();
+      const wallet = await client.newWallet(
+        sdk.AccountStorageMode.private(),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      const faucet = await client.newFaucet(
+        sdk.AccountStorageMode.private(),
+        false,
+        "DAG",
+        "DAG",
+        8,
+        sdk.u64(10000000),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      for (const amount of [1000, 2000]) {
+        const request = await client.newMintTransactionRequest(
+          wallet.id(),
+          faucet.id(),
+          sdk.NoteType.Public,
+          sdk.u64(amount)
+        );
+        await client.submitNewTransaction(faucet.id(), request);
+      }
+      await client.proveBlock();
+      await client.syncState();
+
+      const committed = await client.getInputNotes(
+        new sdk.NoteFilter(sdk.NoteFilterTypes.Committed)
+      );
+      if (committed.length !== 2) {
+        throw new Error(
+          `Expected two committed notes, received ${committed.length}`
+        );
+      }
+      const byCommitment = committed
+        .map((note) => ({
+          id: note.id().toString(),
+          commitment: note.detailsCommitment().toHex(),
+        }))
+        .sort((a, b) => (a.commitment < b.commitment ? -1 : 1))
+        .map((note) => note.id);
+      const byConsumption = [...byCommitment].reverse();
+      for (const id of byConsumption) {
+        const note = await client.getInputNote(id);
+        const request = await client.newConsumeTransactionRequest(
+          [note.toNote()],
+          wallet.id()
+        );
+        await client.submitNewTransaction(wallet.id(), request);
+        await client.proveBlock();
+        await client.syncState();
+      }
+
+      const consumed = await client.getInputNotes(
+        new sdk.NoteFilter(sdk.NoteFilterTypes.Consumed)
+      );
+      return {
+        byCommitment,
+        byConsumption,
+        consumedIds: consumed.map((note) => note.id().toString()),
+        consumedStates: consumed.map((note) => note.state()),
+        localState: sdk.InputNoteState.ConsumedAuthenticatedLocal,
+      };
+    });
+
+    expect(result.byConsumption).not.toEqual(result.byCommitment);
+    expect(result.consumedStates).toEqual([
+      result.localState,
+      result.localState,
+    ]);
+    expect(result.consumedIds).toEqual(result.byConsumption);
+  });
+
   test("note reads match caller-supplied nullifiers", async ({ run }) => {
     const result = await run(async ({ client, sdk }) => {
       await client.syncState();

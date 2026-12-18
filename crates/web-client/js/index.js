@@ -331,6 +331,37 @@ const deserializeError = (errorLike) => {
   return reconstructedError;
 };
 
+const REVIEW_LOG_KEYS = ["transactionReviewUrl", "pendingTransactionId"];
+
+// The caller still receives the review target. The logged object does not.
+const loggedRejection = (error) => {
+  if (
+    error === null ||
+    typeof error !== "object" ||
+    !REVIEW_LOG_KEYS.some((key) =>
+      Object.prototype.hasOwnProperty.call(error, key)
+    )
+  ) {
+    return error;
+  }
+  const view = new Error(
+    typeof error.message === "string" ? error.message : undefined
+  );
+  view.name = error.name;
+  if (typeof error.stack === "string") view.stack = error.stack;
+  if (error.cause !== undefined) view.cause = error.cause;
+  for (const key of [
+    "code",
+    "help",
+    "masm",
+    "submissionId",
+    "transactionIds",
+  ]) {
+    if (error[key] !== undefined) view[key] = error[key];
+  }
+  return view;
+};
+
 export const MidenArrays = {};
 
 let wasmModule = null;
@@ -848,7 +879,7 @@ class WebClient {
               error instanceof Error ? error : deserializeError(error);
             console.error(
               `WebClient: Error from worker in ${methodName}:`,
-              workerError
+              loggedRejection(workerError)
             );
             reject(workerError);
           } else {
@@ -1699,7 +1730,10 @@ class WebClient {
 
         return transactionResult.id();
       } catch (error) {
-        console.error("INDEX.JS: Error in submitNewTransaction:", error);
+        console.error(
+          "INDEX.JS: Error in submitNewTransaction:",
+          loggedRejection(error)
+        );
         throw error;
       }
     }, MethodName.SUBMIT_NEW_TRANSACTION);
@@ -1833,7 +1867,7 @@ class WebClient {
     } catch (error) {
       console.error(
         "INDEX.JS: Error in submitNewTransactionBatch (worker):",
-        error
+        loggedRejection(error)
       );
       throw error;
     }
@@ -1865,7 +1899,7 @@ class WebClient {
     } catch (error) {
       console.error(
         "INDEX.JS: Error in submitNewTransactionBatch (in-thread):",
-        error
+        loggedRejection(error)
       );
       throw error;
     }
@@ -1911,7 +1945,7 @@ class WebClient {
       } catch (error) {
         console.error(
           "INDEX.JS: Error in submitNewTransactionWithProver:",
-          error
+          loggedRejection(error)
         );
         throw error;
       }
@@ -1952,7 +1986,10 @@ class WebClient {
           new Uint8Array(serializedResultBytes)
         );
       } catch (error) {
-        console.error("INDEX.JS: Error in executeTransaction:", error);
+        console.error(
+          "INDEX.JS: Error in executeTransaction:",
+          loggedRejection(error)
+        );
         throw error;
       }
     }, MethodName.EXECUTE_TRANSACTION);
@@ -2005,7 +2042,10 @@ class WebClient {
           new Uint8Array(serializedResultBytes)
         );
       } catch (error) {
-        console.error("INDEX.JS: Error in executeTransactionAt:", error);
+        console.error(
+          "INDEX.JS: Error in executeTransactionAt:",
+          loggedRejection(error)
+        );
         throw error;
       }
     }, MethodName.EXECUTE_TRANSACTION_AT);
@@ -2613,7 +2653,10 @@ class MockWebClient extends WebClient {
         return transactionResult.id();
       });
     } catch (error) {
-      console.error("INDEX.JS: Error in submitNewTransaction:", error);
+      console.error(
+        "INDEX.JS: Error in submitNewTransaction:",
+        loggedRejection(error)
+      );
       throw error;
     }
   }
@@ -2711,7 +2754,7 @@ class MockWebClient extends WebClient {
     } catch (error) {
       console.error(
         "INDEX.JS: Error in submitNewTransactionWithProver:",
-        error
+        loggedRejection(error)
       );
       throw error;
     }

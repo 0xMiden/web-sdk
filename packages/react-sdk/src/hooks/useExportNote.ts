@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { NoteExportFormat } from "@miden-sdk/miden-sdk";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 
 export interface UseExportNoteResult {
   /** Export a note as serialized bytes */
@@ -39,6 +40,8 @@ export function useExportNote(): UseExportNoteResult {
 
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // Only the latest call, and nothing after reset(), publishes state.
+  const { begin, current } = useLatestInvocation();
 
   const exportNote = useCallback(
     async (noteId: string): Promise<Uint8Array> => {
@@ -46,6 +49,7 @@ export function useExportNote(): UseExportNoteResult {
         throw new Error("Miden client is not ready");
       }
 
+      const epoch = begin();
       setIsExporting(true);
       setError(null);
 
@@ -56,19 +60,20 @@ export function useExportNote(): UseExportNoteResult {
         return noteFile.serialize();
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
+        if (current(epoch)) setError(error);
         throw error;
       } finally {
-        setIsExporting(false);
+        if (current(epoch)) setIsExporting(false);
       }
     },
-    [client, isReady, runExclusive]
+    [client, isReady, runExclusive, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setIsExporting(false);
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     exportNote,

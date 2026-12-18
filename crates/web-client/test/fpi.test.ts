@@ -229,4 +229,34 @@ test.describe("fpi test", () => {
     expect(result.numStorageSlots).toBeGreaterThan(0);
     expect(result.headerNonceDefined).toBeDefined();
   });
+
+  test("ForeignAccount.public leaves the storage requirements usable", async ({
+    run,
+  }) => {
+    const result = await run(async ({ sdk, helpers }) => {
+      const mockClient = await helpers.createFreshMockClient();
+      const account = await mockClient.newWallet(
+        sdk.AccountStorageMode.public(),
+        sdk.AuthScheme.AuthRpoFalcon512,
+        new Uint8Array(32).fill(3)
+      );
+
+      // One requirements object reused across calls, as a caller does when it
+      // runs the same view call (executeProgram / useExecuteProgram) again.
+      const storage = new sdk.AccountStorageRequirements();
+      const first = sdk.ForeignAccount.public(account.id(), storage);
+      const second = sdk.ForeignAccount.public(account.id(), storage);
+
+      return {
+        accountId: account.id().toString(),
+        first: first.accountId().toString(),
+        second: second.accountId().toString(),
+        secondHasRequirements: !!second.storageSlotRequirements(),
+      };
+    });
+
+    expect(result.first).toEqual(result.accountId);
+    expect(result.second).toEqual(result.accountId);
+    expect(result.secondHasRequirements).toBe(true);
+  });
 });

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { usePswapCancel } from "../../hooks/usePswapCancel";
 import { useMiden } from "../../context/MidenProvider";
@@ -492,4 +493,15 @@ describe("usePswapCancel", () => {
       expect(noteRecord.toNote).toHaveBeenCalled();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: usePswapCancel,
+  invoke: (hook) =>
+    hook.pswapCancel({ accountId: "0xaccount", note: "0xpswap_note" }),
+  configureClient: () => ({
+    getInputNote: vi
+      .fn()
+      .mockResolvedValue(createMockInputNoteRecord("0xpswap_note")),
+  }),
 });

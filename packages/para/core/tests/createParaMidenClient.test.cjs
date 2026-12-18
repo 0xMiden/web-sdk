@@ -33,6 +33,7 @@ const loadMidenClient = (mocks) => {
     compiledModule._compile(outputText, filePath);
     return {
       createParaMidenClient: compiledModule.exports.createParaMidenClient,
+      signCb: compiledModule.exports.signCb,
       restore: () => {
         Module._load = originalLoad;
       },
@@ -98,6 +99,89 @@ const create = (createParaMidenClient) =>
     { endpoint: "https://rpc.testnet.miden.io", storageMode: "public" },
     false
   );
+
+// The mocks `signCb` needs, with `requireSuccessfulSignature` as Para 3.18
+// implements it (core-sdk dist/esm/utils/signing.js): it returns the signature
+// or throws TransactionReviewRequired for a request that awaits review.
+const buildSignMocks = (fromHexSigCalls) => {
+  const mocks = buildMocks(makeClient(async () => {}));
+  mocks["@miden-sdk/miden-sdk"].SigningInputs = {
+    deserialize: () => ({
+      toCommitment: () => ({ toHex: () => `0x${"00".repeat(32)}` }),
+      transactionSummaryPayload: () => ({}),
+    }),
+  };
+  mocks["@getpara/web-sdk"] = {
+    hexStringToBase64: (hex) => hex,
+    requireSuccessfulSignature: (result) => {
+      if ("signature" in result) return result.signature;
+      const error = new Error("transaction review required");
+      error.name = "TransactionReviewRequired";
+      error.transactionReviewUrl = result.transactionReviewUrl;
+      error.pendingTransactionId = result.pendingTransactionId;
+      throw error;
+    },
+  };
+  mocks["./utils.js"].fromHexSig = (hex) => {
+    fromHexSigCalls.push(hex);
+    return new Uint8Array([1]);
+  };
+  return mocks;
+};
+
+test("make test runs the Para signing regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/para\/core\/tests\/createParaMidenClient\.test\.cjs(?:\s|$)/m
+  );
+});
+
+test("signCb rejects with Para's TransactionReviewRequired when signing awaits review", async () => {
+  const fromHexSigCalls = [];
+  const { signCb, restore } = loadMidenClient(buildSignMocks(fromHexSigCalls));
+  try {
+    // Para's "handoff" review mode resolves a request that needs review this way.
+    const para = {
+      signMessage: async () => ({
+        pendingTransactionId: "pending-1",
+        transactionReviewUrl: "https://review.example/pending-1",
+      }),
+    };
+    await assert.rejects(
+      signCb(para, { id: "evm-1" }, false)(new Uint8Array(), new Uint8Array()),
+      {
+        name: "TransactionReviewRequired",
+        pendingTransactionId: "pending-1",
+        transactionReviewUrl: "https://review.example/pending-1",
+      }
+    );
+    assert.deepEqual(fromHexSigCalls, []);
+  } finally {
+    restore();
+  }
+});
+
+test("signCb returns the converted signature when Para signs", async () => {
+  const fromHexSigCalls = [];
+  const { signCb, restore } = loadMidenClient(buildSignMocks(fromHexSigCalls));
+  try {
+    const para = { signMessage: async () => ({ signature: "abcd" }) };
+    const sig = await signCb(
+      para,
+      { id: "evm-1" },
+      false
+    )(new Uint8Array(), new Uint8Array());
+    assert.deepEqual(sig, new Uint8Array([1]));
+    assert.deepEqual(fromHexSigCalls, ["abcd"]);
+  } finally {
+    restore();
+  }
+});
 
 test("createParaMidenClient terminates its client when account setup fails", async () => {
   const failure = new Error("sync failed");
@@ -266,8 +350,13 @@ for (const [label, relPath, extract] of [
     (c) => {
       const line = c
         .split("\n")
-        .find((entry) => entry.startsWith("* [FIX][para]"));
-      assert.ok(line, "CHANGELOG.md: missing * [FIX][para] entry");
+        .find(
+          (entry) =>
+            entry.startsWith("* [FIX][para]") &&
+            entry.includes("/rpc.Api") &&
+            entry.includes("noteTransportUrl")
+        );
+      assert.ok(line, "CHANGELOG.md: missing Para note transport entry");
       return line;
     },
   ],

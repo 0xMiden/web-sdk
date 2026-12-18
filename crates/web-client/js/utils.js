@@ -32,6 +32,26 @@ export function resolveAccountRef(ref, wasm) {
 }
 
 /**
+ * Resolves an AccountRef to an AccountId the SDK owns, so it can be handed to a
+ * WASM method that takes `AccountId` by value (and frees it).
+ *
+ * Strings and Account/AccountHeader references already resolve to a fresh
+ * handle, which is returned as is. An AccountId the caller passed in is copied
+ * so the caller's handle is not freed.
+ *
+ * @param {string | Account | AccountId} ref - The account reference to resolve.
+ * @param {object} wasm - The WASM module.
+ * @returns {AccountId} An AccountId safe to move into WASM.
+ */
+export function resolveOwnedAccountId(ref, wasm) {
+  const id = resolveAccountRef(ref, wasm);
+  if (typeof ref === "string" || (ref && typeof ref.id === "function")) {
+    return id;
+  }
+  return wasm.AccountId.fromHex(id.toString());
+}
+
+/**
  * Resolves an AccountRef to a WASM Address object.
  *
  * - Strings starting with bech32 prefixes (`m`) are parsed via `Address.fromBech32()`.

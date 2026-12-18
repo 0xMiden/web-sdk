@@ -10,6 +10,8 @@ import {
   transactionPage,
   transactionRequest,
   transactionAccount,
+  vaultPage,
+  vaultRequest,
 } from "./rpc-client-fixture";
 
 // Exercise the published WASM binding and its real gRPC-web transport without
@@ -32,6 +34,140 @@ async function respond(route: Route, message: Buffer) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto(rpcUrl);
+});
+
+test("getBlockByNumber sends the requested height and proof flag", async ({
+  page,
+}) => {
+  const requests: Buffer[] = [];
+  await page.route(
+    rpcRoutes.replace("*", "GetBlockByNumber"),
+    async (route) => {
+      requests.push(route.request().postDataBuffer()!.subarray(5));
+      await respond(route, Buffer.alloc(0));
+    }
+  );
+
+  const errors = await page.evaluate(async () => {
+    const sdk = await import("./index.js");
+    await sdk.MidenClient.ready();
+    const rpc = new sdk.RpcClient(new sdk.Endpoint(location.origin));
+    return Promise.all(
+      [undefined, true].map(async (includeProof) => {
+        try {
+          await rpc.getBlockByNumber(12, includeProof);
+        } catch (cause) {
+          return String(cause);
+        }
+      })
+    );
+  });
+
+  for (const error of errors) {
+    expect(error).toContain("GetBlockByNumberResponse.block");
+  }
+  expect(requests).toHaveLength(2);
+  expect(requests).toEqual(
+    expect.arrayContaining([
+      Buffer.from([0x0d, 12, 0, 0, 0, 0x10, 0]),
+      Buffer.from([0x0d, 12, 0, 0, 0, 0x10, 1]),
+    ])
+  );
+});
+
+test("syncChainMmr sends the current height and requests the proven tip", async ({
+  page,
+}) => {
+  const requests: Buffer[] = [];
+  await page.route(rpcRoutes.replace("*", "SyncChainMmr"), async (route) => {
+    requests.push(route.request().postDataBuffer()!.subarray(5));
+    await respond(route, Buffer.alloc(0));
+  });
+
+  const error = await page.evaluate(async () => {
+    const sdk = await import("./index.js");
+    await sdk.MidenClient.ready();
+    const rpc = new sdk.RpcClient(new sdk.Endpoint(location.origin));
+    try {
+      await rpc.syncChainMmr(12, true);
+    } catch (cause) {
+      return String(cause);
+    }
+  });
+
+  expect(error).toContain("block_range");
+  expect(requests).toEqual([Buffer.from([0x0d, 12, 0, 0, 0, 0x10, 2])]);
+});
+
+test("syncAccountVault scans every page and returns the merged patch", async ({
+  page,
+}) => {
+  const requests: ReturnType<typeof vaultRequest>[] = [];
+  await page.route(
+    rpcRoutes.replace("*", "SyncAccountVault"),
+    async (route) => {
+      const request = vaultRequest(route.request().postDataBuffer()!);
+      requests.push(request);
+      await respond(route, vaultPage(request.blockFrom === 10 ? 11 : 12));
+    }
+  );
+
+  const account = transactionAccounts[0];
+  const result = await page.evaluate(async (account) => {
+    const sdk = await import("./index.js");
+    await sdk.MidenClient.ready();
+    const rpc = new sdk.RpcClient(new sdk.Endpoint(location.origin));
+    const accountId = sdk.AccountId.fromHex(account);
+    const info = await rpc.syncAccountVault(10, 12, accountId);
+    const patch = info.vaultPatch();
+    return {
+      chainTip: info.chainTip(),
+      blockNum: info.blockNum(),
+      accountId: accountId.toString(),
+      empty: patch.isEmpty(),
+      isVaultPatch: patch instanceof sdk.AccountVaultPatch,
+    };
+  }, account);
+
+  expect(result).toEqual({
+    chainTip: 12,
+    blockNum: 12,
+    accountId: account,
+    empty: true,
+    isVaultPatch: true,
+  });
+  expect(requests).toEqual([
+    { blockFrom: 10, blockTo: 12, accountId: transactionAccount(account) },
+    { blockFrom: 12, blockTo: 12, accountId: transactionAccount(account) },
+  ]);
+});
+
+test("getRpcLimits exposes the five limits from the node", async ({ page }) => {
+  await page.route(rpcRoutes.replace("*", "GetLimits"), (route) =>
+    respond(route, limits)
+  );
+
+  const actual = await page.evaluate(async () => {
+    const sdk = await import("./index.js");
+    await sdk.MidenClient.ready();
+    const rpc = new sdk.RpcClient(new sdk.Endpoint(location.origin));
+    const result = await rpc.getRpcLimits();
+    return {
+      noteIds: result.noteIdsLimit(),
+      nullifiers: result.nullifiersLimit(),
+      accountIds: result.accountIdsLimit(),
+      noteTags: result.noteTagsLimit(),
+      vaultAssets: result.vaultAssetsLimit(),
+    };
+  });
+
+  expect(actual).toEqual({
+    noteIds: 1,
+    nullifiers: 1,
+    accountIds: 1,
+    noteTags: 1,
+    vaultAssets: 1,
+  });
 });
 
 test("syncTransactions exposes typed records through the WASM gRPC-web binding", async ({

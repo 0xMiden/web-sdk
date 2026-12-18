@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { usePswapCreate } from "../../hooks/usePswapCreate";
 import { useMiden } from "../../context/MidenProvider";
@@ -661,4 +662,27 @@ describe("usePswapCreate", () => {
       );
     });
   });
+});
+
+const pswapOptions = {
+  accountId: "0xaccount",
+  offeredFaucetId: "0xfaucetA",
+  offeredAmount: 100n,
+  requestedFaucetId: "0xfaucetB",
+  requestedAmount: 50n,
+};
+
+mutationStateCases({
+  useMutation: usePswapCreate,
+  invoke: (hook) => hook.pswapCreate(pswapOptions),
+  invalid: [
+    [
+      (hook) => hook.pswapCreate({ ...pswapOptions, offeredAmount: 0n }),
+      "offeredAmount must be greater than 0",
+    ],
+    [
+      (hook) => hook.pswapCreate({ ...pswapOptions, requestedAmount: 0n }),
+      "requestedAmount must be greater than 0",
+    ],
+  ],
 });

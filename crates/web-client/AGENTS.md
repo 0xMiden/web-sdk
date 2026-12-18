@@ -66,9 +66,10 @@ On testnet and devnet, `accounts.requestFundingNote(account, options?)` and
 `accounts.fundAccount(account, options?)` request the native fee asset from the
 public faucet. `requestFundingNote` returns the faucet receipt
 `{ noteId, transactionId, faucetId, amount }`, with a `null` mint transaction ID
-when the faucet omits it. `fundAccount` waits for the public P2ID note, checks
-that it contains the fee asset, and returns `{ noteId, transactionId, balance }`
-with the consumption transaction ID.
+when the faucet omits it. `fundAccount` waits for the public P2ID note and checks
+that it contains the fee asset. It rejects the note when its fee asset is below
+the requested amount recorded in the receipt. On success it returns
+`{ noteId, transactionId, balance }` with the consumption transaction ID.
 Defaults come from the RPC endpoint;
 other networks need `faucetUrl`. The mint request is never retried: after a
 failure that retains a `noteId`, resume that note instead of calling the faucet
@@ -106,6 +107,9 @@ const rpc = new RpcClient(Endpoint.testnet());
 const updates = await rpc.syncNullifiers(new Uint16Array([0x1234]), 100, 200);
 ```
 
+`Endpoint.mainnet()`, `Endpoint.devnet()` and `Endpoint.localhost()` name the
+other networks; `new Endpoint(rpcUrl)` takes any node URL.
+
 `syncNullifiers` copies prefixes before asynchronous work and scans duplicate
 prefixes once without changing the input array. On Node.js, use an
 `ArrayBuffer`-backed `Uint16Array`; shared backing memory is rejected during
@@ -115,6 +119,16 @@ The block range is inclusive; results are prefix matches, exposed as
 `NullifierUpdate` objects with `nullifier()` and `blockNum()`. Filter by the full
 nullifier yourself and keep the upper bound at or below the node's chain tip.
 This client opens no local store.
+
+Use `rpc.getBlockByNumber(blockNum, includeProof?)` for `BlockWithProof`
+and `rpc.syncChainMmr(currentBlockHeight, proven?)` for `ChainMmrInfo`.
+Pass `true` to request an execution proof or to target the proven tip,
+respectively. Verify node-reported block and MMR data against trusted chain
+state when authentication is required. Use
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` for the merged
+`AccountVaultInfo` reported by the connected node within an inclusive range.
+Verify balances against authenticated account state when needed. Use
+`rpc.getRpcLimits()` for the node's per-request `RpcLimits`.
 
 To find included transactions, call
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns every matching

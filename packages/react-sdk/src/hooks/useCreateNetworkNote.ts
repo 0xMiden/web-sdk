@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
+import { useLatestInvocation } from "./useLatestInvocation";
 import {
   AccountStorageRequirements,
   Felt,
@@ -52,6 +53,7 @@ export function useCreateNetworkNote(): UseCreateNetworkNoteResult {
   const [isLoading, setIsLoading] = useState(false);
   const [stage, setStage] = useState<TransactionStage>("idle");
   const [error, setError] = useState<Error | null>(null);
+  const { begin, current } = useLatestInvocation();
 
   const createNetworkNote = useCallback(
     async (options: CreateNetworkNoteOptions): Promise<NetworkNoteResult> => {
@@ -69,9 +71,11 @@ export function useCreateNetworkNote(): UseCreateNetworkNoteResult {
         );
       }
 
+      const epoch = begin();
       setIsLoading(true);
       setStage("executing");
       setError(null);
+      setResult(null);
 
       try {
         const built = await runExclusiveSafe(async () => {
@@ -162,28 +166,29 @@ export function useCreateNetworkNote(): UseCreateNetworkNoteResult {
           return { txId: txId.toHex(), note } as NetworkNoteResult;
         });
 
-        setStage("complete");
-        setResult(built);
+        if (current(epoch)) setStage("complete");
+        if (current(epoch)) setResult(built);
         await sync();
         return built;
       } catch (err) {
         const e = err instanceof Error ? err : new Error(String(err));
-        setError(e);
-        setStage("idle");
+        if (current(epoch)) setError(e);
+        if (current(epoch)) setStage("idle");
         throw e;
       } finally {
-        setIsLoading(false);
+        if (current(epoch)) setIsLoading(false);
       }
     },
-    [client, isReady, prover, runExclusive, sync]
+    [client, isReady, prover, runExclusive, sync, begin, current]
   );
 
   const reset = useCallback(() => {
+    begin();
     setResult(null);
     setIsLoading(false);
     setStage("idle");
     setError(null);
-  }, []);
+  }, [begin]);
 
   return { createNetworkNote, result, isLoading, stage, error, reset };
 }
