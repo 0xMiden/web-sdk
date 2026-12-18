@@ -765,6 +765,7 @@ impl WebClient {
 
         let rng = create_rng(seed)?;
 
+        self.release_store_at(&db_path).await;
         let store: Arc<dyn Store> = Arc::new(
             miden_client_sqlite_store::SqliteStore::new(db_path.into())
                 .await
@@ -788,6 +789,39 @@ impl WebClient {
         .await?;
 
         Ok("Client created successfully".to_string())
+    }
+
+    /// Drops the client this `WebClient` holds when that client has the store at `db_path` open.
+    ///
+    /// A SQLite store keeps a lock on its file for as long as it lives, so the client that a new
+    /// one replaces has to let go of the store before the same file can be opened again. A client
+    /// on another store is kept, and stays in place when creating the new one fails.
+    pub(crate) async fn release_store_at(&self, db_path: &str) {
+        use std::path::Path;
+
+        let same_file = |open: &str| {
+            let (open, requested) = (Path::new(open), Path::new(db_path));
+            open == requested
+                || matches!(
+                    (open.canonicalize(), requested.canonicalize()),
+                    (Ok(open), Ok(requested)) if open == requested
+                )
+        };
+        let holds_store = self
+            .read_client
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|client| same_file(client.store_identifier()));
+        if !holds_store {
+            return;
+        }
+
+        self.read_client
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        self.inner.lock().await.take();
     }
 
     #[allow(clippy::too_many_arguments)]

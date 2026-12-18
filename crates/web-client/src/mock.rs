@@ -131,6 +131,7 @@ impl WebClient {
 
         let rng = create_rng(seed)?;
 
+        self.release_store_at(&db_path).await;
         let store: Arc<dyn Store> = Arc::new(
             miden_client_sqlite_store::SqliteStore::new(db_path.into())
                 .await
