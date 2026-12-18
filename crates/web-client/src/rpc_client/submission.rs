@@ -296,13 +296,13 @@ mod tests {
         PartialStorage,
     };
     use miden_protocol::asset::PartialVault;
-    use miden_protocol::block::code_tree::CodePatch;
     use miden_protocol::crypto::dsa::eddsa_25519_sha512::KeyExchangeKey;
     use miden_protocol::crypto::ies::{SealedMessage, UnsealingKey};
     use miden_protocol::testing::dummy_execution_proof;
     use miden_protocol::transaction::{
         OutputNote,
         PublicTransactionLogs,
+        TransactionCodePatch,
         TransactionLogDetails,
         TxAccountUpdate,
     };
@@ -410,7 +410,7 @@ mod tests {
                         inputs.0.ref_block() + 10,
                         dummy_execution_proof(),
                         TransactionLogDetails::Private(NativeWord::empty()),
-                        CodePatch::default(),
+                        TransactionCodePatch::default(),
                     )
                     .unwrap(),
                 )
@@ -434,6 +434,7 @@ mod tests {
             proposal.batch_expiration_block_num(),
             proposal.transaction_headers(),
             PublicTransactionLogs::from_batch(&proposal).unwrap(),
+            proposal.code_patch().clone(),
             dummy_execution_proof(),
         )
         .unwrap();

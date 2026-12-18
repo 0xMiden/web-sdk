@@ -152,20 +152,21 @@ if node_binaries_installed; then
     echo "==> using cached node binaries ($NODE_DESC)"
 else
     echo "==> installing node binaries ($NODE_DESC)"
-    INSTALL_SPECS=("${NODE_BINS[@]}")
-    if [ "$NODE_SOURCE" = "git" ]; then
-        INSTALL_FLAGS=(--git "$NODE_URL" --rev "$NODE_REV")
-    else
-        INSTALL_FLAGS=()
-        INSTALL_SPECS=()
-        for bin in "${NODE_BINS[@]}"; do INSTALL_SPECS+=("$bin@$NODE_VERSION"); done
-    fi
     # Override the profile to drop debug info and strip symbols to reduce artifact size.
-    CARGO_PROFILE_RELEASE_DEBUG=false \
-    CARGO_PROFILE_RELEASE_STRIP=symbols \
-        cargo install --locked --root "$CACHE/install" --target-dir "$BUILD" \
-        ${INSTALL_FLAGS[@]+"${INSTALL_FLAGS[@]}"} \
-        "${INSTALL_SPECS[@]}"
+    install_node_binaries() {
+        CARGO_PROFILE_RELEASE_DEBUG=false \
+        CARGO_PROFILE_RELEASE_STRIP=symbols \
+            cargo install --locked --root "$CACHE/install" --target-dir "$BUILD" "$@"
+    }
+    if [ "$NODE_SOURCE" = "git" ]; then
+        install_node_binaries --git "$NODE_URL" --rev "$NODE_REV" "${NODE_BINS[@]}"
+    else
+        # One crate per call: a single call with every `name@version` spec reports some of the
+        # crates as not found in the registry, and each of them installs on its own.
+        for bin in "${NODE_BINS[@]}"; do
+            install_node_binaries "$bin@$NODE_VERSION"
+        done
+    fi
 fi
 
 if [ "$MODE" = "install-only" ]; then

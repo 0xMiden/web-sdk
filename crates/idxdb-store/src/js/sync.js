@@ -3,6 +3,7 @@ import { upsertTransactionRecord, insertTransactionScript, } from "./transaction
 import { upsertInputNote, upsertOutputNote } from "./notes.js";
 import { applyAccountPatch, applyFullAccountState, lockAccount, undoAccountStates, } from "./accounts.js";
 import { updateAccountWitness } from "./witnesses.js";
+import { insertProcedures } from "./code.js";
 import { logWebStoreError, putPartialBlockchainNodesNoOverwrite, uint8ArrayToBase64, } from "./utils.js";
 export async function getNoteTags(dbId) {
     try {
@@ -140,7 +141,8 @@ export async function removeNoteTag(dbId, tag, sourceNoteId, sourceAccountId, so
 }
 /**
  * Writes a sync result in one Dexie transaction: height, block headers and MMR nodes, notes,
- * transactions, account replacements and witnesses, patches, undo and locks. These commit or
+ * transactions, account replacements and witnesses, patches, undo, locks and the code that the
+ * sync adds to the code registry. These commit or
  * roll back together, so the height never moves past rows that were not written. The protocol
  * configuration is the one write outside it: the caller persists it first (a stored row without
  * its state write is unused, and the retried sync writes it again).
@@ -156,6 +158,7 @@ export async function applyStateSync(dbId, stateUpdate) {
     const accountPatches = stateUpdate.accountPatches ?? [];
     const undoAccountCommitments = stateUpdate.undoAccountCommitments ?? [];
     const lockedAccountIds = stateUpdate.lockedAccountIds ?? [];
+    const codeForests = stateUpdate.codeForests ?? [];
     const newBlockHeaders = reconstructFlattenedVec(flattenedNewBlockHeaders);
     const tablesToAccess = [
         db.chainAnchors,
@@ -177,6 +180,8 @@ export async function applyStateSync(dbId, stateUpdate) {
         db.historicalAccountAssets,
         db.accountCodes,
         db.accountWitnesses,
+        db.codeMastForests,
+        db.codeProcedures,
     ];
     return await db.dexie.transaction("rw", tablesToAccess, async (tx) => {
         // Account locks, the undo of discarded transactions and incremental patches commit with the
@@ -190,6 +195,9 @@ export async function applyStateSync(dbId, stateUpdate) {
         }
         for (const patch of accountPatches) {
             await applyAccountPatch(dbId, patch.accountId, patch.nonce, patch.updatedSlots, patch.changedMapEntries, patch.changedAssets, patch.codeRoot, patch.storageRoot, patch.vaultRoot, patch.committed, patch.commitment, patch.code, patch.initialAccountCommitment);
+        }
+        if (codeForests.length > 0) {
+            await insertProcedures(dbId, codeForests);
         }
         await Promise.all([
             Promise.all(serializedInputNotes.map((note) => {

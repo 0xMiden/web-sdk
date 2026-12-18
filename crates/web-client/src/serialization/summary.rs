@@ -1,52 +1,22 @@
-//! Protobuf messages of the transaction summary and of the signing inputs.
+//! Protobuf encodings of the transaction summary and of the signing inputs.
 //!
-//! The protocol defines no message for [`TransactionSummary`] or [`SigningInputs`], and neither
-//! type has a byte encoding of its own. The messages here are owned by this crate. They hold the
-//! `miden-objects` message of every part that has one.
+//! A [`TransactionSummary`] uses the canonical `miden-objects` `transaction.TransactionSummary`
+//! message. The protocol defines no message for [`SigningInputs`], so the message here is owned
+//! by this crate. It holds the `miden-objects` message of every part that has one.
 
 use alloc::vec::Vec;
 
+use miden_client::Felt;
 use miden_client::auth::SigningInputs;
 use miden_client::transaction::TransactionSummary;
-use miden_client::{Felt, Word};
 use miden_objects::{DecodeMessage, DecodeMessageExt, proto};
-use miden_protocol::account::AccountDelta;
-use miden_protocol::transaction::TransactionSummaryUserParams;
-use miden_protocol::utils::serde::{ByteReader, Deserializable, Serializable, SliceReader};
 use prost::Message;
 
 use crate::js_error_with_context;
-use crate::platform::{JsBytes, JsErr, from_str_err, js_to_bytes};
+use crate::platform::{JsBytes, JsErr, bytes_to_js, from_str_err, js_to_bytes};
 
 // MESSAGES
 // ================================================================================================
-
-/// A transaction summary.
-#[derive(Clone, PartialEq, Message)]
-pub struct TransactionSummaryMessage {
-    /// Byte encoding of the account delta, for which the protocol defines no message.
-    #[prost(bytes = "vec", tag = "1")]
-    pub account_delta: Vec<u8>,
-    #[prost(message, optional, tag = "2")]
-    pub input_notes: Option<proto::transaction::InputNotes>,
-    #[prost(message, optional, tag = "3")]
-    pub output_notes: Option<proto::transaction::RawOutputNotes>,
-    /// Reference block of the transaction.
-    #[prost(fixed32, tag = "4")]
-    pub block_number: u32,
-    /// Commitment of the reference block.
-    #[prost(message, optional, tag = "5")]
-    pub block_commitment: Option<proto::primitives::Word>,
-    /// Number of blocks after the reference block at which the transaction expires. Fits in 16
-    /// bits.
-    #[prost(uint32, tag = "6")]
-    pub expiration_delta: u32,
-    /// The elements that the user sets in the summary.
-    #[prost(message, repeated, tag = "7")]
-    pub user_params: Vec<proto::primitives::Felt>,
-    #[prost(message, optional, tag = "8")]
-    pub logs: Option<proto::transaction::TransactionLogs>,
-}
 
 /// The inputs of a signature.
 #[derive(Clone, PartialEq, Message)]
@@ -69,7 +39,7 @@ pub mod signing_inputs_message {
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Inputs {
         #[prost(message, tag = "1")]
-        TransactionSummary(super::TransactionSummaryMessage),
+        TransactionSummary(proto::transaction::TransactionSummary),
         #[prost(message, tag = "2")]
         Arbitrary(super::FeltsMessage),
         #[prost(message, tag = "3")]
@@ -79,78 +49,6 @@ pub mod signing_inputs_message {
 
 // CONVERSIONS
 // ================================================================================================
-
-impl From<&TransactionSummary> for TransactionSummaryMessage {
-    fn from(summary: &TransactionSummary) -> Self {
-        Self {
-            account_delta: summary.account_delta().to_bytes(),
-            input_notes: Some(summary.input_notes().into()),
-            output_notes: Some(summary.output_notes().into()),
-            block_number: summary.block_number().as_u32(),
-            block_commitment: Some(summary.block_commitment().into()),
-            expiration_delta: u32::from(summary.expiration_delta()),
-            user_params: summary.user_params().as_elements().iter().map(Into::into).collect(),
-            logs: Some(summary.logs().into()),
-        }
-    }
-}
-
-impl TryFrom<TransactionSummaryMessage> for TransactionSummary {
-    type Error = JsErr;
-
-    fn try_from(message: TransactionSummaryMessage) -> Result<Self, Self::Error> {
-        const CONTEXT: &str = "failed to deserialize TransactionSummary";
-        let invalid =
-            |err: &dyn core::fmt::Display| from_str_err(&alloc::format!("{CONTEXT}: {err}"));
-        let missing = |field: &str| from_str_err(&alloc::format!("{CONTEXT}: missing {field}"));
-
-        // `read_from_bytes` accepts bytes after the value, which the length check on the message
-        // cannot see.
-        let mut delta_reader = SliceReader::new(&message.account_delta);
-        let account_delta = AccountDelta::read_from(&mut delta_reader)
-            .map_err(|err| js_error_with_context(err, CONTEXT))?;
-        if delta_reader.has_more_bytes() {
-            return Err(invalid(&"the account delta has unused bytes"));
-        }
-        let input_notes = message
-            .input_notes
-            .ok_or_else(|| missing("input notes"))?
-            .decode_and_verify()
-            .map_err(|err| js_error_with_context(err, CONTEXT))?;
-        let output_notes = message
-            .output_notes
-            .ok_or_else(|| missing("output notes"))?
-            .decode_and_verify()
-            .map_err(|err| js_error_with_context(err, CONTEXT))?;
-        let block_commitment: Word = message
-            .block_commitment
-            .ok_or_else(|| missing("block commitment"))?
-            .decode_fields()
-            .map_err(|err| js_error_with_context(err, CONTEXT))?;
-        let expiration_delta = u16::try_from(message.expiration_delta)
-            .map_err(|_| invalid(&"the expiration delta does not fit in 16 bits"))?;
-        let user_params: [Felt; TransactionSummaryUserParams::NUM_ELEMENTS] =
-            decode_felts(message.user_params, CONTEXT)?
-                .try_into()
-                .map_err(|_| invalid(&"wrong number of user parameters"))?;
-        let logs = message
-            .logs
-            .ok_or_else(|| missing("logs"))?
-            .decode_and_verify()
-            .map_err(|err| js_error_with_context(err, CONTEXT))?;
-
-        Ok(TransactionSummary::new(
-            account_delta,
-            input_notes,
-            output_notes,
-            message.block_number.into(),
-            block_commitment,
-            expiration_delta,
-            TransactionSummaryUserParams::new(user_params),
-            logs,
-        ))
-    }
-}
 
 impl From<&SigningInputs> for SigningInputsMessage {
     fn from(inputs: &SigningInputs) -> Self {
@@ -177,9 +75,10 @@ impl TryFrom<SigningInputsMessage> for SigningInputs {
 
         const CONTEXT: &str = "failed to deserialize SigningInputs";
         match message.inputs {
-            Some(Inputs::TransactionSummary(summary)) => {
-                Ok(SigningInputs::TransactionSummary(alloc::boxed::Box::new(summary.try_into()?)))
-            },
+            Some(Inputs::TransactionSummary(summary)) => summary
+                .decode_and_verify()
+                .map(|summary| SigningInputs::TransactionSummary(alloc::boxed::Box::new(summary)))
+                .map_err(|err| js_error_with_context(err, CONTEXT)),
             Some(Inputs::Arbitrary(felts)) => {
                 Ok(SigningInputs::Arbitrary(decode_felts(felts.elements, CONTEXT)?))
             },
@@ -202,14 +101,22 @@ fn decode_felts(felts: Vec<proto::primitives::Felt>, context: &str) -> Result<Ve
 // BYTES
 // ================================================================================================
 
+/// Encodes a transaction summary as its `miden-objects` message.
+pub fn encode_transaction_summary(summary: &TransactionSummary) -> JsBytes {
+    bytes_to_js(&proto::transaction::TransactionSummary::from(summary).encode_to_vec())
+}
+
 /// Decodes the message of a transaction summary from an untrusted party. Rejects bytes that the
 /// message does not use, so a summary and the same summary with extra bytes do not both decode.
 pub fn decode_transaction_summary(bytes: &JsBytes) -> Result<TransactionSummary, JsErr> {
-    decode_exact::<TransactionSummaryMessage>(
-        &js_to_bytes(bytes),
-        "failed to deserialize TransactionSummary",
-    )?
-    .try_into()
+    decode_summary_exact(&js_to_bytes(bytes))
+}
+
+fn decode_summary_exact(bytes: &[u8]) -> Result<TransactionSummary, JsErr> {
+    const CONTEXT: &str = "failed to deserialize TransactionSummary";
+    decode_exact::<proto::transaction::TransactionSummary>(bytes, CONTEXT)?
+        .decode_and_verify()
+        .map_err(|err| js_error_with_context(err, CONTEXT))
 }
 
 /// Decodes the message of signing inputs.
@@ -234,14 +141,22 @@ fn decode_exact<M: Message + Default>(bytes: &[u8], context: &str) -> Result<M, 
 
 #[cfg(all(test, feature = "nodejs"))]
 mod tests {
+    use miden_client::Word;
     use miden_protocol::account::{
         AccountCodePatch,
+        AccountDelta,
         AccountId,
         AccountStoragePatch,
         AccountVaultDelta,
     };
     use miden_protocol::testing::account_id::ACCOUNT_ID_SENDER;
-    use miden_protocol::transaction::{InputNotes, RawOutputNotes, TransactionLogs};
+    use miden_protocol::transaction::{
+        InputNotes,
+        RawOutputNotes,
+        TransactionCodePatch,
+        TransactionLogs,
+        TransactionSummaryUserParams,
+    };
 
     use super::*;
 
@@ -260,6 +175,7 @@ mod tests {
             account_delta,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            TransactionCodePatch::default(),
             42_u32.into(),
             Word::from([1_u32, 2, 3, 4]),
             7,
@@ -269,11 +185,11 @@ mod tests {
     }
 
     fn summary_bytes() -> Vec<u8> {
-        TransactionSummaryMessage::from(&summary()).encode_to_vec()
+        proto::transaction::TransactionSummary::from(&summary()).encode_to_vec()
     }
 
     fn decode_summary(bytes: &[u8]) -> Result<TransactionSummary, JsErr> {
-        decode_exact::<TransactionSummaryMessage>(bytes, "summary")?.try_into()
+        decode_summary_exact(bytes)
     }
 
     fn decode_inputs(bytes: &[u8]) -> Result<SigningInputs, JsErr> {
@@ -294,12 +210,6 @@ mod tests {
         bytes.extend_from_slice(&[0x78, 0x01]);
         let error = decode_summary(&bytes).unwrap_err();
         assert!(error.reason.contains("the message has unused bytes"), "{}", error.reason);
-
-        // Bytes after the delta stay inside its field, so the message length still matches.
-        let mut message = TransactionSummaryMessage::from(&summary());
-        message.account_delta.extend_from_slice(&[0xde, 0xad]);
-        let error = decode_summary(&message.encode_to_vec()).unwrap_err();
-        assert!(error.reason.contains("account delta has unused bytes"), "{}", error.reason);
     }
 
     #[test]

@@ -141,6 +141,23 @@ pub struct JsStateSyncUpdate {
     /// Accounts to lock inside the sync transaction.
     #[wasm_bindgen(js_name = "lockedAccountIds")]
     pub locked_account_ids: Vec<String>,
+
+    /// MAST forests to add to the code registry inside the sync transaction.
+    #[wasm_bindgen(js_name = "codeForests")]
+    pub code_forests: Vec<JsCodeForest>,
+}
+
+/// A MAST forest to add to the code registry, with its procedure roots, in the shape
+/// `insertProcedures` takes.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Clone)]
+pub struct JsCodeForest {
+    #[wasm_bindgen(js_name = "commitment")]
+    pub commitment: String,
+    #[wasm_bindgen(js_name = "mast")]
+    pub mast: Vec<u8>,
+    #[wasm_bindgen(js_name = "procedureRoots")]
+    pub procedure_roots: Vec<String>,
 }
 
 /// An incremental account patch with the roots the SMT forest computed for it, in the shape
