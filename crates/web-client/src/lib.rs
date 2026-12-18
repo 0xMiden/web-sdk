@@ -39,7 +39,7 @@ use miden_client::transaction::{
     TransactionProverError,
 };
 #[cfg(feature = "browser")]
-use miden_client::vm::{ExecutionError, OperationError};
+use miden_client::vm::{ExecutionError, OperationError, ProcessorError};
 use miden_client::{Client, ClientError, ErrorHint};
 use models::code_builder::CodeBuilder;
 #[cfg(feature = "nodejs")]
@@ -994,7 +994,7 @@ fn masm_diagnostic(mut source: &(dyn Error + 'static)) -> Option<Object> {
         }
         source = source.source()?;
     };
-    let ExecutionError::OperationError { label, source_file, err } = execution else {
+    let ProcessorError::Operation(err) = execution.kind() else {
         return None;
     };
     let (OperationError::FailedAssertion { err_code, err_msg }
@@ -1014,24 +1014,27 @@ fn masm_diagnostic(mut source: &(dyn Error + 'static)) -> Option<Object> {
         );
     }
 
-    let start = label.start().to_u32();
-    let end = label.end().to_u32();
-    if let Some(file) = source_file
-        && !label.source_id().is_unknown()
-        && label.source_id() == file.id()
-        && !file.uri().as_str().trim().is_empty()
-        && start < end
-        && file.as_str().get(start as usize..end as usize).is_some()
+    if let Some(label) = execution.source_span()
+        && let Some(file) = execution.source_file()
     {
-        let span = Object::new();
-        let _ = Reflect::set(&span, &JsValue::from_str("start"), &JsValue::from(start));
-        let _ = Reflect::set(&span, &JsValue::from_str("end"), &JsValue::from(end));
-        let _ = Reflect::set(&diagnostic, &JsValue::from_str("span"), &span);
-        let _ = Reflect::set(
-            &diagnostic,
-            &JsValue::from_str("file"),
-            &JsValue::from_str(file.uri().as_str()),
-        );
+        let start = label.start().to_u32();
+        let end = label.end().to_u32();
+        if !label.source_id().is_unknown()
+            && label.source_id() == file.id()
+            && !file.uri().as_str().trim().is_empty()
+            && start < end
+            && file.as_str().get(start as usize..end as usize).is_some()
+        {
+            let span = Object::new();
+            let _ = Reflect::set(&span, &JsValue::from_str("start"), &JsValue::from(start));
+            let _ = Reflect::set(&span, &JsValue::from_str("end"), &JsValue::from(end));
+            let _ = Reflect::set(&diagnostic, &JsValue::from_str("span"), &span);
+            let _ = Reflect::set(
+                &diagnostic,
+                &JsValue::from_str("file"),
+                &JsValue::from_str(file.uri().as_str()),
+            );
+        }
     }
     Some(diagnostic)
 }
