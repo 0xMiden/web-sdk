@@ -7,8 +7,6 @@ export const CLIENT_VERSION_SETTING_KEY = "clientVersion";
  * refuses a dump without it.
  */
 export const PROTOCOL_V1_STAMP_KEY = "protocolV1";
-/** Prefix of the `clientConfig` key of a protocol configuration. */
-export const PROTOCOL_CONFIG_KEY_PREFIX = "protocol_config:";
 /** Mirrors `PswapLineageState::Active`, originally defined in miden-client. */
 export const PSWAP_STATE_ACTIVE = 0;
 /**
@@ -271,7 +269,8 @@ export async function readClientVersion(clientConfig) {
 /**
  * Splits the rows of the `settings` table, which version 14 removes, into the rows of the tables
  * that replace it. The user rows go to `userSettings`. Of the client rows, only the client
- * version and the protocol configurations go to `clientConfig`.
+ * version goes to `clientConfig`: that table holds protobuf messages, and the other client rows
+ * of `settings`, the protocol configurations included, hold the `Serializable` encoding.
  */
 function splitLegacySettings(rows) {
     const keyValue = ({ key, value }) => ({ key, value });
@@ -281,8 +280,7 @@ function splitLegacySettings(rows) {
             .map(keyValue),
         clientConfig: rows
             .filter((row) => row.scope === SETTING_SCOPE_CLIENT &&
-            (row.key === CLIENT_VERSION_SETTING_KEY ||
-                row.key.startsWith(PROTOCOL_CONFIG_KEY_PREFIX)))
+            row.key === CLIENT_VERSION_SETTING_KEY)
             .map(keyValue),
     };
 }
@@ -584,10 +582,11 @@ export class MidenDatabase {
             [Table.Tags]: indexes("id++", "tag", "sourceNoteId", "sourceAccountId", "[tag+sourceNoteId+sourceAccountId]"),
         });
         // v13 (first miden-client after 0.18): split `settings`, as SQLite migration 5 does. The user
-        // rows move to `userSettings`. Of the client rows, the protocol configurations and the client
-        // version move to `clientConfig`. The client fetches or rebuilds the other client rows again.
-        // The PSWAP rows are dropped, as SQLite migration 4 drops them. PSWAP lineages get a store of
-        // their own.
+        // rows move to `userSettings`. Of the client rows, only the client version moves to
+        // `clientConfig`. The client fetches or rebuilds the other client rows again: it fetches the
+        // protocol configuration of the genesis block when the store does not have it, and a sync
+        // delivers a later one when the configuration changes. The PSWAP rows are dropped, as SQLite
+        // migration 4 drops them. PSWAP lineages get a store of their own.
         this.dexie
             .version(13)
             .stores({
