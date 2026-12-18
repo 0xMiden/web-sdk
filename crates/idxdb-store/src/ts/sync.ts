@@ -21,6 +21,7 @@ import {
   undoAccountStates,
 } from "./accounts.js";
 import { updateAccountWitness } from "./witnesses.js";
+import { insertProcedures, type CodeForestInput } from "./code.js";
 import {
   logWebStoreError,
   putPartialBlockchainNodesNoOverwrite,
@@ -265,11 +266,14 @@ interface JsStateSyncUpdate {
   undoAccountCommitments?: string[];
   /** Accounts to lock inside the sync transaction. */
   lockedAccountIds?: string[];
+  /** MAST forests to add to the code registry inside the sync transaction. */
+  codeForests?: CodeForestInput[];
 }
 
 /**
  * Writes a sync result in one Dexie transaction: height, block headers and MMR nodes, notes,
- * transactions, account replacements and witnesses, patches, undo and locks. These commit or
+ * transactions, account replacements and witnesses, patches, undo, locks and the code that the
+ * sync adds to the code registry. These commit or
  * roll back together, so the height never moves past rows that were not written. The protocol
  * configuration is the one write outside it: the caller persists it first (a stored row without
  * its state write is unused, and the retried sync writes it again).
@@ -301,6 +305,7 @@ export async function applyStateSync(
   const accountPatches = stateUpdate.accountPatches ?? [];
   const undoAccountCommitments = stateUpdate.undoAccountCommitments ?? [];
   const lockedAccountIds = stateUpdate.lockedAccountIds ?? [];
+  const codeForests = stateUpdate.codeForests ?? [];
 
   const newBlockHeaders = reconstructFlattenedVec(flattenedNewBlockHeaders);
 
@@ -324,6 +329,8 @@ export async function applyStateSync(
     db.historicalAccountAssets,
     db.accountCodes,
     db.accountWitnesses,
+    db.codeMastForests,
+    db.codeProcedures,
   ];
 
   return await db.dexie.transaction("rw", tablesToAccess, async (tx) => {
@@ -352,6 +359,10 @@ export async function applyStateSync(
         patch.code,
         patch.initialAccountCommitment
       );
+    }
+
+    if (codeForests.length > 0) {
+      await insertProcedures(dbId, codeForests);
     }
 
     await Promise.all([

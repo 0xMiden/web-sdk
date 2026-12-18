@@ -1,29 +1,11 @@
 import { getDatabase, type MidenDatabase } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 
-/**
- * A MAST forest to add to the code registry, with its procedure roots and its debug info if any.
- * `insertProcedures` ignores the debug info.
- */
+/** A MAST forest to add to the code registry, with its procedure roots. */
 export interface CodeForestInput {
   commitment: string;
   mast: Uint8Array;
-  debugInfo?: Uint8Array;
   procedureRoots: string[];
-}
-
-/** Returns the commitments, among the given ones, of the forests that have debug info. */
-export async function getForestsWithDebugInfo(
-  dbId: string,
-  commitments: string[]
-) {
-  try {
-    const forests =
-      await getDatabase(dbId).codeMastForests.bulkGet(commitments);
-    return commitments.filter((_, i) => forests[i]?.debugInfo !== undefined);
-  } catch (error) {
-    logWebStoreError(error, "Error while fetching code registry forests");
-  }
 }
 
 /** Returns the number of procedure roots in the code registry. */
@@ -48,49 +30,12 @@ export async function getProcedureRoots(dbId: string) {
 }
 
 /**
- * Adds the forests, their debug info and their procedure roots to the code registry, in one
- * transaction.
+ * Adds the forests and their procedure roots to the code registry, in one transaction. A sync
+ * calls it inside the sync transaction, so the code commits or rolls back with the rest of the
+ * sync.
  *
- * A forest that already has debug info is skipped, and a forest without debug info is added
- * without it. A procedure root that is already registered keeps the forest that it was first
- * registered with.
- */
-export async function insertProceduresWithDebugInfo(
-  dbId: string,
-  forests: CodeForestInput[]
-): Promise<void> {
-  try {
-    const db = getDatabase(dbId);
-    await db.dexie.transaction(
-      "rw",
-      db.codeMastForests,
-      db.codeProcedures,
-      async () => {
-        for (const forest of forests) {
-          const stored = await db.codeMastForests.get(forest.commitment);
-          if (stored?.debugInfo !== undefined) {
-            continue;
-          }
-          await db.codeMastForests.put({
-            commitment: forest.commitment,
-            mast: forest.mast,
-            debugInfo: forest.debugInfo,
-          });
-          await registerProcedureRoots(db, forest);
-        }
-      }
-    );
-  } catch (error) {
-    logWebStoreError(error, "Error while inserting code registry procedures");
-  }
-}
-
-/**
- * Adds the forests and their procedure roots to the code registry, without debug info, in one
- * transaction.
- *
- * A forest that is already stored is kept as it is, with its debug info if it has one. A procedure
- * root that is already registered keeps the forest that it was first registered with.
+ * A forest that is already stored is kept as it is. A procedure root that is already registered
+ * keeps the forest that it was first registered with.
  */
 export async function insertProcedures(
   dbId: string,
@@ -142,8 +87,7 @@ async function registerProcedureRoots(
 }
 
 /**
- * Returns the forest that holds the procedure, with the debug info of the forest if the registry
- * has it, or `null` if the procedure is not registered.
+ * Returns the forest that holds the procedure, or `null` if the procedure is not registered.
  */
 export async function getProcedure(dbId: string, procedureRoot: string) {
   try {
@@ -162,13 +106,7 @@ export async function getProcedure(dbId: string, procedureRoot: string) {
         if (forest === undefined) {
           return null;
         }
-        return {
-          mast: uint8ArrayToBase64(forest.mast),
-          debugInfo:
-            forest.debugInfo === undefined
-              ? undefined
-              : uint8ArrayToBase64(forest.debugInfo),
-        };
+        return { mast: uint8ArrayToBase64(forest.mast) };
       }
     );
   } catch (error) {

@@ -632,9 +632,9 @@ export class MidenDatabase {
         this.dexie.version(18).stores({
             [Table.TransactionLogs]: indexes("[transactionId+logIndex]", "topic"),
         });
-        // v19: the code registry. `codeMastForests` holds each MAST forest once, with its debug info
-        // when known, and `codeProcedures` maps each procedure root to the forest that holds it. The
-        // procedure roots are also the leaves of the code tree.
+        // v19: the code registry. `codeMastForests` holds each MAST forest once, and `codeProcedures`
+        // maps each procedure root to the forest that holds it. The procedure roots are also the
+        // leaves of the code tree.
         this.dexie.version(19).stores({
             [Table.CodeMastForests]: indexes("commitment"),
             [Table.CodeProcedures]: indexes("procedureRoot"),

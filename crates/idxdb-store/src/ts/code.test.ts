@@ -1,12 +1,10 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
 import { openDatabase, getDatabase } from "./schema.js";
 import {
-  getForestsWithDebugInfo,
   getProcedure,
   getProcedureCount,
   getProcedureRoots,
   insertProcedures,
-  insertProceduresWithDebugInfo,
   type CodeForestInput,
 } from "./code.js";
 import { uint8ArrayToBase64 } from "./utils.js";
@@ -35,12 +33,7 @@ function forest(
   procedureRoots: string[],
   byte: number
 ): CodeForestInput {
-  return {
-    commitment,
-    mast: new Uint8Array([byte]),
-    debugInfo: new Uint8Array([byte, byte]),
-    procedureRoots,
-  };
+  return { commitment, mast: new Uint8Array([byte]), procedureRoots };
 }
 
 describe("code registry", () => {
@@ -52,41 +45,21 @@ describe("code registry", () => {
     vi.restoreAllMocks();
   });
 
-  it("returns the forest and debug info of a registered procedure", async () => {
+  it("returns the forest of a registered procedure", async () => {
     const dbId = await openTestDb();
-    await insertProceduresWithDebugInfo(dbId, [
-      forest("0xf1", ["0xa", "0xb"], 1),
-    ]);
+    await insertProcedures(dbId, [forest("0xf1", ["0xa", "0xb"], 1)]);
 
-    const expected = {
-      mast: uint8ArrayToBase64(new Uint8Array([1])),
-      debugInfo: uint8ArrayToBase64(new Uint8Array([1, 1])),
-    };
+    const expected = { mast: uint8ArrayToBase64(new Uint8Array([1])) };
     expect(await getProcedure(dbId, "0xa")).toEqual(expected);
     expect(await getProcedure(dbId, "0xb")).toEqual(expected);
     expect(await getProcedure(dbId, "0xc")).toBeNull();
-  });
-
-  it("returns a forest without debug info", async () => {
-    const dbId = await openTestDb();
-    await insertProcedures(dbId, [
-      {
-        commitment: "0xf1",
-        mast: new Uint8Array([1]),
-        procedureRoots: ["0xa"],
-      },
-    ]);
-
-    expect(await getProcedure(dbId, "0xa")).toEqual({
-      mast: uint8ArrayToBase64(new Uint8Array([1])),
-      debugInfo: undefined,
-    });
-    expect(await getForestsWithDebugInfo(dbId, ["0xf1"])).toEqual([]);
+    expect(await getProcedureRoots(dbId)).toEqual(["0xa", "0xb"]);
+    expect(await getProcedureCount(dbId)).toBe(2);
   });
 
   it("keeps the first forest of a procedure that two forests share", async () => {
     const dbId = await openTestDb();
-    await insertProceduresWithDebugInfo(dbId, [
+    await insertProcedures(dbId, [
       forest("0xf1", ["0xa", "0xshared"], 1),
       forest("0xf2", ["0xb", "0xshared"], 2),
     ]);
@@ -97,54 +70,15 @@ describe("code registry", () => {
     expect((await getProcedure(dbId, "0xb"))?.mast).toBe(second);
   });
 
-  it("skips a forest that already has debug info", async () => {
+  it("keeps a forest that is already stored", async () => {
     const dbId = await openTestDb();
-    await insertProceduresWithDebugInfo(dbId, [forest("0xf1", ["0xa"], 1)]);
-    await insertProceduresWithDebugInfo(dbId, [
-      { ...forest("0xf1", ["0xa"], 1), debugInfo: new Uint8Array([9]) },
-    ]);
+    await insertProcedures(dbId, [forest("0xf1", ["0xa"], 1)]);
+    await insertProcedures(dbId, [forest("0xf1", ["0xa", "0xb"], 9)]);
 
     const db = getDatabase(dbId);
     expect(await db.codeMastForests.count()).toBe(1);
-    expect(await db.codeProcedures.count()).toBe(1);
-    expect((await getProcedure(dbId, "0xa"))?.debugInfo).toBe(
-      uint8ArrayToBase64(new Uint8Array([1, 1]))
-    );
-  });
-
-  it("adds a forest without debug info", async () => {
-    const dbId = await openTestDb();
-
-    await insertProceduresWithDebugInfo(dbId, [
-      {
-        commitment: "0xf1",
-        mast: new Uint8Array([1]),
-        procedureRoots: ["0xa"],
-      },
-    ]);
-
-    expect(await getProcedure(dbId, "0xa")).toEqual({
-      mast: uint8ArrayToBase64(new Uint8Array([1])),
-    });
-    expect(await getForestsWithDebugInfo(dbId, ["0xf1"])).toEqual([]);
-    expect(await getProcedureRoots(dbId)).toEqual(["0xa"]);
-  });
-
-  it("adds debug info to a forest stored without it", async () => {
-    const dbId = await openTestDb();
-    const db = getDatabase(dbId);
-    await db.codeMastForests.put({
-      commitment: "0xf1",
-      mast: new Uint8Array([1]),
-    });
-
-    await insertProceduresWithDebugInfo(dbId, [forest("0xf1", ["0xa"], 1)]);
-
-    expect(await getForestsWithDebugInfo(dbId, ["0xf1", "0xf2"])).toEqual([
-      "0xf1",
-    ]);
-    expect((await getProcedure(dbId, "0xa"))?.debugInfo).toBe(
-      uint8ArrayToBase64(new Uint8Array([1, 1]))
+    expect((await getProcedure(dbId, "0xb"))?.mast).toBe(
+      uint8ArrayToBase64(new Uint8Array([1]))
     );
   });
 
@@ -210,22 +144,16 @@ describe("code registry", () => {
     expect(await getProcedureRoots(dbId)).toEqual([]);
   });
 
-  it("handles empty input and unknown commitments", async () => {
+  it("handles empty input", async () => {
     const dbId = await openTestDb();
 
     await insertProcedures(dbId, []);
-    await insertProceduresWithDebugInfo(dbId, []);
 
     expect(await getProcedureRoots(dbId)).toEqual([]);
-    expect(await getForestsWithDebugInfo(dbId, [])).toEqual([]);
-    expect(await getForestsWithDebugInfo(dbId, ["0xf1", "0xf2"])).toEqual([]);
+    expect(await getProcedureCount(dbId)).toBe(0);
   });
 
   it("rethrows errors of an unknown database", async () => {
-    await expect(getForestsWithDebugInfo("missing-db", [])).rejects.toThrow();
-    await expect(
-      insertProceduresWithDebugInfo("missing-db", [])
-    ).rejects.toThrow();
     await expect(getProcedure("missing-db", "0xa")).rejects.toThrow();
     await expect(getProcedureRoots("missing-db")).rejects.toThrow();
     await expect(getProcedureCount("missing-db")).rejects.toThrow();

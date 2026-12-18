@@ -60,10 +60,6 @@ miden-protocol            = { default-features = false, version = "=1.0.0-rc.1" 
 miden-standards           = { default-features = false, version = "=1.0.0-rc.1" }
 
 
-# VM crates
-# `LoadedMastForest`, which the code registry of the IndexedDB store returns.
-miden-processor = { default-features = false, version = "=1.0.0-rc.2" }
-
 # Declared here only so crates/web-client can depend on it and turn `std` on.
 # No code imports it, and this stanza does not enable the feature itself; the
 # rationale and blast radius are in crates/web-client/Cargo.toml.
