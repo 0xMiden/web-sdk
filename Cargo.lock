@@ -2710,7 +2710,6 @@ dependencies = [
  "miden-client",
  "miden-client-core",
  "miden-client-proto",
- "miden-processor",
  "miden-protocol",
  "miette",
  "serde",
