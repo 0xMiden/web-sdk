@@ -62,18 +62,29 @@ syncs store the one later blocks commit to, so it resolves from creation on.
 On testnet and devnet, `accounts.requestFundingNote(account, options?)` and
 `accounts.fundAccount(account, options?)` request the native fee asset from the
 public faucet. `requestFundingNote` returns the faucet receipt
-`{ noteId, transactionId, faucetId, amount }`; `fundAccount` also waits for the
-public P2ID note, consumes it, and returns `{ noteId, transactionId, balance }`.
+`{ noteId, transactionId, faucetId, amount }`, with a `null` mint transaction ID
+when the faucet omits it. `fundAccount` waits for the public P2ID note, checks
+that it contains the fee asset, and returns `{ noteId, transactionId, balance }`
+with the consumption transaction ID.
 Defaults come from the RPC endpoint;
 other networks need `faucetUrl`. The mint request is never retried: after a
 failure that retains a `noteId`, resume that note instead of calling the faucet
 again. See `docs/external/src/web-client/library/funding.md`.
 
 State is split across resources rather than living on the client:
-`accounts`, `transactions`, `notes`, `tags`, `settings`, `keystore`, `compile`
-and `pswap`. Client-level methods cover the lifecycle around them - `sync`,
+`accounts`, `transactions`, `notes`, `tags`, `chain`, `settings`, `keystore`, `compile`,
+`pswap` and `contracts`. Client-level methods cover the lifecycle around them - `sync`,
 `syncChain`, `syncNoteTransport`, `getSyncHeight`, `waitForIdle` and
 `terminate`.
+
+Wait for the account to have at least one consumable P2ID or P2IDE payment
+with `client.notes.waitFor({ account: wallet })`. It runs full sync before
+each check and returns all qualifying payments, including existing ones. Set
+`minCount` to wait for a higher total or `onProgress` to receive each count.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
 
 `client.checkHealth()` resolves to `{ reachable: true, version, chainTip,
 genesisCommitment?, blockProducer? }` or `{ reachable: false, error }` and never
@@ -166,12 +177,20 @@ local apply fails, so `apply` and the single-transaction `transactions.*` helper
 `transactionId`, `submissionHeight` and the original error as `cause`. A batch whose
 local update fails after the node accepted it rejects with the same `code` and the
 accepted block in its message, without those fields. Do not submit it again.
+`ApplyTransactionAfterSubmitFailed` fields are browser builds only: Node.js errors
+only prefix the message with the code.
 A batch whose admission is indeterminate rejects with
-`code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"` and nothing recorded locally; resend it
+`code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"`, `transactionIds`, and nothing recorded
+locally, plus `submission` (browser in-thread and Node.js) or `submissionId`
+(browser Web Worker); resend it
 with `transactions.retryProvenBatch(error.submission ?? { submissionId: error.submissionId })`
 and never re-run `batch` / `submitBatch`. A rejected retry records nothing and a
-sync does not insert the records, so look the ids up on the node. Browser builds
-only: Node.js errors only prefix the message with the code.
+sync does not insert the records, so look the ids up on the node.
+
+MASM that does not assemble or link rejects with `code: "MASM_COMPILE_FAILED"`;
+a transaction program that fails in the VM (a failing `assert`) rejects with
+`code: "TRANSACTION_EXECUTION_FAILED"`, the VM diagnostic in the message. Same
+Node.js prefix rule as above.
 
 **Submitting never registers network scripts.** Scripts a request declares
 through `withExpectedNtxScripts` are not registered by any submit path; submit
@@ -206,6 +225,17 @@ not default to NoAuth. `"none"` is only valid on a contract; wallet and faucet
 `type` rather than creating a wallet. The legacy `0` / `1` are still faucet
 selectors and equal `AccountType.Private` / `Public`, so never pass a visibility
 value as `type`.
+
+A component, transaction script or note script can also come from a compiled
+package (`.masp`) instead of MASM source: pass `package` (a `Package` or its
+serialized bytes) in place of `code`, for example
+`client.compile.component({ package: bytes, slots })`, then pass the result to
+`accounts.create({ components })` as usual. `compile.txScript` and
+`compile.noteScript` take `{ package }` the same way. `namespace` and
+`libraries` apply to source only, and a package must be the right kind for what
+you build. A component built from a package always gets the fixed metadata name
+`"custom"`, whatever name the package declares, and `supportAllTypes` still
+defaults to `true`. The `Package` you pass stays usable afterward.
 
 ## Read non-fungible assets
 
@@ -281,6 +311,22 @@ decoded.tag();
 decoded.serialNumber();
 decoded.intoNote();
 ```
+
+## Browser storage and note recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ## Decode standard notes
 

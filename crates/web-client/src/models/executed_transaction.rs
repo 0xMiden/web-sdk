@@ -16,6 +16,7 @@ use super::output_notes::OutputNotes;
 use super::transaction_args::TransactionArgs;
 use super::transaction_id::TransactionId;
 use super::transaction_logs::TransactionLogs;
+use super::transaction_measurements::TransactionMeasurements;
 
 /// Describes the result of executing a transaction program for the Miden protocol.
 ///
@@ -122,6 +123,11 @@ impl ExecutedTransaction {
     /// Returns the logs that the transaction emitted, in emission order.
     pub fn logs(&self) -> TransactionLogs {
         self.0.logs().clone().into()
+    }
+
+    /// Returns the VM cycle counts of each execution phase.
+    pub fn measurements(&self) -> TransactionMeasurements {
+        self.0.measurements().into()
     }
 
     // TODO: tx_inputs

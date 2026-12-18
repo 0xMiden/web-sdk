@@ -16,8 +16,6 @@ use miden_client::store::{AccountStatus, StoreError};
 use miden_client::{Felt, Word};
 use miden_client_core::store::ClientAccountType;
 use miden_client_proto::encode;
-use wasm_bindgen::JsValue;
-use wasm_bindgen_futures::JsFuture;
 
 use super::js_bindings::{
     JsStorageMapEntry,
@@ -29,6 +27,7 @@ use super::js_bindings::{
 use crate::account::js_bindings::idxdb_insert_account_address;
 use crate::account::models::{AccountRecordIdxdbObject, AddressIdxdbObject};
 use crate::bytes::{FromStoreBytes, ToStoreBytes};
+use crate::promise::{await_js_value, await_ok};
 use crate::sync::JsAccountUpdate;
 
 /// Writes code, storage, vault, header and address in one `IndexedDB` transaction.
@@ -37,7 +36,7 @@ pub async fn insert_account(
     account: &Account,
     initial_address: Address,
     client_account_type: ClientAccountType,
-) -> Result<(), JsValue> {
+) -> Result<(), StoreError> {
     let mut slots = vec![];
     let mut maps = vec![];
     for slot in account.storage().slots() {
@@ -66,7 +65,7 @@ pub async fn insert_account(
         matches!(client_account_type, ClientAccountType::Watched),
         initial_address.to_store_bytes(),
     );
-    JsFuture::from(promise).await?;
+    await_ok(promise, "failed to insert account").await?;
 
     Ok(())
 }
@@ -75,28 +74,31 @@ pub async fn insert_account_address(
     db_id: &str,
     account_id: &AccountId,
     address: Address,
-) -> Result<(), JsValue> {
+) -> Result<(), StoreError> {
     let account_id_str = account_id.to_string();
     let serialized_address = address.to_store_bytes();
     let promise = idxdb_insert_account_address(db_id, account_id_str, serialized_address);
-    JsFuture::from(promise).await?;
+    await_ok(promise, "failed to insert account addresses").await?;
 
     Ok(())
 }
 
 /// Resolves to whether the address was tracked, which `Store::remove_address`
 /// reports to its caller.
-pub async fn remove_account_address(db_id: &str, address: Address) -> Result<bool, JsValue> {
+pub async fn remove_account_address(db_id: &str, address: Address) -> Result<bool, StoreError> {
     let serialized_address = address.to_store_bytes();
     let promise = crate::account::js_bindings::idxdb_remove_account_address(
         db_id,
         serialized_address.clone(),
     );
-    let removed = JsFuture::from(promise).await?;
+    let removed = await_js_value(promise, "failed to remove account address").await?;
 
-    removed
-        .as_bool()
-        .ok_or_else(|| JsValue::from_str("removeAccountAddress did not resolve to a boolean"))
+    removed.as_bool().ok_or_else(|| {
+        StoreError::DatabaseError(
+            "failed to remove account address: removeAccountAddress did not resolve to a boolean"
+                .to_string(),
+        )
+    })
 }
 
 pub fn parse_account_record_idxdb_object(
@@ -254,10 +256,11 @@ pub fn creation_account_from_patch(
 
 /// Writes the full account state atomically in a single Dexie transaction.
 /// Combines storage upsert + map entries upsert + vault assets upsert + account record upsert.
-pub async fn apply_full_account_state(db_id: &str, account: &Account) -> Result<(), JsValue> {
+pub async fn apply_full_account_state(db_id: &str, account: &Account) -> Result<(), StoreError> {
     let account_state = JsAccountUpdate::from_account(account, account.seed());
 
-    JsFuture::from(idxdb_apply_full_account_state(db_id, account_state)).await?;
+    await_ok(idxdb_apply_full_account_state(db_id, account_state), "failed to update account")
+        .await?;
 
     Ok(())
 }

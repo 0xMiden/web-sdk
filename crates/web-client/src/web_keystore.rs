@@ -131,9 +131,71 @@ impl<R: Rng> WebKeyStore<R> {
         *self.callbacks.last_get_key_error.borrow_mut() = None;
     }
 
+    pub(crate) async fn ensure_imported_key(
+        &self,
+        key: &AuthSecretKey,
+        account_id: AccountId,
+    ) -> Result<(), KeyStoreError> {
+        let Some(get_key) = &self.callbacks.get_key else {
+            return self.add_key(key, account_id).await;
+        };
+
+        let commitment = key.public_key().to_commitment();
+        let matches = async || match get_key.get_secret_key(commitment).await? {
+            None => Ok(false),
+            Some(stored)
+                if stored.public_key().to_commitment() == commitment
+                    && stored.to_bytes() == key.to_bytes() =>
+            {
+                Ok(true)
+            },
+            Some(_) => Err(KeyStoreError::StorageError(
+                "stored secret does not match the key being imported".to_string(),
+            )),
+        };
+
+        if !matches().await? {
+            if self.callbacks.insert_key.is_none() {
+                return Err(Self::missing_insert_key_error());
+            }
+            // The external store may have saved the key before its response failed.
+            if let Err(err) = self.add_key_without_account(key).await
+                && !matches().await?
+            {
+                return Err(err);
+            }
+        }
+        self.store_key_mapping(account_id, commitment).await
+    }
+
+    async fn store_key_mapping(
+        &self,
+        account_id: AccountId,
+        commitment: PublicKeyCommitment,
+    ) -> Result<(), KeyStoreError> {
+        insert_account_key_mapping(
+            &self.db_id,
+            account_id.to_hex(),
+            NativeWord::from(commitment).to_hex(),
+        )
+        .await
+        .map_err(|err| {
+            KeyStoreError::StorageError(format!(
+                "Failed to insert account key mapping into IndexedDB: {}",
+                idxdb_store::js_error_message(&err),
+            ))
+        })
+    }
+
     /// Adds a secret key to the keystore without updating account mappings.
     ///
     /// This is an internal method. Use [`Keystore::add_key`] instead.
+    fn missing_insert_key_error() -> KeyStoreError {
+        KeyStoreError::StorageError(
+            "External keystore cannot store secret keys without an insertKey callback".to_string(),
+        )
+    }
+
     async fn add_key_without_account(&self, key: &AuthSecretKey) -> Result<(), KeyStoreError> {
         if let Some(insert_key_cb) = &self.callbacks.as_ref().insert_key {
             let sk = WebAuthSecretKey::from(key.clone());
@@ -141,13 +203,20 @@ impl<R: Rng> WebKeyStore<R> {
             return Ok(());
         }
 
+        if self.callbacks.get_key.is_some() {
+            return Err(Self::missing_insert_key_error());
+        }
+
         let pub_key_commitment = NativeWord::from(key.public_key().to_commitment()).to_hex();
         let secret_key_hex = hex::encode(key.to_bytes());
 
         insert_account_auth(&self.db_id, pub_key_commitment, secret_key_hex)
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError("Failed to insert item into IndexedDB".to_string())
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to insert item into IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         Ok(())
@@ -251,23 +320,8 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
         account_id: AccountId,
     ) -> Result<(), KeyStoreError> {
         let pub_key_commitment = key.public_key().to_commitment();
-
-        // Store the key
         self.add_key_without_account(key).await?;
-
-        // Store the mapping
-        let account_id_hex = account_id.to_hex();
-        let pub_key_hex = NativeWord::from(pub_key_commitment).to_hex();
-
-        insert_account_key_mapping(&self.db_id, account_id_hex, pub_key_hex)
-            .await
-            .map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to insert account key mapping into IndexedDB".to_string(),
-                )
-            })?;
-
-        Ok(())
+        self.store_key_mapping(account_id, pub_key_commitment).await
     }
 
     async fn remove_key(&self, pub_key: PublicKeyCommitment) -> Result<(), KeyStoreError> {
@@ -276,15 +330,19 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
         // Remove all account-key mappings for this key
         remove_all_mappings_for_key(&self.db_id, pub_key_hex.clone())
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to remove account key mappings from IndexedDB".to_string(),
-                )
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to remove account key mappings from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         // Remove the key itself
-        remove_account_auth(&self.db_id, pub_key_hex).await.map_err(|_| {
-            KeyStoreError::StorageError("Failed to remove key from IndexedDB".to_string())
+        remove_account_auth(&self.db_id, pub_key_hex).await.map_err(|err| {
+            KeyStoreError::StorageError(format!(
+                "Failed to remove key from IndexedDB: {}",
+                idxdb_store::js_error_message(&err),
+            ))
         })?;
 
         Ok(())
@@ -308,10 +366,11 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
         let secret_key_hex =
             get_account_auth_by_pub_key_commitment(&self.db_id, pub_key_commitment)
                 .await
-                .map_err(|_| {
-                    KeyStoreError::StorageError(
-                        "Failed to get secret key from IndexedDB".to_string(),
-                    )
+                .map_err(|err| {
+                    KeyStoreError::StorageError(format!(
+                        "Failed to get secret key from IndexedDB: {}",
+                        idxdb_store::js_error_message(&err),
+                    ))
                 })?;
 
         let Some(secret_key_hex) = secret_key_hex else {
@@ -332,11 +391,13 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
     ) -> Result<Option<AccountId>, KeyStoreError> {
         let pub_key_hex = NativeWord::from(pub_key_commitment).to_hex();
 
-        let account_id_hex =
-            get_account_id_by_key_commitment(&self.db_id, pub_key_hex).await.map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to get account id by key commitment from IndexedDB".to_string(),
-                )
+        let account_id_hex = get_account_id_by_key_commitment(&self.db_id, pub_key_hex)
+            .await
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to get account id by key commitment from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         match account_id_hex {
@@ -358,10 +419,11 @@ impl<R: Rng> Keystore for WebKeyStore<R> {
 
         let commitment_hexes = get_key_commitments_by_account_id(&self.db_id, account_id_hex)
             .await
-            .map_err(|_| {
-                KeyStoreError::StorageError(
-                    "Failed to get key commitments from IndexedDB".to_string(),
-                )
+            .map_err(|err| {
+                KeyStoreError::StorageError(format!(
+                    "Failed to get key commitments from IndexedDB: {}",
+                    idxdb_store::js_error_message(&err),
+                ))
             })?;
 
         let commitments = commitment_hexes

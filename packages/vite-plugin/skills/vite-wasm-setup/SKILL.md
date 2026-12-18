@@ -17,7 +17,7 @@ export default defineConfig({
 });
 ```
 
-**Vite 5 or 6.** `@miden-sdk/vite-plugin` declares `peerDependencies.vite: "^5.0.0 || ^6.0.0"`. A fresh `npm create vite` scaffold is on Vite 7 and will not satisfy that peer, so pin Vite to 6 for now, and read the plugin's own `peerDependencies` before assuming a newer major works.
+**Vite 5 through 8.** Check the installed plugin's peer range and use the Node.js version required by your Vite release.
 
 `midenVitePlugin` is exported both as a named export and as the default export, so `import midenVitePlugin from "@miden-sdk/vite-plugin"` works too. It declares `enforce: "pre"`, so its `config` hook runs ahead of other plugins'.
 
@@ -65,7 +65,7 @@ Use the eager entry for an ordinary Vite browser bundle, where top-level await i
 
 `@miden-sdk/vite-plugin` abstracts Miden-specific Vite configuration. It implements only the `config` and `configResolved` hooks, and it does **not** register a `.wasm` module loader, because Vite's built-in handling does the actual `.wasm` import. What the plugin sets up:
 
-- **WASM and React dedup / single copy** - `resolve.alias` (exact-match regex, so subpath imports like `/lazy` still resolve through the package's `exports` map), `resolve.dedupe` and `resolve.preserveSymlinks` force a single resolved copy of `@miden-sdk/miden-sdk` **and** of `react`, `react-dom`, `react/jsx-runtime` and `@miden-sdk/react` (avoids WASM class-identity issues across symlinked/monorepo setups). The alias replacement is resolved with `require.resolve` on the package's `package.json`, rather than joined onto `<root>/node_modules`, so it stays correct under pnpm and Yarn Plug'n'Play; a bare `node_modules` path is only the fallback when that throws. The dedupe list is re-applied in `configResolved`, after every other plugin's `config()` hook, so another plugin can't clobber it
+- **WASM and React dedup / single copy** - `resolve.alias` (exact-match regex, so subpath imports like `/lazy` still resolve through the package's `exports` map) and `resolve.dedupe` force a single resolved copy of `@miden-sdk/miden-sdk` **and** of `react`, `react-dom`, `react/jsx-runtime` and `@miden-sdk/react` (avoids WASM class-identity issues across symlinked/monorepo setups). `resolve.preserveSymlinks` is not set by default because it breaks pnpm's default layout (`Rollup failed to resolve import "zustand"`); pass `preserveSymlinks: true` only for a linked local checkout that needs it. The alias replacement is resolved with `require.resolve` on the package's `package.json`, rather than joined onto `<root>/node_modules`, so it stays correct under pnpm and Yarn Plug'n'Play; a bare `node_modules` path is only the fallback when that throws. The dedupe list is re-applied in `configResolved`, after every other plugin's `config()` hook, so another plugin can't clobber it
 - **optimizeDeps.exclude** - Excludes `@miden-sdk/miden-sdk` from pre-bundling (pre-bundling corrupts the WASM binary)
 - **Top-level await** - Sets `build.target: "esnext"` for the production build, and `optimizeDeps.esbuildOptions.target: "esnext"` for dev pre-bundling when you haven't set one. Both are needed: the WASM SDK's initialization uses top-level `await`, and dev and build compile it through different pipelines
 - **ES-module workers** - Sets `worker.format: "es"` and `worker.rollupOptions.output.format: "es"`, required for the WASM SDK's module workers
