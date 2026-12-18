@@ -65,8 +65,9 @@ pub(crate) async fn generate_wallet(
         .build_with_schema_commitment()
         .map_err(|err| js_error_with_context(err, "failed to create new wallet"))?;
 
-    let _account_seed =
-        new_account.seed().expect("newly built wallet should always contain a seed");
+    let _account_seed = new_account
+        .seed()
+        .ok_or_else(|| from_str_err("newly built wallet is missing a seed"))?;
 
     Ok((new_account, key_pair))
 }

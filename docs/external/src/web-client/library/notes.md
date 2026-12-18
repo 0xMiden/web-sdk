@@ -46,6 +46,39 @@ To consume a note running another script, such as a PSWAP order you mean to
 fill, pass it by name to `transactions.consume({ account, notes })` or use
 `transactions.pswapConsume`.
 
+## Waiting for payments
+
+`notes.waitFor` runs full sync before each check and returns all currently
+consumable P2ID and P2IDE payments once the account reaches the requested count.
+Payments already available count toward the minimum.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
+
+```typescript
+const payments = await client.notes.waitFor({ account: wallet, minCount: 2 });
+```
+
+The defaults are one payment, a 60-second timeout, and a 5-second polling
+interval. Set `timeout: 0` to keep waiting or pass `onProgress` to receive the
+count after each check. Sync and query failures reject the wait. If a sync or
+query is already in flight when the timeout expires, it can finish before the
+wait observes the deadline.
+
+## Querying notes by nullifier
+
+`notes.list` and `notes.listSent` take a `status`, `ids`, `scriptRoots` or
+`nullifiers` filter. A nullifier no stored note has matches nothing.
+
+```typescript
+const notes = await client.notes.list({ status: "committed" });
+
+// A partial note has no nullifier yet, so skip those.
+const nullifiers = notes.map((note) => note.nullifier()).filter(Boolean);
+const spent = await client.notes.list({ nullifiers });
+```
+
 ## Reading why a note is not ready
 
 `listConsumable` keeps each record's `noteConsumability()`, which holds one
@@ -90,6 +123,22 @@ lazy entry, await `MidenClient.ready()` first.
 `@miden-sdk/react` already does this: `useNotes().consumableNotes`,
 `useWaitForNotes()` and `useSessionAccount`'s funding poll all report and act on
 payments that are consumable now.
+
+## Browser storage and note recovery
+
+The browser-only `indexedDb` option accepts `durability` (`"default"`,
+`"strict"` or `"relaxed"`) and `onFailure`, which receives failure phase,
+kind and error name without database names, messages or note data. Node.js
+rejects this option.
+
+Use `notes.listPage({ after, limit })` for a bounded browser-only input-note
+scan. `limit` is an integer from 1 to 256; pass the previous page's last
+`detailsCommitment().toHex()` as the exclusive `after` cursor. Each page
+reflects the store at the time of its own read. To look up retained notes by
+commitment, use `notes.list({ detailsCommitments })`. An
+`InputNoteRecord.recoveryNoteFile()` returns an unspent note file with its
+stored scan hint or inclusion proof, or no file when the record cannot provide
+either.
 
 ## Decoding standard notes
 

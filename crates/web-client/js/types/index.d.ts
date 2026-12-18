@@ -55,6 +55,7 @@ import type {
 import type {
   AuthSchemeType,
   GetKeyCallback,
+  IndexedDbOptions,
   InsertKeyCallback,
   MidenObservation,
   SignCallback,
@@ -168,6 +169,20 @@ export declare class StorageView {
   ): Array<{ key: string; value: string }> | undefined;
 
   /**
+   * Get at most `limit` key-value pairs from a StorageMap slot, starting at
+   * position `offset` in the order `getMapEntries` returns. Only the requested
+   * page is copied into JS; entries before `offset` are skipped inside WASM.
+   * `limit` must be at least 1 (`0` always returns `[]`); a page shorter than
+   * `limit` is the last one.
+   * Returns `undefined` if the slot isn't a map or doesn't exist.
+   */
+  getMapEntriesPage(
+    slotName: string,
+    offset: number,
+    limit: number
+  ): Array<{ root: string; key: string; value: string }> | undefined;
+
+  /**
    * Returns the commitment root of a storage slot.
    * For Value slots: the stored Word. For StorageMap slots: the Merkle root hash.
    * Useful for proofs, state comparison, and syncing.
@@ -183,12 +198,13 @@ export declare function wordToBigInt(word: Word): bigint;
 // ════════════════════════════════════════════════════════════════
 
 /**
- * @internal Observability fields `MidenClient.create` forwards to the low-level
- * factories. Mirrors the pair on {@link ClientOptions}; both are construction-only.
+ * @internal Construction fields `MidenClient.create` forwards to the low-level
+ * factories.
  */
 export interface ClientObservabilityOptions {
   observer?: (observation: MidenObservation) => void;
   observeSensitive?: boolean;
+  indexedDb?: IndexedDbOptions;
 }
 
 /** @internal Low-level WebClient wrapper. Use MidenClient instead. */
