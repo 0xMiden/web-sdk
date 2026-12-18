@@ -5,8 +5,7 @@ use crate::models::executed_transaction::ExecutedTransaction;
 use crate::models::transaction_id::TransactionId;
 use crate::models::transaction_request::note_details_and_tag::NoteDetailsAndTag;
 use crate::platform::{JsBytes, JsErr};
-use crate::serialization::encode_message;
-use crate::serialization::transaction::{TransactionResultMessage, decode_transaction_result};
+use crate::serialization::{decode_proto, encode_proto};
 
 /// Represents the result of executing a transaction by the client.
 ///
@@ -44,14 +43,15 @@ impl TransactionResult {
             .collect()
     }
 
-    /// Serializes the transaction result into bytes.
+    /// Serializes the transaction result into bytes, as the `miden-client-proto`
+    /// `TransactionResult` message. The bytes keep the execution witness that proving needs.
     pub fn serialize(&self) -> JsBytes {
-        encode_message(&TransactionResultMessage::from(&self.result))
+        encode_proto(&self.result)
     }
 
     /// Deserializes a transaction result from bytes.
     pub fn deserialize(bytes: JsBytes) -> Result<TransactionResult, JsErr> {
-        decode_transaction_result(&bytes).map(TransactionResult::from)
+        decode_proto::<NativeTransactionResult>(&bytes).map(TransactionResult::from)
     }
 }
 
