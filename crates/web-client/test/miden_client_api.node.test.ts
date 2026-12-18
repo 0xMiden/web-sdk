@@ -1,6 +1,8 @@
 // @ts-nocheck
-import { test, expect } from "./test-setup";
+import { test, expect, loadNodeSdk, wrapNodeClient } from "./test-setup";
 import { createMidenClient, parseNetworkId } from "./test-helpers";
+import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "path";
 
 test.describe("Node SDK deserialization", () => {
@@ -63,6 +65,157 @@ test("native account visibility selects the builder's account type", async ({
 });
 
 test.describe("MidenClient API - Mock Chain", () => {
+  test("an imported account key survives reopening the native store", async ({
+    sdk,
+  }) => {
+    const { WebClient } = loadNodeSdk();
+    const rawClient = new WebClient();
+    const client = wrapNodeClient(rawClient);
+    const dir = await mkdtemp(path.join(tmpdir(), "miden-import-reopen-"));
+    const open = (name, chain = null) =>
+      rawClient.createMockClient(
+        path.join(dir, `${name}.db`),
+        path.join(dir, `${name}-keystore`),
+        null,
+        chain,
+        null
+      );
+
+    try {
+      await open("source");
+      const wallet = await client.newWallet(
+        sdk.AccountStorageMode.private(),
+        "ecdsa"
+      );
+      const bytes = (await client.exportAccountFile(wallet.id())).serialize();
+      const chain = Array.from(await rawClient.serializeMockChain());
+
+      await open("target", chain);
+      await client.importAccountFile(sdk.AccountFile.deserialize(bytes));
+      await open("target", chain);
+
+      const exported = await client.exportAccountFile(wallet.id());
+      expect(exported.authSecretKeyCount()).toBe(1n);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a public account imported from seed persists its key on retry and rejects duplicates", async ({
+    sdk,
+  }) => {
+    const { WebClient } = loadNodeSdk();
+    const rawClient = new WebClient();
+    const client = wrapNodeClient(rawClient);
+    const dir = await mkdtemp(path.join(tmpdir(), "miden-seed-import-reopen-"));
+    const open = (name, chain = null) =>
+      rawClient.createMockClient(
+        path.join(dir, `${name}.db`),
+        path.join(dir, `${name}-keystore`),
+        null,
+        chain,
+        null
+      );
+
+    try {
+      await open("source");
+      const walletSeed = new Uint8Array(32);
+      crypto.getRandomValues(walletSeed);
+      const wallet = await client.newWallet(
+        sdk.AccountStorageMode.public(),
+        "ecdsa",
+        walletSeed
+      );
+      const [commitment] = await client.keystore.getCommitments(wallet.id());
+      const secretKey = await client.keystore.get(commitment);
+
+      const faucet = await client.newFaucet(
+        sdk.AccountStorageMode.private(),
+        false,
+        "DAG",
+        "DAG",
+        8,
+        sdk.u64(10000000),
+        "falcon"
+      );
+      const mintTxId = await client.submitNewTransaction(
+        faucet.id(),
+        await client.newMintTransactionRequest(
+          wallet.id(),
+          faucet.id(),
+          sdk.NoteType.Public,
+          sdk.u64(1000)
+        )
+      );
+      await client.proveBlock();
+      await client.syncState();
+      const [mintRecord] = await client.getTransactions(
+        sdk.TransactionFilter.ids([mintTxId])
+      );
+      const mintedNoteId = mintRecord.outputNotes().notes()[0].id().toString();
+      const mintedNote = (await client.getInputNote(mintedNoteId)).toNote();
+      await client.submitNewTransaction(
+        wallet.id(),
+        await client.newConsumeTransactionRequest([mintedNote], wallet.id())
+      );
+      await client.proveBlock();
+      await client.syncState();
+      const chainAfterPublish = Array.from(
+        await rawClient.serializeMockChain()
+      );
+
+      // Block the target key path with a directory so writing the key fails
+      // before importPublicAccountFromSeed tracks the account.
+      await open("target", chainAfterPublish);
+      const blockedKeyPath = path.join(
+        dir,
+        "target-keystore",
+        commitment.toHex()
+      );
+      await mkdir(blockedKeyPath);
+      await expect(
+        client.importPublicAccountFromSeed(walletSeed, "ecdsa")
+      ).rejects.toThrow();
+      expect(await client.getAccount(wallet.id())).toBeUndefined();
+
+      await rmdir(blockedKeyPath);
+      const retried = await client.importPublicAccountFromSeed(
+        walletSeed,
+        "ecdsa"
+      );
+      expect(retried.id().toString()).toBe(wallet.id().toString());
+      await expect(
+        client.importPublicAccountFromSeed(walletSeed, "ecdsa")
+      ).rejects.toThrow("already being tracked");
+
+      await open("target", chainAfterPublish);
+      expect(
+        (await client.exportAccountFile(wallet.id())).authSecretKeyCount()
+      ).toBe(1n);
+
+      // Simulate an earlier failed import that left the secret in the
+      // keystore while the account remained untracked, then retry.
+      await open("target-preseeded", chainAfterPublish);
+      await client.keystore.insert(wallet.id(), secretKey);
+      expect(await client.getAccount(wallet.id())).toBeUndefined();
+
+      const imported = await client.importPublicAccountFromSeed(
+        walletSeed,
+        "ecdsa"
+      );
+      expect(imported.id().toString()).toBe(wallet.id().toString());
+      await expect(
+        client.importPublicAccountFromSeed(walletSeed, "ecdsa")
+      ).rejects.toThrow("already being tracked");
+
+      await open("target-preseeded", chainAfterPublish);
+      const exported = await client.exportAccountFile(wallet.id());
+      expect(exported.authSecretKeyCount()).toBe(1n);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("endpoint: a mock client reports none, an RpcClient its own", async ({
     sdk,
   }) => {

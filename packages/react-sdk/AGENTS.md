@@ -47,6 +47,7 @@ chain's own faucet from the start.
   config={{
     rpcUrl: "testnet",          // "mainnet" | "devnet" | "testnet" | "localhost" | "local" | custom URL
     network: "mainnet",         // optional: "mainnet" | "testnet" | "devnet", address prefix; wins over the rpcUrl inference
+    storeName: "workspace-alice", // optional: named store for a local keystore
     prover: "testnet",          // "local" | "localhost" | "mainnet" | "devnet" | "testnet" | URL
                                 //   | { url, timeoutMs }
                                 //   | { primary, fallback, disableFallback?, onFallback? }
@@ -77,6 +78,11 @@ Keep the `config` object's identity stable: define it outside the component,
 or memoize it with `useMemo` when the component that renders `MidenProvider`
 re-renders. Without a signer provider, each new `config` object makes
 `MidenProvider` re-create its client and leave the replaced one running.
+
+`storeName` selects a named local store. A connected signer selects its own
+store. `useSessionAccount` keeps a separate session for each named local store.
+Before you reopen or delete a workspace store, stop work that uses its client,
+unmount the provider, and call `terminate()` on that client.
 
 `errorComponent` accepts either a static element or a function. Only the
 function form is handed the `Error`, so use it whenever you want to show what
@@ -190,8 +196,10 @@ in-progress flag, and only the transaction family has a `stage`:
 | Account create / import | `useCreateWallet`, `useCreateFaucet`, `useImportAccount` | `isCreating` (`isImporting` for the last) | no |
 | Everything else names its own | `useChainAnchor().isCapturing`, `usePreview().isPreviewing`, `useExportStore()` / `useExportNote().isExporting`, `useImportStore()` / `useImportNote().isImporting` | as named | no |
 
-Two more sit outside the pattern entirely: `useWaitForCommit()` returns
-`{ waitForCommit }` and nothing else, and `useCompile()` is not a write hook at
+Three more sit outside the pattern: `useWaitForCommit()` returns
+`{ waitForCommit }` and nothing else, `useWaitForAccountUpdate()` returns
+`{ waitForAccountUpdate, unsubscribe, account, isWaiting, error, reset }` (its
+busy flag is `isWaiting`, not `isLoading`), and `useCompile()` is not a write hook at
 all (see [Hook Reference](#hook-reference)). `useResendPrivateNotes()` returns
 `{ resend, isLoading, error }`: it has the busy flag but no `result`, `stage` or
 `reset`.
@@ -474,6 +482,18 @@ const result = await send({ ... });
 await waitForCommit({ txId: result.txId });
 ```
 
+### Wait for External Account Update
+```tsx
+const { waitForAccountUpdate, unsubscribe, isWaiting } =
+  useWaitForAccountUpdate();
+
+const updated = await waitForAccountUpdate(accountId, {
+  slot: "counter::value",
+  timeoutMs: 30_000,
+  intervalMs: 1_000,
+});
+```
+
 ### Access Client Directly
 ```tsx
 const client = useMidenClient();
@@ -482,9 +502,11 @@ const client = useMidenClient();
 const height = await client.getSyncHeight();
 ```
 
-**Not everything is on this client.** Block headers in particular are not:
-`getBlockHeaderByNumber` lives on the standalone `RpcClient`, which you
-construct yourself with an endpoint. Take it from `client.endpoint()`, the URL
+**Not everything is on this client.** This is the `WebClient`, which has no
+header reads; a `MidenClient` reads them with `client.chain.getBlockHeader(100)`
+(see the web client guide), but a hook-based app holds no `MidenClient`, and
+opening a second one would open a second store. Use the standalone `RpcClient`,
+whose `getBlockHeaderByNumber` you construct yourself with an endpoint. Take it from `client.endpoint()`, the URL
 of the node the client was created against, so the reads go to the network the
 provider is configured for.
 
@@ -761,6 +783,7 @@ Query hooks return `{ ...data, isLoading, error, refetch }`. Most mutation hooks
 | `useTransactionHistory(options?)` | `records`, `record`, `status` | Local transaction log. `record` / `status` are set when you pass a single id |
 | `useSessionAccount()` | `account` | The signer's connected account |
 | `useWaitForNotes(...)` | resolves when matching notes appear | Pull-style note waiting |
+| `useWaitForAccountUpdate(accountId?, options?)` | `{ waitForAccountUpdate, unsubscribe, account, isWaiting, error, reset }` | Resolves with `Account` when commitment or storage `slot` / `mapKey` changes past baseline |
 | `usePswapLineages()` | `lineages` | All tracked PSWAP order lineages |
 | `usePswapLineagesFor(creator)` | `lineages` | Tracked PSWAP lineages for one creator |
 | `usePswapLineage(orderId)` | `lineage` | One tracked PSWAP lineage by stable order id |
@@ -800,7 +823,8 @@ Query hooks return `{ ...data, isLoading, error, refetch }`. Most mutation hooks
 `useCompile()` returns `{ component, txScript, noteScript, isReady }`, where the
 first three are themselves async compile functions wrapping `CompilerResource`.
 There is no `compile` callback, no `isLoading` and no `reset`, and the options
-field is `code`, not `source`:
+field is `code`, not `source` (or `package`, a compiled `Package` or its `.masp`
+bytes, in place of `code`; `libraries` and `namespace` apply to source only):
 
 ```tsx
 const { noteScript, isReady } = useCompile();

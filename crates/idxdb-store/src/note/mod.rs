@@ -1,3 +1,4 @@
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -19,12 +20,12 @@ use miden_client::store::{
     StoreError,
 };
 use miden_client_core::store::InputNoteCursor;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsValue, UnwrapThrowExt};
 use wasm_bindgen_futures::js_sys::{Array, Promise};
 
 use super::IdxdbStore;
 use crate::note::utils::upsert_note_script_tx;
-use crate::promise::await_js;
+use crate::promise::{await_js, await_ok};
 
 mod js_bindings;
 use js_bindings::{
@@ -34,12 +35,14 @@ use js_bindings::{
     idxdb_get_input_notes_from_ids,
     idxdb_get_input_notes_from_nullifiers,
     idxdb_get_input_notes_from_script_roots,
+    idxdb_get_input_notes_page,
     idxdb_get_note_script,
     idxdb_get_output_notes,
     idxdb_get_output_notes_from_details_commitments,
     idxdb_get_output_notes_from_ids,
     idxdb_get_output_notes_from_nullifiers,
     idxdb_get_unspent_input_note_nullifiers,
+    idxdb_upsert_input_notes,
 };
 
 mod models;
@@ -50,8 +53,22 @@ use utils::{
     parse_input_note_idxdb_object,
     parse_note_script_idxdb_object,
     parse_output_note_idxdb_object,
-    upsert_input_note_tx,
+    serialize_input_note,
 };
+
+/// Reads one bounded page from the primary input-note index.
+pub async fn input_notes_page(
+    store_name: &str,
+    after: Option<String>,
+    limit: u32,
+) -> Result<Vec<InputNoteRecord>, StoreError> {
+    let page: Vec<InputNoteIdxdbObject> = await_js(
+        idxdb_get_input_notes_page(store_name, after, limit),
+        "failed to read input note page",
+    )
+    .await?;
+    page.into_iter().map(parse_input_note_idxdb_object).collect()
+}
 
 impl IdxdbStore {
     pub(crate) async fn get_input_notes(
@@ -86,12 +103,14 @@ impl IdxdbStore {
         &self,
         script_root: Word,
     ) -> Result<NoteScript, StoreError> {
-        let script_root = script_root.to_hex();
-        let promise = idxdb_get_note_script(self.db_id(), script_root);
-        let script_idxdb: NoteScriptIdxdbObject =
+        let script_root_hex = script_root.to_hex();
+        let promise = idxdb_get_note_script(self.db_id(), script_root_hex.clone());
+        let script_idxdb: Option<NoteScriptIdxdbObject> =
             await_js(promise, "failed to get note script").await?;
 
-        parse_note_script_idxdb_object(script_idxdb)
+        script_idxdb
+            .ok_or(StoreError::NoteScriptNotFound(script_root_hex))
+            .and_then(parse_note_script_idxdb_object)
     }
 
     pub(crate) async fn get_unspent_input_note_nullifiers(
@@ -142,11 +161,16 @@ impl IdxdbStore {
         &self,
         notes: &[InputNoteRecord],
     ) -> Result<(), StoreError> {
-        for note in notes {
-            upsert_input_note_tx(self.db_id(), note).await?;
+        if notes.is_empty() {
+            return Ok(());
         }
 
-        Ok(())
+        let notes: Vec<_> = notes.iter().map(serialize_input_note).collect();
+        let notes = serde_wasm_bindgen::to_value(&notes).map_err(|error| {
+            StoreError::DatabaseError(format!("failed to serialize input notes: {error}"))
+        })?;
+        await_ok(idxdb_upsert_input_notes(self.db_id(), notes), "failed to upsert input notes")
+            .await
     }
 
     pub(crate) async fn upsert_note_scripts(
@@ -210,7 +234,7 @@ impl NoteFilterExt for NoteFilter {
             | NoteFilter::Unspent
             | NoteFilter::Unverified => {
                 let states = input_note_state_discriminants(self)
-                    .expect("state-based filters always return Some");
+                    .expect_throw("state-based filters always return Some");
                 idxdb_get_input_notes(db_id, states)
             },
             NoteFilter::List(ids) => {
