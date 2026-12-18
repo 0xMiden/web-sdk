@@ -25,7 +25,6 @@ export {
   MmrProof,
   BlockProducerStatusInfo,
   BurnNote,
-  ChainAnchor,
   ClaimLeafData,
   ClaimProofData,
   ConsumableNoteRecord,
