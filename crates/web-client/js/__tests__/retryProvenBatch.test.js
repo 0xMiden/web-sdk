@@ -200,7 +200,7 @@ describe("retryProvenBatch (#571)", () => {
       "async fn resubmit_proven_batch("
     );
     const afterSubmit = pushAndSubmitFn.slice(
-      pushAndSubmitFn.indexOf("builder.submit()")
+      pushAndSubmitFn.indexOf("client.submit_transaction_batch(builder)")
     );
     expect(afterSubmit).toMatch(/keystore\.last_get_key_error\(\)/);
 

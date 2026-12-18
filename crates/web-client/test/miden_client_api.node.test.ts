@@ -166,7 +166,10 @@ test.describe("MidenClient API - Mock Chain", () => {
 
       // Block the target key path with a directory so writing the key fails
       // before importPublicAccountFromSeed tracks the account.
+      // An import reads the account at the client's sync height, so each
+      // client that imports syncs first.
       await open("target", chainAfterPublish);
+      await client.syncState();
       const blockedKeyPath = path.join(
         dir,
         "target-keystore",
@@ -196,6 +199,7 @@ test.describe("MidenClient API - Mock Chain", () => {
       // Simulate an earlier failed import that left the secret in the
       // keystore while the account remained untracked, then retry.
       await open("target-preseeded", chainAfterPublish);
+      await client.syncState();
       await client.keystore.insert(wallet.id(), secretKey);
       expect(await client.getAccount(wallet.id())).toBeUndefined();
 
