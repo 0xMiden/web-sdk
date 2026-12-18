@@ -35,10 +35,7 @@ export async function getPswapOrderIdByTip(dbId: string, tip: string) {
  * Selects the lineages that `getPswapLineages` returns: every lineage, the active lineages, or the
  * lineages of one creator.
  */
-export type PswapLineageFilter =
-  | "all"
-  | "active"
-  | { creatorAccountId: string };
+type PswapLineageFilter = "all" | "active" | { creatorAccountId: string };
 
 /** Returns the records of the lineages that match the filter. */
 export async function getPswapLineages(
