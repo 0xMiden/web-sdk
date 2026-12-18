@@ -291,18 +291,12 @@ describe("forceImportStore", () => {
       { key: "note_transport_outbox", value: new Uint8Array([4]) },
       { key: "rpc_limits", value: new Uint8Array([5]) },
     ]);
-    // Of the client rows, only the protocol configuration and the stamp are kept, and the
-    // stamp is the running client's.
-    expect(
-      (await dbB.clientConfig.toArray()).sort((a, b) =>
-        a.key.localeCompare(b.key)
-      )
-    ).toEqual([
+    // Of the client rows, only the stamp is kept, and it is the running client's.
+    expect(await dbB.clientConfig.toArray()).toEqual([
       {
         key: CLIENT_VERSION_SETTING_KEY,
         value: new TextEncoder().encode(CLIENT_VERSION),
       },
-      { key: "protocol_config:0x01", value: new Uint8Array([1]) },
     ]);
   });
 
