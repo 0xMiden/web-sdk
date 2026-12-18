@@ -438,12 +438,12 @@ describe("MidenDatabase migrations", () => {
       clientConfig: (table) => table.toArray(),
     });
     expect(seen.userSettings).toEqual([{ key: "rpc_limits", value: value(4) }]);
+    // A protocol configuration in `settings` has an encoding that `clientConfig` does not hold.
     expect(seen.clientConfig).toEqual([
       {
         key: CLIENT_VERSION_SETTING_KEY,
         value: new TextEncoder().encode("0.18.0"),
       },
-      { key: "protocol_config:0x01", value: value(1) },
     ]);
     expect(mdb.dexie.tables.map((table) => table.name)).not.toContain(
       "settings"

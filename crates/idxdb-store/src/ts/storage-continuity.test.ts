@@ -39,8 +39,7 @@ it("requests strict durability at the IndexedDB write transaction", async () => 
   const token = await openWithOptions(store, { durability: "strict" });
   try {
     transaction.mockClear();
-    await schema.getDatabase(store).settings.put({
-      scope: schema.SETTING_SCOPE_USER,
+    await schema.getDatabase(store).userSettings.put({
       key: "probe",
       value: new Uint8Array([1]),
     });
@@ -64,7 +63,7 @@ it("reports a storage-originated disk I/O failure without its private message", 
     transaction.mockImplementationOnce(() => {
       throw new DOMException("private browser error", "UnknownError");
     });
-    await expect(db.settings.toArray()).rejects.toThrow();
+    await expect(db.userSettings.toArray()).rejects.toThrow();
     expect(onFailure).toHaveBeenCalledExactlyOnceWith({
       phase: "read",
       kind: "io",
@@ -88,7 +87,7 @@ it("stops dispatching IndexedDB failures to a released client", async () => {
     transaction.mockImplementationOnce(() => {
       throw new DOMException("private browser error", "QuotaExceededError");
     });
-    await expect(db.settings.toArray()).rejects.toThrow();
+    await expect(db.userSettings.toArray()).rejects.toThrow();
     expect(released).not.toHaveBeenCalled();
     expect(live).toHaveBeenCalledExactlyOnceWith({
       phase: "read",
@@ -107,10 +106,9 @@ it("reports a browser write abort as a commit failure and ignores an ordinary ab
   const onFailure = vi.fn();
   const token = await openWithOptions(store, { onFailure });
   try {
-    const { settings } = schema.getDatabase(store);
+    const { userSettings } = schema.getDatabase(store);
     const save = () =>
-      settings.put({
-        scope: schema.SETTING_SCOPE_USER,
+      userSettings.put({
         key: "write",
         value: new Uint8Array([1]),
       });
@@ -132,9 +130,7 @@ it("reports a browser write abort as a commit failure and ignores an ordinary ab
       kind: "io",
       errorName: "UnknownError",
     });
-    expect(
-      await settings.get([schema.SETTING_SCOPE_USER, "write"])
-    ).toBeUndefined();
+    expect(await userSettings.get("write")).toBeUndefined();
   } finally {
     Reflect.apply(schema.closeDatabase, null, [store, token]);
   }
@@ -170,10 +166,10 @@ it.each(["readonly", "readwrite"] as const)(
       const [tables, mode] = args;
       if (
         mode === failureMode &&
-        (tables === "settings" ||
+        (tables === "clientConfig" ||
           (Array.isArray(tables) &&
             tables.length === 1 &&
-            tables[0] === "settings"))
+            tables[0] === "clientConfig"))
       ) {
         throw new DOMException("private startup error", "UnknownError");
       }
@@ -193,13 +189,12 @@ it("reports native request errors that Dexie handles at the request", async () =
   const onFailure = vi.fn();
   const token = await openWithOptions(store, { onFailure });
   try {
-    const { settings } = schema.getDatabase(store);
+    const { userSettings } = schema.getDatabase(store);
     const entry = {
-      scope: schema.SETTING_SCOPE_USER,
       key: "duplicate",
       value: new Uint8Array([1]),
     };
-    await settings.add(entry);
+    await userSettings.add(entry);
     const add = IDBObjectStore.prototype.add;
     const descriptor = Object.getOwnPropertyDescriptor(
       IDBRequest.prototype,
@@ -223,7 +218,7 @@ it("reports native request errors that Dexie handles at the request", async () =
       });
       return request;
     });
-    await expect(settings.add(entry)).rejects.toThrow();
+    await expect(userSettings.add(entry)).rejects.toThrow();
     expect(onFailure).toHaveBeenCalledExactlyOnceWith({
       phase: "write",
       kind: "io",

@@ -14,6 +14,7 @@ use miden_client::note::NoteId;
 use miden_client::pswap::{PswapLineageFilter, PswapLineageRecord};
 use miden_client::store::StoreError;
 use miden_client_proto::{decode_unchecked, encode};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::js_sys;
 
@@ -29,11 +30,7 @@ extern "C" {
     fn idxdb_get_pswap_order_id_by_tip(db_id: &str, tip: String) -> js_sys::Promise;
 
     #[wasm_bindgen(js_name = getPswapLineages)]
-    fn idxdb_get_pswap_lineages(
-        db_id: &str,
-        active_only: bool,
-        creator_account_id: Option<String>,
-    ) -> js_sys::Promise;
+    fn idxdb_get_pswap_lineages(db_id: &str, filter: JsValue) -> js_sys::Promise;
 
     #[wasm_bindgen(js_name = upsertPswapLineage)]
     fn idxdb_upsert_pswap_lineage(
@@ -44,6 +41,30 @@ extern "C" {
         state: u8,
         record: Vec<u8>,
     ) -> js_sys::Promise;
+}
+
+/// The `PswapLineageFilter` argument of `getPswapLineages`: `"all"`, `"active"`, or
+/// `{ creatorAccountId }`.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum JsPswapLineageFilter {
+    Named(&'static str),
+    ByCreator {
+        #[serde(rename = "creatorAccountId")]
+        creator_account_id: String,
+    },
+}
+
+impl From<&PswapLineageFilter> for JsPswapLineageFilter {
+    fn from(filter: &PswapLineageFilter) -> Self {
+        match filter {
+            PswapLineageFilter::All => Self::Named("all"),
+            PswapLineageFilter::Active => Self::Named("active"),
+            PswapLineageFilter::ByCreator(creator) => {
+                Self::ByCreator { creator_account_id: creator.to_hex() }
+            },
+        }
+    }
 }
 
 fn order_id_key(order_id: Felt) -> String {
@@ -90,12 +111,13 @@ impl IdxdbStore {
         &self,
         filter: &PswapLineageFilter,
     ) -> Result<Vec<PswapLineageRecord>, StoreError> {
-        let (active_only, creator) = match filter {
-            PswapLineageFilter::All => (false, None),
-            PswapLineageFilter::Active => (true, None),
-            PswapLineageFilter::ByCreator(creator) => (false, Some(creator.to_hex())),
-        };
-        let promise = idxdb_get_pswap_lineages(self.db_id(), active_only, creator);
+        let filter =
+            serde_wasm_bindgen::to_value(&JsPswapLineageFilter::from(filter)).map_err(|error| {
+                StoreError::DatabaseError(format!(
+                    "failed to serialize PSWAP lineage filter: {error}"
+                ))
+            })?;
+        let promise = idxdb_get_pswap_lineages(self.db_id(), filter);
         let records: Vec<String> = await_js(promise, "failed to get PSWAP lineages").await?;
         records.iter().map(|record| decode_record(record)).collect()
     }
