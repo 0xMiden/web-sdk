@@ -85,6 +85,25 @@ Prefixes are copied before asynchronous work and duplicates are scanned once;
 the caller's array is unchanged. Node.js requires an `ArrayBuffer`-backed
 `Uint16Array` and rejects `SharedArrayBuffer` backing during argument conversion.
 
+`rpc.getBlockByNumber(blockNum, includeProof?)` returns `BlockWithProof`
+with `header()`, `blockBytes()`, and optional `proofBytes()`. Pass `true` to
+request an execution proof when the node has one.
+`rpc.syncChainMmr(currentBlockHeight, proven?)` returns `ChainMmrInfo` with
+the reported block range, target header, MMR delta, validator signatures, and
+optional protocol config. Supply the last block tracked in your MMR and pass
+`true` for the proven tip. The default target is the committed tip.
+Treat signed block bytes, signatures, and MMR data as node-reported until
+verified against trusted chain state.
+
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
+`AccountVaultInfo` with `chainTip()`, `blockNum()`, and `vaultPatch()` for
+the inclusive range. The SDK merges absolute updates and removals across pages.
+The patch relies on trusting the node. Verify balances against authenticated
+account state when needed. The account ID remains reusable.
+`rpc.getRpcLimits()` returns `RpcLimits`
+with the node's per-request limits for note IDs, nullifier prefixes, account
+IDs, note tags, and vault assets.
+
 `rpc.syncTransactions(blockFrom, blockTo, accountIds: AccountId[])` returns
 `RpcTransactionRecord[]` for an inclusive range. Each record exposes
 `id(): TransactionId`, `accountId(): AccountId` and `blockNum(): number`.
@@ -1528,9 +1547,11 @@ the file carries metadata, or the note's details commitment for a details-only
 file that cannot have an id yet. Pass it to `NoteId.fromHex` when a `NoteId`
 instance is required.
 
-`{ scriptRoots }` narrows at the store level, without loading and screening
-unrelated notes. It is a received-note filter: `listSent` returns an empty list
-for it.
+`notes.list({ scriptRoots })` uses the received-note script-root index to
+avoid reading unrelated notes. For `notes.listSent({ scriptRoots })`,
+IndexedDB scans stored output notes for a nonempty root list. An empty list
+matches nothing. A sent note without a known recipient has no script root
+and never matches.
 
 ### Private-note transport
 
@@ -1693,11 +1714,13 @@ await client.keystore.getAccountId(pubKeyCommitment);
 `keystore.insert` is the single call that both stores the key and registers
 its commitment with the account.
 
-**`keystore.remove()` is not available on the browser/WASM path.** Every method
-here forwards to a keystore handle on the inner client when one exists and falls
-back to a WASM client method otherwise. `remove` is the one with no fallback, so
-in the browser it throws `remove() is not supported on this platform`. The other
-four work everywhere.
+**`keystore.remove()` is not available in Node.js.** Every method here forwards
+to a keystore handle on the inner client when one exists and falls back to an
+inner client method otherwise. The browser client has the handle, so all five
+work there. The Node.js (napi) client has none, so it takes the fallbacks, and
+`remove` is the one with no fallback: it throws
+`remove() is not supported on this platform`. The other four work everywhere,
+and `get` returns `null` for a commitment with no key on both.
 
 ## Verify a signBytes signature
 
@@ -1782,7 +1805,8 @@ VM, such as a failing `assert`, rejects with
 `code: "TRANSACTION_EXECUTION_FAILED"`. The message carries the compiler or VM
 diagnostic, so branch on `error.code` and show `error.message`. Browser builds
 set `code` on the error; Node.js errors only prefix the message with
-`"<CODE>: "`. Procedure and span fields are not structured yet.
+`"<CODE>: "`. In the browser a failing assertion can also carry `error.masm`,
+described above; the procedure and cause chain are not structured yet.
 
 ### MASM shape
 

@@ -189,6 +189,7 @@ export const AccountStorageRequirements = /* @__PURE__ */ _reexport(
 );
 export const AccountType = /* @__PURE__ */ _reexport("AccountType");
 export const AccountVaultDelta = /* @__PURE__ */ _reexport("AccountVaultDelta");
+export const AccountVaultInfo = /* @__PURE__ */ _reexport("AccountVaultInfo");
 export const AccountVaultPatch = /* @__PURE__ */ _reexport("AccountVaultPatch");
 export const Address = /* @__PURE__ */ _reexport("Address");
 export const AddressInterface = /* @__PURE__ */ _reexport("AddressInterface");
@@ -214,8 +215,10 @@ export const BlockHeaderWithProof = /* @__PURE__ */ _reexport(
 export const BlockProducerStatusInfo = /* @__PURE__ */ _reexport(
   "BlockProducerStatusInfo"
 );
+export const BlockWithProof = /* @__PURE__ */ _reexport("BlockWithProof");
 export const BurnNote = /* @__PURE__ */ _reexport("BurnNote");
 export const ChainAnchor = /* @__PURE__ */ _reexport("ChainAnchor");
+export const ChainMmrInfo = /* @__PURE__ */ _reexport("ChainMmrInfo");
 export const ClaimLeafData = /* @__PURE__ */ _reexport("ClaimLeafData");
 export const ClaimProofData = /* @__PURE__ */ _reexport("ClaimProofData");
 export const CodeBuilder = /* @__PURE__ */ _reexport("CodeBuilder");
@@ -336,6 +339,7 @@ export const PswapLineageState = /* @__PURE__ */ _reexport("PswapLineageState");
 export const PswapNote = /* @__PURE__ */ _reexport("PswapNote");
 export const PublicKey = /* @__PURE__ */ _reexport("PublicKey");
 export const RpcClient = /* @__PURE__ */ _reexport("RpcClient");
+export const RpcLimits = /* @__PURE__ */ _reexport("RpcLimits");
 export const RpcStatusInfo = /* @__PURE__ */ _reexport("RpcStatusInfo");
 export const RpcTransactionRecord = /* @__PURE__ */ _reexport(
   "RpcTransactionRecord"

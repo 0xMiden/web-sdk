@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import {
+  beginConsumedNotesRead,
   useMidenStore,
   useNotesStore,
   useConsumableNotesStore,
@@ -108,6 +109,8 @@ export function useNotes(options?: NotesFilter): NotesResult {
     const isCurrent = captureClientReadGuard(client);
     if (!isCurrent()) return;
 
+    const consumedReadTicket =
+      filterKey === "consumed" ? beginConsumedNotesRead() : undefined;
     const request = ++latestRequestRef.current;
     const loadingToken = beginLoadingNotes();
     setError(null);
@@ -144,7 +147,11 @@ export function useNotes(options?: NotesFilter): NotesResult {
 
       if (!isCurrent()) return;
       // Smart refetch: only update store if note IDs changed (prevents unnecessary re-renders)
-      setNotesIfChanged(fetchedNotes, filterKey);
+      if (filterKey === "consumed") {
+        setNotesIfChanged(fetchedNotes, filterKey, consumedReadTicket);
+      } else {
+        setNotesIfChanged(fetchedNotes, filterKey);
+      }
       setConsumableNotesIfChanged(fetchedConsumable, accountKey);
     } catch (err) {
       if (!isCurrent() || latestRequestRef.current !== request) return;

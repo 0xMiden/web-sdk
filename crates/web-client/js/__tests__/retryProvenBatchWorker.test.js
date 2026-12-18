@@ -114,14 +114,14 @@ describe("worker retryProvenBatch (#571)", () => {
     expect(second.free).toHaveBeenCalledTimes(1);
   });
 
-  it("appends the last auth error to a failed retry", async () => {
+  it("keeps a failed retry's own message", async () => {
     outcomes = [unknownOutcome(makeSubmission(["0x1"]))];
     const failed = await submitBatch();
     outcomes = [Object.assign(new Error("boom"), { code: "X" })];
     const retried = await call(MethodName.RETRY_PROVEN_BATCH, [
       failed.error.submissionId,
     ]);
-    expect(retried.error.message).toContain("auth-detail");
+    expect(retried.error.message).toBe("boom");
     outcomes = [];
     await call(MethodName.RETRY_PROVEN_BATCH, [failed.error.submissionId]);
   });

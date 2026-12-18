@@ -30,7 +30,7 @@ The `Cargo.toml` workspace dep `miden-client = "x.y.z"` pins compatibility with 
 
 - **Package manager**: pnpm 9 (workspace at `pnpm-workspace.yaml`). **Never** use `yarn` or `npm install` — they will desync the lockfile.
 - **Node**: ≥ 20 (`engines.node` in `package.json`, `.nvmrc`).
-- **Rust**: MSRV 1.98.1 (`rust-version` under `[workspace.package]` in `Cargo.toml`) plus the nightly pinned in `rust-toolchain.toml` (`nightly-2026-08-06`). The nightly is load-bearing, not a convenience: `-Z build-std` and `cfg(target_feature = "atomics")` are nightly-only and the MT WASM build needs both. It also backs `cargo +nightly fmt`, `clippy` and `fix`.
+- **Rust**: MSRV 1.100.1 (`rust-version` under `[workspace.package]` in `Cargo.toml`) plus the nightly pinned in `rust-toolchain.toml` (`nightly-2026-11-06`). The nightly is load-bearing, not a convenience: `-Z build-std` and `cfg(target_feature = "atomics")` are nightly-only and the MT WASM build needs both. It also backs `cargo +nightly fmt`, `clippy` and `fix`.
 - **Lefthook** runs pre-commit; `pnpm install` wires it via the `prepare` script.
 
 ## Build / lint / test
@@ -133,7 +133,7 @@ The release-publish gate compares the local `package.json` version against the *
 - The four `node-sdk-*` natives are tied to the web-client publish, so their `optionalDependencies` versions always match a real published binary. A release run skips a native package whose version is already on npm, so a re-run after a partial publish finishes the rest.
 - The eleven adopted packages are planned from `scripts/publish-manifest.json` by `scripts/publish-plan.sh`, which also builds the plan's first-party dependency closure in level order before publishing anything.
 
-Release WASM size is gated at 25 MiB for ST and 35 MiB for MT. These limits reject both a `wasm-opt` failure and a skipped MASP debug strip before publishing.
+Release WASM size is gated at 25 MiB for ST and 36 MiB for MT. These limits reject both a `wasm-opt` failure and a skipped MASP debug strip before publishing.
 
 Crate publishing (`miden-idxdb-store`, `miden-client-web`) goes through `.github/workflows/publish-crates-release.yml` and uses the `CARGO_REGISTRY_TOKEN` org secret.
 

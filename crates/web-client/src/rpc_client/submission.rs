@@ -437,6 +437,7 @@ mod tests {
         let transport = Arc::new(MockRpcApi::new(chain));
         let rpc = RpcClient {
             inner: transport.clone(),
+            block_rpc: transport.clone(),
             endpoint: String::new(),
         };
         (rpc, transport, ProposedBatch(proposal), ProvenBatch(proven), inputs)

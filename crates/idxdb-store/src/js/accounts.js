@@ -1,4 +1,4 @@
-import { getDatabase, } from "./schema.js";
+import { getDatabase, STORAGE_SLOT_TYPE_MAP, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 function seedToBase64(seed) {
     return seed ? uint8ArrayToBase64(seed) : undefined;
@@ -63,7 +63,7 @@ export async function getAccountHeader(dbId, accountId) {
         logWebStoreError(error, `Error while fetching account header for id: ${accountId}`);
     }
 }
-export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets) {
+export async function getAccountSnapshot(dbId, accountId, includeCode, includeStorage, maps, assets, mapFilter) {
     const db = getDatabase(dbId);
     const tables = [
         db.latestAccountHeaders,
@@ -76,10 +76,31 @@ export async function getAccountSnapshot(dbId, accountId, includeCode, includeSt
         const header = await getAccountHeader(dbId, accountId);
         if (!header)
             return null;
+        const storageRead = includeStorage
+            ? getAccountStorage(dbId, accountId, [])
+            : Promise.resolve([]);
+        const readMaps = async () => {
+            if (!maps)
+                return [];
+            if (!mapFilter)
+                return getAccountStorageMaps(dbId, accountId);
+            const slots = (await storageRead) ?? [];
+            const mapSlots = slots.filter((slot) => slot.slotType === STORAGE_SLOT_TYPE_MAP);
+            const selected = "mapRoot" in mapFilter
+                ? mapSlots
+                    .filter((slot) => slot.slotValue === mapFilter.mapRoot)
+                    .slice(0, 1)
+                : mapSlots.filter((slot) => mapFilter.slotNames.includes(slot.slotName));
+            const entries = await Promise.all(selected.map((slot) => db.latestStorageMapEntries
+                .where("[accountId+slotName]")
+                .equals([accountId, slot.slotName])
+                .toArray()));
+            return entries.flat();
+        };
         const [code, storage, mapEntries, vaultAssets] = await Promise.all([
             includeCode ? getAccountCode(dbId, header.codeRoot) : undefined,
-            includeStorage ? getAccountStorage(dbId, accountId, []) : [],
-            maps ? getAccountStorageMaps(dbId, accountId) : [],
+            storageRead,
+            readMaps(),
             assets ? getAccountVaultAssets(dbId, accountId, []) : [],
         ]);
         return {
@@ -269,19 +290,19 @@ export async function upsertAccountStorage(dbId, accountId, storageSlots) {
     try {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", db.latestAccountStorages, async () => {
-        await db.latestAccountStorages
-            .where("accountId")
-            .equals(accountId)
-            .delete();
-        if (storageSlots.length === 0)
-            return;
-        const latestEntries = storageSlots.map((slot) => ({
-            accountId,
-            slotName: slot.slotName,
-            slotValue: slot.slotValue,
-            slotType: slot.slotType,
-        }));
-        await db.latestAccountStorages.bulkPut(latestEntries);
+            await db.latestAccountStorages
+                .where("accountId")
+                .equals(accountId)
+                .delete();
+            if (storageSlots.length === 0)
+                return;
+            const latestEntries = storageSlots.map((slot) => ({
+                accountId,
+                slotName: slot.slotName,
+                slotValue: slot.slotValue,
+                slotType: slot.slotType,
+            }));
+            await db.latestAccountStorages.bulkPut(latestEntries);
         });
     }
     catch (error) {
@@ -292,19 +313,19 @@ export async function upsertStorageMapEntries(dbId, accountId, entries) {
     try {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", db.latestStorageMapEntries, async () => {
-        await db.latestStorageMapEntries
-            .where("accountId")
-            .equals(accountId)
-            .delete();
-        if (entries.length === 0)
-            return;
-        const latestEntries = entries.map((entry) => ({
-            accountId,
-            slotName: entry.slotName,
-            key: entry.key,
-            value: entry.value,
-        }));
-        await db.latestStorageMapEntries.bulkPut(latestEntries);
+            await db.latestStorageMapEntries
+                .where("accountId")
+                .equals(accountId)
+                .delete();
+            if (entries.length === 0)
+                return;
+            const latestEntries = entries.map((entry) => ({
+                accountId,
+                slotName: entry.slotName,
+                key: entry.key,
+                value: entry.value,
+            }));
+            await db.latestStorageMapEntries.bulkPut(latestEntries);
         });
     }
     catch (error) {
@@ -319,14 +340,14 @@ export async function upsertVaultAssets(dbId, accountId, assets) {
                 .where("accountId")
                 .equals(accountId)
                 .delete();
-        if (assets.length === 0)
-            return;
-        const latestEntries = assets.map((asset) => ({
-            accountId,
-            vaultKey: asset.vaultKey,
-            asset: asset.asset,
-        }));
-        await db.latestAccountAssets.bulkPut(latestEntries);
+            if (assets.length === 0)
+                return;
+            const latestEntries = assets.map((asset) => ({
+                accountId,
+                vaultKey: asset.vaultKey,
+                asset: asset.asset,
+            }));
+            await db.latestAccountAssets.bulkPut(latestEntries);
         });
     }
     catch (error) {
@@ -848,7 +869,7 @@ export async function upsertForeignAccountCode(dbId, accountId, code, codeRoot) 
     try {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", [db.accountCodes, db.foreignAccountCode], async () => {
-        await upsertAccountCode(dbId, codeRoot, code);
+            await upsertAccountCode(dbId, codeRoot, code);
             await db.foreignAccountCode.put({ accountId, codeRoot });
         });
     }
@@ -895,15 +916,15 @@ export async function lockAccount(dbId, accountId) {
     try {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", [db.latestAccountHeaders, db.historicalAccountHeaders], async () => {
-        await db.latestAccountHeaders
-            .where("id")
-            .equals(accountId)
-            .modify({ locked: true });
-        // Also lock historical rows so that undo/rebuild preserves the lock.
-        await db.historicalAccountHeaders
-            .where("id")
-            .equals(accountId)
-            .modify({ locked: true });
+            await db.latestAccountHeaders
+                .where("id")
+                .equals(accountId)
+                .modify({ locked: true });
+            // Also lock historical rows so that undo/rebuild preserves the lock.
+            await db.historicalAccountHeaders
+                .where("id")
+                .equals(accountId)
+                .modify({ locked: true });
         });
     }
     catch (error) {

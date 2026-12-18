@@ -5,6 +5,7 @@ import { parseAccountId } from "../utils/accountParsing";
 import { runExclusiveDirect } from "../utils/runExclusive";
 import { MidenError } from "../utils/errors";
 import type { CodedError } from "../utils/errors";
+import { useLatestInvocation } from "./useLatestInvocation";
 import {
   assertAnchorValueUsable,
   resolveTransactionRequest,
@@ -19,7 +20,10 @@ export interface UsePreviewResult {
   isPreviewing: boolean;
   /** Error if the preview failed. Carries `code` for the cases documented below. */
   error: CodedError | null;
-  /** Clear the derived summary and error. Does not cancel a running preview. */
+  /**
+   * Clear the derived summary and error. Does not cancel a running preview;
+   * its promise still settles, but it no longer sets `summary` or `error`.
+   */
   reset: () => void;
 }
 
@@ -108,6 +112,9 @@ export function usePreview(): UsePreviewResult {
   const [summary, setSummary] = useState<TransactionSummary | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [error, setError] = useState<CodedError | null>(null);
+  // `reset` starts a new invocation, so a preview it did not cancel cannot
+  // publish its summary or error over the cleared state.
+  const { begin, current } = useLatestInvocation();
 
   const preview = useCallback(
     async (options: PreviewTransactionOptions): Promise<TransactionSummary> => {
@@ -125,6 +132,7 @@ export function usePreview(): UsePreviewResult {
       assertAnchorValueUsable(options);
 
       isBusyRef.current = true;
+      const epoch = begin();
       setIsPreviewing(true);
       setError(null);
 
@@ -149,14 +157,14 @@ export function usePreview(): UsePreviewResult {
             { code: "STALE_CLIENT" }
           );
         }
-        setSummary(derived);
+        if (current(epoch)) setSummary(derived);
         return derived;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         // Anything the client we left produced — including a plain failure —
         // is an artifact of that chain, so it belongs in the rejection but not
         // in the state the swap just cleared.
-        if (clientRef.current === client) {
+        if (clientRef.current === client && current(epoch)) {
           setError(error);
         }
         throw error;
@@ -165,16 +173,17 @@ export function usePreview(): UsePreviewResult {
         isBusyRef.current = false;
       }
     },
-    [client, isReady, runExclusiveSafe]
+    [client, isReady, runExclusiveSafe, begin, current]
   );
 
   // Deliberately leaves `isPreviewing` alone: reset clears results, it does not
   // cancel a running preview. Forcing the flag to false would re-enable a
   // button that the busy guard still rejects.
   const reset = useCallback(() => {
+    begin();
     setSummary(null);
     setError(null);
-  }, []);
+  }, [begin]);
 
   // A summary binds the reference block commitment, so it is no more portable
   // across chains than the anchor it was derived at. Mirrors `useChainAnchor`.

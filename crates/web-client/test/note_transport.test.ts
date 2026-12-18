@@ -84,3 +84,64 @@ test("transport basic", async ({ run }) => {
   expect(result.notesAfterSending).toBe(1);
   expect(result.notesAfterSecondSync).toBe(1);
 });
+
+test("sendPrivateNote leaves its arguments usable for a retry", async ({
+  run,
+}) => {
+  const result = await run(async ({ sdk, helpers }) => {
+    const mockClient = await helpers.createFreshMockClient();
+
+    const sender = await mockClient.newWallet(
+      sdk.AccountStorageMode.private(),
+      sdk.AuthScheme.AuthRpoFalcon512,
+      new Uint8Array(32).fill(1)
+    );
+    const recipient = await mockClient.newWallet(
+      sdk.AccountStorageMode.private(),
+      sdk.AuthScheme.AuthRpoFalcon512,
+      new Uint8Array(32).fill(2)
+    );
+    const faucet = await mockClient.newFaucet(
+      sdk.AccountStorageMode.private(),
+      false,
+      "DAG",
+      "DAG",
+      8,
+      sdk.u64(10000000),
+      sdk.AuthScheme.AuthRpoFalcon512
+    );
+
+    const address = sdk.Address.fromAccountId(recipient.id(), "BasicWallet");
+    const note = sdk.Note.createP2IDNote(
+      sender.id(),
+      recipient.id(),
+      new sdk.NoteAssets([new sdk.FungibleAsset(faucet.id(), sdk.u64(1))]),
+      sdk.NoteType.Private,
+      new sdk.NoteAttachment()
+    );
+    const proof = sdk.NoteInclusionProof.mockAtBlock(0);
+
+    // The docs say to retry by sending the same note again. Use the very same
+    // objects twice: the second call must not see freed handles.
+    await mockClient.sendPrivateNote(note, address, proof);
+    await mockClient.sendPrivateNote(note, address, proof);
+
+    await mockClient.fetchPrivateNotes();
+    const notes = await mockClient.getInputNotes(
+      new sdk.NoteFilter(sdk.NoteFilterTypes.All)
+    );
+
+    return {
+      noteId: note.id().toString(),
+      proofBlock: proof.location().blockNum(),
+      addressAccount: address.accountId().toString(),
+      recipient: recipient.id().toString(),
+      stored: notes.length,
+    };
+  });
+
+  expect(result.noteId).toMatch(/^0x/);
+  expect(result.proofBlock).toBe(0);
+  expect(result.addressAccount).toBe(result.recipient);
+  expect(result.stored).toBe(1);
+});

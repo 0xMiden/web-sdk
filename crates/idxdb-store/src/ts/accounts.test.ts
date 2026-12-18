@@ -1900,6 +1900,74 @@ describe("getAccountSnapshot reads only the requested components", () => {
     ]);
     expect(snapshot?.assets).toEqual([]);
   });
+
+  it.each([
+    {
+      label: "a root shared by two map slots and a value slot",
+      filter: { mapRoot: "value-1" },
+      selected: ["target-map"],
+    },
+    {
+      label: "a map and a value slot selected by name",
+      filter: { slotNames: ["target-map", "slot-1"] },
+      selected: ["target-map"],
+    },
+    {
+      label: "a missing map root",
+      filter: { mapRoot: "missing" },
+      selected: [],
+    },
+    {
+      label: "a value slot selected by name",
+      filter: { slotNames: ["slot-1"] },
+      selected: [],
+    },
+  ])("bounds map reads for $label", async ({ filter, selected }) => {
+    const { dbId } = await seedAccount();
+    await upsertAccountStorage(dbId, "acc-1", [
+      { slotName: "slot-1", slotValue: "value-1", slotType: 0 },
+      { slotName: "target-map", slotValue: "value-1", slotType: 1 },
+      { slotName: "twin-map", slotValue: "value-1", slotType: 1 },
+      { slotName: "unrelated-map", slotValue: "unrelated-root", slotType: 1 },
+    ]);
+    await upsertStorageMapEntries(dbId, "acc-1", [
+      { slotName: "target-map", key: "selected-key", value: "selected-value" },
+      { slotName: "twin-map", key: "selected-key", value: "selected-value" },
+      ...Array.from({ length: 64 }, (_, i) => ({
+        slotName: "unrelated-map",
+        key: `history-${i}`,
+        value: `entry-${i}`,
+      })),
+    ]);
+
+    const recorder = recordReads();
+    const snapshot = await getAccountSnapshot(
+      dbId,
+      "acc-1",
+      false,
+      true,
+      true,
+      false,
+      filter
+    ).finally(recorder.stop);
+
+    expect(snapshot?.maps).toMatchObject(
+      selected.map((slotName) => ({
+        slotName,
+        key: "selected-key",
+        value: "selected-value",
+      }))
+    );
+    expect(
+      recorder.reads.filter((read) => read.store === "latestStorageMapEntries")
+    ).toEqual(
+      selected.map(() => ({
+        store: "latestStorageMapEntries",
+        index: "[accountId+slotName]",
+        ranged: true,
+      }))
+    );
+  });
 });
 
 // ============================================================

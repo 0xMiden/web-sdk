@@ -8,6 +8,8 @@ export const DEFAULT_CALLBACK_TIMEOUT_MS = 30000;
 /** Largest delay `setTimeout` can store, in milliseconds. */
 const MAX_CALLBACK_TIMEOUT_MS = 2147483647;
 
+const REVIEW_HANDOFF_KEYS = ["transactionReviewUrl", "pendingTransactionId"];
+
 const isTransferableCode = (value) =>
   typeof value === "string" ||
   typeof value === "number" ||
@@ -115,7 +117,12 @@ export function serializeCallbackError(thrown, callbackType) {
   };
 
   try {
-    return serialize(thrown, new WeakSet());
+    const serialized = serialize(thrown, new WeakSet());
+    // A nested cause is serialized above and does not carry the review target.
+    if (callbackType === "sign") {
+      Object.assign(serialized, transactionReviewHandoff(thrown));
+    }
+    return serialized;
   } catch {
     return unreadable;
   }
@@ -144,10 +151,41 @@ export function deserializeCallbackError(serialized, depth = 0) {
   if (serialized.name !== undefined) error.name = serialized.name;
   if (serialized.code !== undefined) error.code = serialized.code;
   if (serialized.reason !== undefined) error.reason = serialized.reason;
+  for (const key of REVIEW_HANDOFF_KEYS) {
+    if (typeof serialized[key] === "string" && serialized[key] !== "") {
+      error[key] = serialized[key];
+    }
+  }
   if (serialized.cause !== undefined) {
     error.cause = deserializeCallbackError(serialized.cause, depth + 1);
   }
   return error;
+}
+
+/**
+ * Own nonempty Para review strings on a `TransactionReviewRequired` value.
+ * A throwing getter, an empty string, a non-string, or an inherited key is left out.
+ *
+ * @param {unknown} value
+ * @returns {{transactionReviewUrl?: string, pendingTransactionId?: string}}
+ */
+export function transactionReviewHandoff(value) {
+  if (typeof value !== "object" || value === null) return {};
+  const readOwn = (key) => {
+    try {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) return undefined;
+      return value[key];
+    } catch {
+      return undefined;
+    }
+  };
+  if (readOwn("name") !== "TransactionReviewRequired") return {};
+  const fields = {};
+  for (const key of REVIEW_HANDOFF_KEYS) {
+    const field = readOwn(key);
+    if (typeof field === "string" && field !== "") fields[key] = field;
+  }
+  return fields;
 }
 
 /** Appends readable auth callback detail without serializing unrelated object fields. */

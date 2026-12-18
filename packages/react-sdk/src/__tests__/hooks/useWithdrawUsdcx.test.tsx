@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useWithdrawUsdcx } from "../../hooks/useWithdrawUsdcx";
 import { useMiden } from "../../context/MidenProvider";
@@ -153,4 +154,9 @@ describe("useWithdrawUsdcx", () => {
     await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
     expect(result.current.stage).toBe("idle");
   });
+});
+
+mutationStateCases({
+  useMutation: useWithdrawUsdcx,
+  invoke: (hook) => hook.withdrawUsdcx(withdrawOptions),
 });

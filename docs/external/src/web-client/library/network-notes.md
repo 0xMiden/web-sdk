@@ -246,7 +246,7 @@ await client.accounts.insert({ account });
 // read conversion info" in the transactions guide.
 // `allowlistedNoteId` is a note already sent to the account whose script root
 // is in the allowlist above.
-await client.transactions.consume(account.id(), [allowlistedNoteId]);
+await client.transactions.consume({ account, notes: [allowlistedNoteId] });
 ```
 
 The allowlist must be non-empty (`createNetworkAuthComponents([], ...)` throws).

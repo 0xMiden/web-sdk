@@ -42,14 +42,15 @@ permissions:
   contents: read
   id-token: write
 
-env:
-  NODE_OPTIONS: --use-openssl-ca
-  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
-
+# Enter the queue before E2E so qualification cannot reorder publication.
 concurrency:
   group: web-sdk-publish
   queue: max
   cancel-in-progress: false
+
+env:
+  NODE_OPTIONS: --use-openssl-ca
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
 
 jobs:
   check-version:

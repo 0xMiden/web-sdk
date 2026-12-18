@@ -26,6 +26,7 @@ const EXCLUDED = {
   "miden_client_api.node.test.ts": "napi variant, runs in `nodejs`",
   "note_transport.node.test.ts": "napi variant, runs in `nodejs`",
   "rpc_client.node.test.ts": "napi variant, runs in `nodejs`",
+  "rpc_client_live.node.test.ts": "live-node RPC checks, runs in `nodejs`",
 
   // Require a live prover / node, which CLAUDE.md keeps out of CI.
   "remote_prover_transactions.test.ts": "needs TEST_MIDEN_PROVER_URL",

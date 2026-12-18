@@ -60,6 +60,11 @@ describe("KeystoreResource", () => {
       ks.get.mockRejectedValue(new Error("get fail"));
       await expect(resource.get("c")).rejects.toThrow("get fail");
     });
+
+    it("returns null when the keystore has no key for the commitment", async () => {
+      ks.get.mockResolvedValue(undefined);
+      await expect(resource.get("c")).resolves.toBeNull();
+    });
   });
 
   describe("remove", () => {
@@ -109,12 +114,16 @@ describe("KeystoreResource", () => {
         "getAccountId fail"
       );
     });
+
+    it("returns null when the keystore has no account for the commitment", async () => {
+      ks.getAccountId.mockResolvedValue(undefined);
+      await expect(resource.getAccountId("c")).resolves.toBeNull();
+    });
   });
 
-  // ── Fallback paths (next): when inner.keystore is undefined, the
-  // resource methods route through the older direct-on-inner methods
-  // that the napi binding still provides. The fallback path is only
-  // present on next; main always has inner.keystore.
+  // ── Fallback paths: when inner.keystore is undefined, the resource
+  // methods route through the older direct-on-inner methods. The napi
+  // binding has no keystore getter, so these are the paths Node.js takes.
   describe("fallback paths (no inner.keystore)", () => {
     let innerNoKs;
     let resourceNoKs;
@@ -150,6 +159,22 @@ describe("KeystoreResource", () => {
       expect(result).toBe("key-data-fb");
     });
 
+    it("get returns null when the fallback has no key for the commitment", async () => {
+      innerNoKs.getAccountAuthByPubKeyCommitment.mockRejectedValue(
+        new Error("Auth not found for account")
+      );
+      await expect(resourceNoKs.get("c")).resolves.toBeNull();
+    });
+
+    it("get propagates other fallback rejections", async () => {
+      innerNoKs.getAccountAuthByPubKeyCommitment.mockRejectedValue(
+        new Error("failed to get auth key for account: store closed")
+      );
+      await expect(resourceNoKs.get("c")).rejects.toThrow(
+        "failed to get auth key for account: store closed"
+      );
+    });
+
     it("remove throws (no fallback)", async () => {
       await expect(resourceNoKs.remove("c")).rejects.toThrow(
         /remove\(\) is not supported/
@@ -175,10 +200,10 @@ describe("KeystoreResource", () => {
       expect(result).toBe("acc-fb");
     });
 
-    it("getAccountId returns undefined when no account is found", async () => {
-      innerNoKs.getAccountByKeyCommitment.mockResolvedValue(null);
+    it("getAccountId returns null when no account is found", async () => {
+      innerNoKs.getAccountByKeyCommitment.mockResolvedValue(undefined);
       const result = await resourceNoKs.getAccountId("commitment");
-      expect(result).toBeUndefined();
+      expect(result).toBeNull();
     });
   });
 });

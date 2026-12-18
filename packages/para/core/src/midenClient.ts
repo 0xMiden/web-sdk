@@ -1,5 +1,8 @@
-import { hexStringToBase64 } from "@getpara/web-sdk";
-import type { ParaWeb, SuccessfulSignatureRes, Wallet } from "@getpara/web-sdk";
+import {
+  hexStringToBase64,
+  requireSuccessfulSignature,
+} from "@getpara/web-sdk";
+import type { ParaWeb, Wallet } from "@getpara/web-sdk";
 import { keccak_256 as keccak256 } from "@noble/hashes/sha3.js";
 import {
   accountSeedFromStr,
@@ -50,7 +53,9 @@ export const signCb = (
       messageBase64: hexStringToBase64(hashed),
     });
     console.timeEnd("Para Signing Time");
-    const signature = (res as SuccessfulSignatureRes).signature;
+    // In Para's "handoff" transaction review mode, a request that needs review
+    // resolves without a signature; this throws Para's TransactionReviewRequired.
+    const signature = requireSuccessfulSignature(res);
     const sig = fromHexSig(signature);
     return sig;
   };

@@ -24,6 +24,13 @@ impl Endpoint {
             .map_err(|err| from_str_err(&err))
     }
 
+    /// Returns the endpoint for the Miden mainnet.
+    ///
+    /// Uses <https://rpc.mainnet.miden.io>
+    pub fn mainnet() -> Endpoint {
+        Endpoint(NativeEndpoint::mainnet())
+    }
+
     /// Returns the endpoint for the Miden testnet.
     pub fn testnet() -> Endpoint {
         Endpoint(NativeEndpoint::testnet())

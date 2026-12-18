@@ -133,4 +133,114 @@ describe("useExportNote", () => {
       expect(result.current.isExporting).toBe(false);
     });
   });
+
+  // A newer call or reset() invalidates the state an earlier call writes.
+  describe("latest call", () => {
+    const deferred = <T,>() => {
+      let resolve: (value: T) => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const setup = (gates: { promise: Promise<unknown> }[]) => {
+      const exportNoteFile = vi.fn();
+      for (const gate of gates)
+        exportNoteFile.mockReturnValueOnce(gate.promise);
+      mockUseMiden.mockReturnValue({
+        client: createMockWebClient({ exportNoteFile }),
+        isReady: true,
+        runExclusive: vi.fn((fn: () => unknown) => fn()),
+      });
+      return renderHook(() => useExportNote());
+    };
+
+    it.each(["resolves", "rejects"] as const)(
+      "keeps the state cleared when a call running at reset %s",
+      async (outcome) => {
+        const gate = deferred<{ serialize: () => Uint8Array }>();
+        const { result } = setup([gate]);
+
+        let pending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          pending = result.current.exportNote("0xnote");
+        });
+        act(() => {
+          result.current.reset();
+        });
+
+        let rejected = false;
+        await act(async () => {
+          if (outcome === "resolves")
+            gate.resolve({ serialize: () => new Uint8Array([1]) });
+          else gate.reject(new Error("stale failure"));
+          await pending.catch(() => {
+            rejected = true;
+          });
+        });
+
+        // The call's own promise still settles with its outcome.
+        expect(rejected).toBe(outcome === "rejects");
+        expect(result.current.error).toBeNull();
+        expect(result.current.isExporting).toBe(false);
+      }
+    );
+
+    it("keeps isExporting set until the latest call settles", async () => {
+      const first = deferred<{ serialize: () => Uint8Array }>();
+      const second = deferred<{ serialize: () => Uint8Array }>();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.exportNote("0xnote");
+      });
+      act(() => {
+        secondCall = result.current.exportNote("0xnote");
+      });
+
+      await act(async () => {
+        first.resolve({ serialize: () => new Uint8Array([1]) });
+        await firstCall;
+      });
+      expect(result.current.isExporting).toBe(true);
+
+      await act(async () => {
+        second.resolve({ serialize: () => new Uint8Array([1]) });
+        await secondCall;
+      });
+      expect(result.current.isExporting).toBe(false);
+    });
+
+    it("does not show an earlier call's error after the latest call succeeds", async () => {
+      const first = deferred<{ serialize: () => Uint8Array }>();
+      const second = deferred<{ serialize: () => Uint8Array }>();
+      const { result } = setup([first, second]);
+
+      let firstCall: Promise<unknown> = Promise.resolve();
+      let secondCall: Promise<unknown> = Promise.resolve();
+      act(() => {
+        firstCall = result.current.exportNote("0xnote");
+      });
+      act(() => {
+        secondCall = result.current.exportNote("0xnote");
+      });
+
+      await act(async () => {
+        second.resolve({ serialize: () => new Uint8Array([1]) });
+        await secondCall;
+      });
+      await act(async () => {
+        first.reject(new Error("earlier failure"));
+        await firstCall.catch(() => {});
+      });
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.isExporting).toBe(false);
+    });
+  });
 });

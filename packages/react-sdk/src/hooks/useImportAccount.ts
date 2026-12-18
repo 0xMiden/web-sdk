@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import { useMidenStore } from "../store/MidenStore";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { captureClientReadGuard } from "../store/clientReadGuard";
 import { AccountFile } from "@miden-sdk/miden-sdk";
 import type {
@@ -67,7 +68,7 @@ export function useImportAccount(): UseImportAccountResult {
   const [account, setAccount] = useState<Account | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const latestCallRef = useRef(0);
+  const { begin, current } = useLatestInvocation();
 
   const importAccount = useCallback(
     async (options: ImportAccountOptions): Promise<Account> => {
@@ -83,7 +84,7 @@ export function useImportAccount(): UseImportAccountResult {
 
       assertSignerConnected(signerConnected);
 
-      const call = ++latestCallRef.current;
+      const call = begin();
       setIsImporting(true);
       setError(null);
       let obtainedAccount: Account | null = null;
@@ -193,7 +194,7 @@ export function useImportAccount(): UseImportAccountResult {
         const accounts = accountsAfter ?? (await client.getAccounts());
         if (isCurrent()) {
           setAccounts(accounts);
-          setAccount(imported);
+          if (current(call)) setAccount(imported);
         }
 
         return imported;
@@ -203,20 +204,21 @@ export function useImportAccount(): UseImportAccountResult {
           throw new Error("Miden client is not ready");
         }
         const error = err instanceof Error ? err : new Error(String(err));
-        setError(error);
+        if (current(call)) setError(error);
         throw error;
       } finally {
-        if (latestCallRef.current === call) setIsImporting(false);
+        if (current(call)) setIsImporting(false);
       }
     },
-    [client, isReady, setAccounts, signerConnected]
+    [begin, client, current, isReady, setAccounts, signerConnected]
   );
 
   const reset = useCallback(() => {
+    begin();
     setAccount(null);
     setIsImporting(false);
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     importAccount,

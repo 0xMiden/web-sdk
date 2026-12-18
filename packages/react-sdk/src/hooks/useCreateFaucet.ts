@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useMiden } from "../context/MidenProvider";
 import { useMidenStore } from "../store/MidenStore";
+import { useLatestInvocation } from "./useLatestInvocation";
 import { captureClientReadGuard } from "../store/clientReadGuard";
 import { AccountStorageMode } from "@miden-sdk/miden-sdk";
 import type { Account } from "@miden-sdk/miden-sdk";
@@ -59,7 +60,7 @@ export function useCreateFaucet(): UseCreateFaucetResult {
   const [faucet, setFaucet] = useState<Account | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const latestCallRef = useRef(0);
+  const { begin, current } = useLatestInvocation();
 
   const createFaucet = useCallback(
     async (options: CreateFaucetOptions): Promise<Account> => {
@@ -72,7 +73,7 @@ export function useCreateFaucet(): UseCreateFaucetResult {
         throw new Error("Miden client is not ready");
       }
 
-      const call = ++latestCallRef.current;
+      const call = begin();
       setIsCreating(true);
       setError(null);
 
@@ -104,25 +105,26 @@ export function useCreateFaucet(): UseCreateFaucetResult {
           return createdFaucet;
         });
 
-        if (isCurrent()) setFaucet(newFaucet);
+        if (isCurrent() && current(call)) setFaucet(newFaucet);
 
         return newFaucet;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        if (isCurrent()) setError(error);
+        if (isCurrent() && current(call)) setError(error);
         throw error;
       } finally {
-        if (latestCallRef.current === call) setIsCreating(false);
+        if (current(call)) setIsCreating(false);
       }
     },
-    [client, isReady, runExclusive, setAccounts]
+    [begin, client, current, isReady, runExclusive, setAccounts]
   );
 
   const reset = useCallback(() => {
+    begin();
     setFaucet(null);
     setIsCreating(false);
     setError(null);
-  }, []);
+  }, [begin]);
 
   return {
     createFaucet,

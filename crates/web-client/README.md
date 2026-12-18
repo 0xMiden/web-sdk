@@ -463,7 +463,7 @@ const dagToken = await client.accounts.create({
 });
 
 // 3. Mint tokens
-const mintTxId = await client.transactions.mint({ account: dagToken, to: wallet, amount: 1000n });
+const { txId: mintTxId } = await client.transactions.mint({ account: dagToken, to: wallet, amount: 1000n });
 await client.transactions.waitFor(mintTxId.toHex());
 
 // 4. Consume the minted note
@@ -505,6 +505,9 @@ for (const update of updates) {
 }
 ```
 
+`Endpoint.mainnet()`, `Endpoint.devnet()` and `Endpoint.localhost()` name the
+other networks; `new Endpoint(rpcUrl)` takes any node URL.
+
 `syncNullifiers(prefixes, blockFrom, blockTo)` includes both range bounds and
 handles chunking and pagination internally. It returns prefix matches, so
 filter by the full nullifier when tracking particular notes. Keep `blockTo`
@@ -514,6 +517,21 @@ at or below the node's chain tip, available through
 Prefixes are copied before asynchronous work, and duplicates are scanned once
 without modifying your array. On Node.js, pass an `ArrayBuffer`-backed
 `Uint16Array`; `SharedArrayBuffer` backing is rejected during argument conversion.
+
+For full block data, call `rpc.getBlockByNumber(blockNum, includeProof?)`.
+The `BlockWithProof` holds a header, signed block bytes, and optional execution
+proof bytes. `rpc.syncChainMmr(currentBlockHeight, proven?)` returns
+`ChainMmrInfo` with the delta, target header, and validator signatures.
+It targets the committed tip by default or the proven tip when `proven` is
+`true`. These are node-reported results. Verify them against trusted chain state
+when you need independent authentication.
+
+`rpc.syncAccountVault(blockFrom, blockTo, accountId)` returns
+`AccountVaultInfo` with the absolute vault changes merged across all pages in
+the inclusive range. The patch relies on trusting the connected node.
+`rpc.getRpcLimits()` returns the node's `RpcLimits`.
+See the [stateless RPC guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/rpc-client.md#read-block-bodies-and-synchronize-chain-data)
+for the result accessors.
 
 To find included transactions, use
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns
@@ -697,7 +715,9 @@ const receipt = await client.accounts.requestFundingNote(wallet);
 
 The request-only receipt reports a mint `transactionId` of `null` on faucets
 that omit it. `fundAccount` verifies the committed payment note contains the
-chain's fee asset before consuming it and returns the consumption transaction ID.
+chain's fee asset. It rejects the note when its fee asset is below the requested
+amount recorded in the receipt and returns the consumption transaction ID on
+success.
 
 Defaults use `https://faucet-api.testnet.miden.io` /
 `https://faucet-api.devnet.miden.io` from the RPC endpoint. Other networks need

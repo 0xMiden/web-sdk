@@ -83,11 +83,11 @@ describe("auth", () => {
     ).resolves.toEqual({ secretKey: "secret-1" });
   });
 
-  it("getAccountAuthByPubKeyCommitment throws when record does not exist", async () => {
+  it("getAccountAuthByPubKeyCommitment returns null when no key is stored", async () => {
     const dbId = await openTestDb();
     await expect(
       getAccountAuthByPubKeyCommitment(dbId, "nonexistent-key")
-    ).rejects.toThrow("Account auth not found in cache.");
+    ).resolves.toBeNull();
   });
 
   it("insertAccountAuth throws (via logWebStoreError rethrow) when db is not opened", async () => {
@@ -113,7 +113,7 @@ describe("auth", () => {
     await removeAccountAuth(dbId, "pubkey-del");
     await expect(
       getAccountAuthByPubKeyCommitment(dbId, "pubkey-del")
-    ).rejects.toThrow("Account auth not found in cache.");
+    ).resolves.toBeNull();
   });
 
   it("removeAccountAuth on a missing key is a no-op", async () => {

@@ -315,7 +315,7 @@ const { mint } = useMint();
 
 await mint({
   faucetId: myFaucetId,
-  to: recipientAccountId,
+  targetAccountId: recipientAccountId,
   amount: 10000n,
 });
 ```
@@ -692,6 +692,7 @@ if (!isConnected) {
 
 ### Building a Custom Signer Provider
 ```tsx
+import { AccountStorageMode } from "@miden-sdk/miden-sdk";
 import { SignerContext } from "@miden-sdk/react";
 
 <SignerContext.Provider value={{
@@ -700,8 +701,7 @@ import { SignerContext } from "@miden-sdk/react";
   isConnected: true,
   accountConfig: {
     publicKeyCommitment: userPublicKeyCommitment,  // Uint8Array
-    accountType: "RegularAccountUpdatableCode",
-    storageMode: "private",
+    storageMode: AccountStorageMode.private(),  // an instance, not a string
   },
   signCb: async (pubKey, signingInputs) => {
     // Route to your signing service
@@ -802,7 +802,7 @@ Query hooks return `{ ...data, isLoading, error, refetch }`. Most mutation hooks
 | `useSend()` | `send({ from, to, assetId, amount, noteType })` | `SendResult` (with `txId`, `note`) |
 | `useMultiSend()` | `sendMany({ from, assetId, recipients })` | `TransactionResult` |
 | `useBatch()` | `batch({ items })` - items are `{ account, request }` pairs | `BatchResult` (with `blockNumber`) |
-| `useMint()` | `mint({ faucetId, to, amount })` | `TransactionResult` |
+| `useMint()` | `mint({ faucetId, targetAccountId, amount })` | `TransactionResult` |
 | `useBridge()` | `bridge({ from, bridgeAccount, assetId, amount, destinationNetwork, destinationAddress })` | `TransactionResult` (emits an AggLayer B2AGG bridge-out note) |
 | `useWithdrawUsdcx()` | `withdrawUsdcx({ from, faucetId, amount, destinationDomain, destinationRecipient })` | `TransactionResult` (emits a Circle xReserve USDCx burn note) |
 | `useClaimAggLayerDeposit()` | `claimAggLayerDeposit({ from, bridgeAccount, proof, leaf, scale })` | `NetworkNoteResult` (emits an AggLayer CLAIM note) |
@@ -957,8 +957,10 @@ import type {
   AccountId,
   Note,
   TransactionRecord,
-  FungibleAsset,
 } from "@miden-sdk/react";
+
+// SDK types that @miden-sdk/react does not re-export
+import type { FungibleAsset } from "@miden-sdk/miden-sdk";
 ```
 
 ## Troubleshooting

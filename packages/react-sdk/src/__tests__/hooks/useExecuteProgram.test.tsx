@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import type { TransactionScript } from "@miden-sdk/miden-sdk";
 import { useExecuteProgram } from "../../hooks/useExecuteProgram";
@@ -289,4 +290,13 @@ describe("useExecuteProgram", () => {
       expect(result.current.error).toBeNull();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: useExecuteProgram,
+  invoke: (hook) =>
+    hook.execute({ accountId: "0xaccount", script: mockScript }),
+  submission: "executeProgram",
+  success: createMockFeltArray(),
+  overlap: false,
 });
