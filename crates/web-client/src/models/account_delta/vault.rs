@@ -1,9 +1,10 @@
 use js_export_macro::js_export;
 use miden_client::asset::{AccountVaultDelta as NativeAccountVaultDelta, Asset};
+use miden_objects::proto;
 
 use crate::models::fungible_asset::FungibleAsset;
 use crate::platform::{JsBytes, JsErr};
-use crate::serialization::{deserialize_from_bytes, serialize_to_bytes};
+use crate::serialization::{decode_message, encode_message};
 
 /// `AccountVaultDelta` stores the difference between the initial and final account vault states.
 ///
@@ -16,14 +17,15 @@ pub struct AccountVaultDelta(NativeAccountVaultDelta);
 
 #[js_export]
 impl AccountVaultDelta {
-    /// Serializes the vault delta into bytes.
+    /// Serializes the vault delta into bytes, as the canonical `miden_objects` Protobuf
+    /// `account.AccountVaultDelta` message.
     pub fn serialize(&self) -> JsBytes {
-        serialize_to_bytes(&self.0)
+        encode_message(&proto::account::AccountVaultDelta::from(&self.0))
     }
 
-    /// Deserializes a vault delta from bytes.
+    /// Deserializes a vault delta from the bytes of its `miden_objects` Protobuf message.
     pub fn deserialize(bytes: JsBytes) -> Result<AccountVaultDelta, JsErr> {
-        deserialize_from_bytes::<NativeAccountVaultDelta>(&bytes).map(AccountVaultDelta)
+        decode_message::<proto::account::AccountVaultDelta>(&bytes).map(AccountVaultDelta)
     }
 
     /// Returns true if no assets are changed.

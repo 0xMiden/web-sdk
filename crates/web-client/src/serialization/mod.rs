@@ -13,7 +13,6 @@ use crate::js_error_with_context;
 use crate::platform::{JsBytes, JsErr, bytes_to_js, from_str_err};
 
 pub mod summary;
-pub mod transaction;
 
 /// Encodes a value as its protobuf message, into the platform byte type.
 pub fn encode_proto<T: ProtobufValue>(value: &T) -> JsBytes {
