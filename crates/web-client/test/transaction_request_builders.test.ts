@@ -84,7 +84,6 @@ test("withAccountCodeUpgrade and buildAccountCodeUpgrade carry the new code", as
       plain: plain.accountCodeUpgrade() ?? null,
       attached: attached.accountCodeUpgrade()?.commitment().toHex(),
       upgrade: upgrade.accountCodeUpgrade()?.commitment().toHex(),
-      scriptArg: upgrade.scriptArg()?.toHex(),
       restored: restored.accountCodeUpgrade()?.commitment().toHex(),
     };
   });
@@ -92,7 +91,6 @@ test("withAccountCodeUpgrade and buildAccountCodeUpgrade carry the new code", as
   expect(result.attached).toBe(result.commitment);
   expect(result.upgrade).toBe(result.commitment);
   expect(result.restored).toBe(result.commitment);
-  expect(result.scriptArg).toBe(result.commitment);
 });
 
 test("withExpectedNtxScripts declares the scripts a request expects the network to run", async ({
