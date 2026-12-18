@@ -1,7 +1,10 @@
 use js_export_macro::js_export;
 use miden_client::account::{AccountFile as NativeAccountFile, AccountId as NativeAccountId};
+use miden_client::auth::AuthSecretKey;
+#[cfg(feature = "nodejs")]
 use miden_client::keystore::Keystore;
 use miden_client::note::NoteFile as NativeNoteFile;
+use miden_client::{Client, ClientError};
 #[cfg(feature = "browser")]
 use wasm_bindgen::prelude::*;
 
@@ -12,31 +15,74 @@ use crate::models::account_id::AccountId as JsAccountId;
 use crate::models::account_storage_mode::AccountStorageMode;
 use crate::models::auth::AuthScheme;
 use crate::models::note_file::NoteFile;
-use crate::platform::{JsErr, from_str_err};
+use crate::platform::{ClientAuth, JsErr, from_str_err};
 use crate::{WebClient, js_error_with_context};
+
+impl WebClient {
+    async fn ensure_account_untracked(
+        client: &Client<ClientAuth>,
+        account_id: NativeAccountId,
+        context: &str,
+    ) -> Result<(), JsErr> {
+        if client
+            .get_account_header(account_id)
+            .await
+            .map_err(|err| js_error_with_context(err, context))?
+            .is_some()
+        {
+            return Err(js_error_with_context(
+                ClientError::AccountAlreadyTracked(account_id),
+                context,
+            ));
+        }
+        Ok(())
+    }
+
+    async fn store_imported_key(
+        keystore: &ClientAuth,
+        key: &AuthSecretKey,
+        account_id: NativeAccountId,
+    ) -> Result<(), JsErr> {
+        #[cfg(feature = "browser")]
+        let result = keystore.ensure_imported_key(key, account_id).await;
+        #[cfg(feature = "nodejs")]
+        let result = keystore.add_key(key, account_id).await;
+        result.map_err(|err| from_str_err(&err.to_string()))
+    }
+}
 
 #[js_export]
 impl WebClient {
     #[js_export(js_name = "importAccountFile")]
     pub async fn import_account_file(&self, account_file: AccountFile) -> Result<String, JsErr> {
         let keystore = self.get_keystore().await?;
-        let mut guard = self.get_mut_inner().await;
-        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
         let account_data: NativeAccountFile = account_file.into();
-        let account_id = account_data.account().id().to_string();
         let (account, auth_secret_keys) = account_data.into_parts();
+        let account_id = account.id();
 
-        client
-            .add_account(&account.clone(), false)
-            .await
-            .map_err(|err| js_error_with_context(err, "failed to import account"))?;
+        if account.is_new() && account.seed().is_none() {
+            return Err(js_error_with_context(
+                ClientError::AddNewAccountWithoutSeed,
+                "failed to import account",
+            ));
+        }
+
+        {
+            let mut guard = self.get_mut_inner().await;
+            let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+            Self::ensure_account_untracked(client, account_id, "failed to import account").await?;
+        }
 
         for key in &auth_secret_keys {
-            keystore
-                .add_key(key, account.id())
-                .await
-                .map_err(|err| from_str_err(&err.to_string()))?;
+            Self::store_imported_key(&keystore, key, account_id).await?;
         }
+
+        let mut guard = self.get_mut_inner().await;
+        let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+        client
+            .add_account(&account, false)
+            .await
+            .map_err(|err| js_error_with_context(err, "failed to import account"))?;
 
         Ok(format!("Imported account with ID: {account_id}"))
     }
@@ -57,16 +103,22 @@ impl WebClient {
         {
             let mut guard = self.get_mut_inner().await;
             let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+            Self::ensure_account_untracked(client, native_id, "failed to import public account")
+                .await?;
+        }
+
+        Self::store_imported_key(&keystore, &key_pair, native_id).await?;
+
+        {
+            let mut guard = self.get_mut_inner().await;
+            let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
+            Self::ensure_account_untracked(client, native_id, "failed to import public account")
+                .await?;
             client
                 .import_account_by_id(native_id)
                 .await
                 .map_err(|err| js_error_with_context(err, "failed to import public account"))?;
         }
-
-        keystore
-            .add_key(&key_pair, native_id)
-            .await
-            .map_err(|err| from_str_err(&err.to_string()))?;
 
         Ok(Account::from(generated_acct))
     }
@@ -103,26 +155,16 @@ impl WebClient {
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
         let native_note_file: NativeNoteFile = note_file.into();
-        let note_id = match &native_note_file {
-            NativeNoteFile::NoteId(id) => Some(id.to_string()),
-            NativeNoteFile::Committed { note, .. } => Some(note.id().to_string()),
-            NativeNoteFile::ExpectedNote { .. } => None,
+        let identity = match &native_note_file {
+            NativeNoteFile::NoteId(id) => id.to_string(),
+            NativeNoteFile::Committed { note, .. } => note.id().to_string(),
+            NativeNoteFile::ExpectedNote { details, .. } => details.commitment().to_hex(),
         };
-        let commitments = client
+        client
             .import_notes(&[native_note_file])
             .await
-            .map_err(|err| js_error_with_context(err, "failed to import note"))?;
-        match note_id {
-            Some(id) => Ok(id),
-            // Only reached for the `ExpectedNote` variant, which `import_notes`
-            // always imports (details are self-contained), so the vec is
-            // non-empty here. Guard against an empty result regardless rather
-            // than index blindly.
-            None => commitments
-                .first()
-                .map(miden_client::note::NoteDetailsCommitment::to_hex)
-                .ok_or_else(|| from_str_err("import produced no note commitment")),
-        }
+            .map(|_| identity)
+            .map_err(|err| js_error_with_context(err, "failed to import note"))
     }
 }
 
@@ -135,14 +177,14 @@ impl WebClient {
 #[cfg(feature = "browser")]
 #[wasm_bindgen(js_name = "importStore")]
 pub async fn import_store(store_name: &str, store_dump: &str) -> Result<(), JsValue> {
-    let store = idxdb_store::IdxdbStore::new(store_name.into())
-        .await
-        .map_err(|err| JsValue::from_str(&format!("failed to open store: {err:?}")))?;
+    let store = idxdb_store::IdxdbStore::new(store_name.into()).await.map_err(|err| {
+        from_str_err(&format!("failed to open store: {}", idxdb_store::js_error_message(&err)))
+    })?;
 
     store
         .import_store(store_dump.to_string())
         .await
-        .map_err(|err| JsValue::from_str(&format!("failed to import store: {err:?}")))?;
+        .map_err(|err| from_str_err(&format!("failed to import store: {err}")))?;
 
     Ok(())
 }

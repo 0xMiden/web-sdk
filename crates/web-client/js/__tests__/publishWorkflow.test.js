@@ -14,7 +14,7 @@ const jobs = workflow.jobs;
 const coreBuild = "pnpm --filter @miden-sdk/miden-sdk run build";
 const reactBuild = "pnpm --filter @miden-sdk/react run build";
 const [buildId, build] = Object.entries(jobs).find(([, job]) =>
-  job.steps.some((step) => step.run?.includes(coreBuild))
+  job.steps?.some((step) => step.run?.includes(coreBuild))
 );
 const publish = jobs.publish;
 const needsOf = (job) => [job.needs].flat();
@@ -63,6 +63,7 @@ function scenario({
   musl = "skipped",
   artifacts = "success",
   check = "success",
+  release = "success",
 } = {}) {
   return {
     "check-version": {
@@ -77,12 +78,24 @@ function scenario({
     "build-native-nodejs": { result: native },
     "build-native-nodejs-musl": { result: musl },
     [buildId]: { result: artifacts },
+    "release-e2e": { result: release },
   };
 }
 
 const paths = (step) => step.with.path.trim().split(/\s+/);
 
 describe("release publication contracts", () => {
+  it("queues every official publish in web-sdk-publish and cancels none", () => {
+    expect(workflow.concurrency).toEqual({
+      group: "web-sdk-publish",
+      queue: "max",
+      "cancel-in-progress": false,
+    });
+    for (const job of Object.values(jobs)) {
+      expect(job.concurrency).toBeUndefined();
+    }
+  });
+
   it("builds canonical WASM independently of native binaries and publication", () => {
     expect(buildId).not.toBe("publish");
     expect(needsOf(build)).toEqual(["check-version"]);
@@ -92,6 +105,7 @@ describe("release publication contracts", () => {
         buildId,
         "build-native-nodejs",
         "build-native-nodejs-musl",
+        "release-e2e",
       ])
     );
     expect(commands(publish)).not.toContain(coreBuild);
@@ -115,7 +129,13 @@ describe("release publication contracts", () => {
     const source = jobs["check-version"].steps.find(
       (step) => step.id === sourceId
     );
-    expect(source?.run).toContain("git rev-parse HEAD");
+    expect(source?.run).toContain(
+      'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'
+    );
+    const resolverCheckout = jobs["check-version"].steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@")
+    );
+    expect(resolverCheckout.with.ref).toBe("${{ github.sha }}");
     for (const job of [
       build,
       publish,
@@ -224,14 +244,97 @@ describe("release publication contracts", () => {
       true,
       false,
     ],
+    ["failed E2E", { react: "true", release: "failure" }, true, false],
+    [
+      "skipped E2E",
+      { vite: "true", artifacts: "skipped", release: "skipped" },
+      false,
+      false,
+    ],
+    ["cancelled E2E", { adopted: "1", release: "cancelled" }, true, false],
   ])("gates %s", (_, options, wantBuild, wantPublish) => {
     const needs = scenario(options);
     expect(enabled(build.if, needs)).toBe(wantBuild);
+    expect(enabled(jobs["release-e2e"].if, needs)).toBe(
+      Object.entries(needs["check-version"].outputs).some(([key, value]) =>
+        key === "adopted_count" ? value !== "0" : value === "true"
+      )
+    );
     // Jobs with failed/skipped dependencies have implicit success() == false.
     const success = needsOf(publish).every(
       (id) => needs[id]?.result === "success"
     );
     expect(enabled(publish.if, needs, { success })).toBe(wantPublish);
+  });
+
+  it("runs the same read-only release gate for npm publication and manual qualification", () => {
+    const gate = jobs["release-e2e"];
+    expect(needsOf(gate)).toEqual(["check-version"]);
+    expect(gate.uses).toBe("./.github/workflows/release-e2e.yml");
+    expect(gate.with).toBeUndefined();
+    expect(gate.permissions).toEqual({
+      contents: "read",
+      "pull-requests": "read",
+    });
+    const release = parse(fs.readFileSync(path.join(root, gate.uses), "utf8"));
+    expect(release.on).toHaveProperty("workflow_call");
+    expect(release.on).toHaveProperty("workflow_dispatch");
+    expect(release.on.pull_request.paths).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/test.yml",
+        ".github/workflows/publish-web-sdk.yml",
+      ])
+    );
+    const test = release.jobs.qualify;
+    expect(test.uses).toBe("./.github/workflows/test.yml");
+    expect(test.with).toEqual({ release: true });
+  });
+
+  it("blocks publication when release E2E has no result", () => {
+    const needs = scenario({ react: "true" });
+    delete needs["release-e2e"];
+    expect(enabled(publish.if, needs)).toBe(false);
+  });
+
+  it("serializes coverage writes and verifies the triggering producer attempt", () => {
+    const badge = parse(
+      fs.readFileSync(
+        path.join(root, ".github/workflows/coverage-badge.yml"),
+        "utf8"
+      )
+    ).jobs["coverage-badge"];
+    expect(badge.if).not.toContain("workflow_run.conclusion == 'success'");
+    expect(badge.if).toContain("workflow_run.head_sha == github.sha");
+    expect(badge.concurrency).toEqual({
+      group: "coverage-badge",
+      "cancel-in-progress": false,
+    });
+    const producers = stepRunning(badge, "/attempts/$TEST_RUN_ATTEMPT/jobs");
+    expect(producers.env.TEST_RUN_ATTEMPT).toBe(
+      "${{ github.event.workflow_run.run_attempt }}"
+    );
+    stepRunning(badge, "git ls-remote --heads origin refs/heads/main");
+  });
+
+  it("isolates release runs and preserves continuous coverage", () => {
+    const testWorkflow = parse(
+      fs.readFileSync(path.join(root, ".github/workflows/test.yml"), "utf8")
+    );
+    expect(testWorkflow.on.pull_request ?? {}).not.toHaveProperty("paths");
+    expect(testWorkflow.on.pull_request ?? {}).not.toHaveProperty(
+      "paths-ignore"
+    );
+    expect(testWorkflow.concurrency.group).toContain(
+      "inputs.release && github.run_id"
+    );
+    const webkit =
+      testWorkflow.jobs["integration-tests-web-client"].strategy.matrix.include;
+    const prover =
+      testWorkflow.jobs["integration-tests-remote-prover-web-client"].if;
+    expect(webkit).toContain("github.event_name == 'push'");
+    expect(webkit).toContain("needs.changes.outputs.release_wasm == 'true'");
+    expect(prover).toContain("github.event_name == 'push'");
+    expect(prover).toContain("'run-remote-prover'");
   });
 
   it("blocks publication on cancellation or a failed version check", () => {

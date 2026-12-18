@@ -555,6 +555,7 @@ async function processMessage(event) {
         noteTransportRetryIntervalMs,
         initCallbackTimeoutMs,
         wasmUrl,
+        storageOptions,
       ] = args;
       callbackTimeoutMs = initCallbackTimeoutMs;
       // Prefer the main-thread-resolved URL when present (classic worker).
@@ -583,6 +584,21 @@ async function processMessage(event) {
 
       // Check if any callbacks are provided
       const useExternalKeystore = hasGetKeyCb || hasInsertKeyCb || hasSignCb;
+      const indexedDb = storageOptions?.indexedDb;
+      const storageArgs = indexedDb
+        ? [
+            {
+              durability: indexedDb.durability,
+              onFailure: indexedDb.notify
+                ? (failure) =>
+                    self.postMessage({
+                      action: WorkerAction.INDEXED_DB_FAILURE,
+                      failure,
+                    })
+                : undefined,
+            },
+          ]
+        : [];
 
       if (useExternalKeystore) {
         // Use callback proxies that communicate with the main thread
@@ -596,7 +612,8 @@ async function processMessage(event) {
           hasInsertKeyCb ? callbackProxies.insertKey : undefined,
           hasSignCb ? callbackProxies.sign : undefined,
           noteTransportMaxRetries,
-          noteTransportRetryIntervalMs
+          noteTransportRetryIntervalMs,
+          ...storageArgs
         );
       } else {
         await wasmWebClient.createClient(
@@ -606,7 +623,8 @@ async function processMessage(event) {
           storeName,
           feeFaucetId,
           noteTransportMaxRetries,
-          noteTransportRetryIntervalMs
+          noteTransportRetryIntervalMs,
+          ...storageArgs
         );
       }
 
