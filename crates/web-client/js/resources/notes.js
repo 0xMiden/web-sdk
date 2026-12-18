@@ -4,7 +4,10 @@ import {
   resolveAccountRef,
   resolveAddress,
   resolveNoteIdHex,
+  waitBeforeNextPoll,
 } from "../utils.js";
+
+const MAX_TIMER_MS = 2_147_483_647;
 
 export class NotesResource {
   #inner;
@@ -22,6 +25,22 @@ export class NotesResource {
     const wasm = await this.#getWasm();
     const filter = buildNoteFilter(query, wasm);
     return await this.#inner.getInputNotes(filter);
+  }
+
+  /**
+   * Browser-only bounded scan of input notes. The limit must be an integer
+   * from 1 to 256. Use the last record's detailsCommitment().toHex() as the
+   * exclusive next cursor. Each page reflects the store at the time of its
+   * own read.
+   */
+  async listPage({ after, limit }) {
+    this.#client.assertNotTerminated();
+    if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
+      throw new RangeError(
+        "Input note page limit must be an integer from 1 to 256"
+      );
+    }
+    return await this.#inner.getInputNotesPage(after, limit);
   }
 
   async get(noteId) {
@@ -53,6 +72,66 @@ export class NotesResource {
           isConsumableNow(c, accountIdHex) && isStandardPaymentNote(c, wasm)
       )
       .map((c) => c.inputNoteRecord());
+  }
+
+  /**
+   * Runs full client sync before each check for currently consumable payments.
+   * Resolves with all available P2ID and P2IDE records once `minCount` is met.
+   * Existing payments count, and `onProgress` receives each check's count.
+   * A sync or query already in flight can finish before a timeout is observed.
+   * `terminate()` rejects an idle wait with `Client terminated` and clears its
+   * timer. An in-flight sync or query still finishes, and a count that already
+   * meets `minCount` still resolves.
+   *
+   * @param {import("../types/api-types").WaitForNotesOptions} options
+   * @returns {Promise<InputNoteRecord[]>}
+   */
+  async waitFor({
+    account,
+    minCount = 1,
+    timeout = 60_000,
+    interval = 5_000,
+    onProgress,
+  }) {
+    this.#client.assertNotTerminated();
+    if (!Number.isInteger(minCount) || minCount < 1) {
+      throw new RangeError("minCount must be a positive integer");
+    }
+    if (!Number.isInteger(timeout) || timeout < 0) {
+      throw new RangeError("timeout must be a non-negative integer");
+    }
+    if (
+      !Number.isInteger(interval) ||
+      interval < 1 ||
+      interval > MAX_TIMER_MS
+    ) {
+      throw new RangeError(
+        `interval must be a positive integer no greater than ${MAX_TIMER_MS}`
+      );
+    }
+
+    const start = Date.now();
+    // Each query takes its WASM account ID by value.
+    const accountHex = resolveAccountRef(
+      account,
+      await this.#getWasm()
+    ).toString();
+    while (true) {
+      if (timeout > 0 && Date.now() - start >= timeout) {
+        throw new Error(
+          `Waiting for available payments timed out after ${timeout}ms`
+        );
+      }
+
+      await this.#client.sync();
+      const payments = await this.listAvailable({ account: accountHex });
+      onProgress?.(payments.length);
+      if (payments.length >= minCount) return payments;
+
+      await waitBeforeNextPoll(start, timeout, interval, (cancel) =>
+        this.#client._adoptIdleNoteWait(cancel)
+      );
+    }
   }
 
   async listConsumable(opts) {
@@ -149,13 +228,40 @@ function buildNoteFilter(query, wasm) {
   }
 
   if (query.scriptRoots) {
+    // Copied through hex for the same reason as the nullifiers below.
     const scriptRoots = query.scriptRoots.map((root) =>
-      typeof root === "string" ? wasm.Word.fromHex(root) : root
+      wasm.Word.fromHex(typeof root === "string" ? root : root.toHex())
     );
     return new wasm.NoteFilter(
       wasm.NoteFilterTypes.ScriptRoots,
       undefined,
       scriptRoots
+    );
+  }
+
+  if (query.nullifiers) {
+    // Copied through hex: the by-value `Vec<Word>` argument consumes its handles in the
+    // browser build, and a caller can reuse its array.
+    const nullifiers = query.nullifiers.map((nullifier) =>
+      wasm.Word.fromHex(
+        typeof nullifier === "string" ? nullifier : nullifier.toHex()
+      )
+    );
+    return new wasm.NoteFilter(
+      wasm.NoteFilterTypes.Nullifiers,
+      undefined,
+      undefined,
+      nullifiers
+    );
+  }
+
+  if (query.detailsCommitments) {
+    return new wasm.NoteFilter(
+      wasm.NoteFilterTypes.DetailsCommitments,
+      undefined,
+      undefined,
+      undefined,
+      query.detailsCommitments.map((value) => wasm.Word.fromHex(value))
     );
   }
 

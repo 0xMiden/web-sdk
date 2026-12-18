@@ -36,6 +36,7 @@ import type {
   StorageSlot,
   AccountComponent,
   Library,
+  Package,
   AuthSecretKey,
   AccountStorageRequirements,
   TransactionScript,
@@ -50,6 +51,10 @@ import type {
   PswapLineageRecord,
   ClaimProofData,
   ClaimLeafData,
+  BlockHeader,
+  BlockHeaderWithProof,
+  MmrProof,
+  NullifierUpdate,
 } from "./crates/miden_client_web";
 
 // `Account.prototype.storage()` is patched at WASM load time to return the
@@ -216,6 +221,19 @@ export interface MidenObservation {
 // Client options
 // ════════════════════════════════════════════════════════════════
 
+export interface IndexedDbFailure {
+  phase: "open" | "read" | "write" | "commit";
+  kind: "quota" | "io" | "unavailable";
+  errorName: string;
+}
+
+export interface IndexedDbOptions {
+  /** Browser durability hint for write transactions. */
+  durability?: "default" | "strict" | "relaxed";
+  /** Receives failures from IndexedDB without database names, messages or note data. */
+  onFailure?: (failure: IndexedDbFailure) => void;
+}
+
 /** Mempool statistics of the node's block producer. */
 export interface HealthMempoolStats {
   /** Transactions not yet in a batch. */
@@ -305,6 +323,8 @@ export interface ClientOptions {
   seed?: string | Uint8Array;
   /** Store isolation key. */
   storeName?: string;
+  /** Browser-only IndexedDB durability and failure reporting. */
+  indexedDb?: IndexedDbOptions;
   /**
    * Refuse to share the store. Opening a store that another live client in
    * this realm has open warns by default, naming that client; with
@@ -489,9 +509,9 @@ export interface FundingOptions {
 /** Receipt when the faucet accepts a funding request. The note can still be pending. */
 export interface FundingNote {
   noteId: string;
-  /** Faucet transaction that creates the note. */
-  transactionId: string;
-  /** Hex account id of the fee faucet. */
+  /** Faucet mint transaction ID, or null when the faucet does not report it. */
+  transactionId: string | null;
+  /** Expected chain fee asset issuer, as a hex account ID. */
   faucetId: string;
   amount: bigint;
 }
@@ -561,6 +581,41 @@ export interface ContractCreateOptions {
   components: AccountComponent[];
   /** Storage mode. Defaults to "public" for contracts. */
   storage?: StorageMode;
+}
+
+/** Options for {@link ContractsResource.deploy}. */
+export interface DeployContractOptions {
+  /** Pre-compiled components, as for `accounts.create`. Required. */
+  components: AccountComponent[];
+  /** Raw 32-byte seed. Defaults to 32 random bytes. */
+  seed?: Uint8Array;
+  /**
+   * Auth secret key, or `"none"` for a NoAuth contract. Defaults to a freshly
+   * generated Falcon key, stored with the account.
+   */
+  auth?: AuthSecretKey | "none";
+  /** Storage mode. Defaults to "public", as `accounts.create` does for contracts. */
+  storage?: StorageMode;
+}
+
+/** The account {@link ContractsResource.deploy} created and the inputs it used. */
+export interface DeployedContract {
+  account: Account;
+  seed: Uint8Array;
+  auth: AuthSecretKey | "none";
+}
+
+export interface ContractsResource {
+  /**
+   * Create a contract from compiled components, generating the `seed` and
+   * `auth` that are omitted. It is `accounts.create` for a contract and shares
+   * its validation, so `components` must include a non-auth procedure. The
+   * account is tracked locally; it reaches the chain with its first
+   * transaction.
+   *
+   * @throws TypeError if `components` is missing, instead of creating a wallet.
+   */
+  deploy(options: DeployContractOptions): Promise<DeployedContract>;
 }
 
 /**
@@ -773,7 +828,7 @@ export interface WithdrawUsdcxOptions extends TransactionOptions {
    * `2 ** 53 - 1`.
    */
   amount: number | bigint;
-  /** Circle domain of the destination chain (for example 6 for Arbitrum). */
+  /** Circle domain ID as an integer from 0 to 4294967295, inclusive. */
   destinationDomain: number;
   /**
    * Destination recipient as Circle's 32-byte form, 0x-prefixed hex (64 hex
@@ -1207,11 +1262,35 @@ export interface ConsumeAllResult {
  */
 export type TransactionQuery =
   | { status: "uncommitted" }
-  | { ids: (string | TransactionId)[] };
+  | { ids: (string | TransactionId)[] }
+  /**
+   * Transactions executed by `account` in `status`, newest first, keeping at
+   * most `limit` of them; only those reach JavaScript. An omitted criterion
+   * matches every transaction. `"uncommitted"` with a `limit` reads as
+   * `"pending"`. Not combinable with `ids`.
+   */
+  | {
+      account?: AccountRef;
+      status?: "uncommitted" | "pending" | "committed" | "discarded";
+      limit?: number;
+    };
 
 // ════════════════════════════════════════════════════════════════
 // Note types
 // ════════════════════════════════════════════════════════════════
+
+export interface WaitForNotesOptions {
+  /** Account to check for available payments. */
+  account: AccountRef;
+  /** Minimum available payments to wait for. A positive integer (default: 1). */
+  minCount?: number;
+  /** Polling timeout in ms. A non-negative integer (default: 60_000). Use 0 to disable the timeout. */
+  timeout?: number;
+  /** Time between checks in ms. An integer from 1 to 2_147_483_647 (default: 5_000). */
+  interval?: number;
+  /** Called after each query with the current available payment count. */
+  onProgress?: (availableCount: number) => void;
+}
 
 /** Discriminated union for note queries. */
 export type NoteQuery =
@@ -1230,7 +1309,15 @@ export type NoteQuery =
    * state. Only supported by `notes.list`; `notes.listSent` returns an empty
    * list for this query.
    */
-  | { scriptRoots: (string | Word)[] };
+  | { scriptRoots: (string | Word)[] }
+  /**
+   * Filter by nullifier, given as hex strings or Word instances (e.g. from
+   * `InputNoteRecord.nullifier()`). Notes match regardless of their state, and
+   * a nullifier no stored note has matches nothing.
+   */
+  | { nullifiers: (string | Word)[] }
+  /** Filter by note details commitment as hex, including records without a note ID. */
+  | { detailsCommitments: string[] };
 
 /** Options for standalone note creation utilities. */
 export interface NoteOptions {
@@ -1381,7 +1468,8 @@ export interface AccountsResource {
   isInvitationCodeValid(invitationCode: string): Promise<boolean>;
   /**
    * Request a public P2ID note of the chain's native fee asset from a
-   * development faucet. Does not consume the note or sign a transaction.
+   * development faucet. Returns the faucet receipt before checking the note
+   * on chain.
    *
    * Defaults to the public testnet / devnet faucet APIs when the client RPC
    * endpoint names those networks; other networks require `faucetUrl`. The
@@ -1397,10 +1485,10 @@ export interface AccountsResource {
   ): Promise<FundingNote>;
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note of the native fee asset, wait until it is committed locally, consume
-   * it, and wait for confirmation. A fresh wallet can pay its first fee from
-   * this note. After a failure that retains a note id, resume that note
-   * instead of requesting funds again.
+   * note, wait until it is committed locally, verify that it contains the
+   * native fee asset, consume it, and wait for confirmation. A fresh wallet
+   * can pay its first fee from this note. After a failure that retains a note
+   * id, resume that note instead of requesting funds again.
    *
    * @param account - Tracked account to fund.
    * @param options - Faucet URL, amount, and per-stage timeouts.
@@ -1641,6 +1729,9 @@ export interface TransactionsResource {
   /**
    * Execute a custom transaction script with optional foreign account references.
    *
+   * A script that fails in the VM rejects with `code: "TRANSACTION_EXECUTION_FAILED"`
+   * (see {@link MasmErrorCode}).
+   *
    * @param options - Execute options including the account, compiled script, and foreign accounts.
    * @throws A browser MASM assertion may expose a {@link MasmExecutionDiagnostic} as `error.masm`.
    */
@@ -1852,19 +1943,16 @@ export interface TransactionsResource {
    * When {@link batch} / {@link submitBatch} fails with
    * `code: "BATCH_SUBMISSION_OUTCOME_UNKNOWN"`, the node may or may not have
    * accepted the batch and nothing was recorded locally. Pass
-   * `error.submission` (in-thread / no worker) or
-   * `{ submissionId: error.submissionId }` (worker) to resend the same proven
-   * bytes without re-proving. Do not call `batch` / `submitBatch` again for
-   * that attempt: a new prove changes identities.
+   * `error.submission` (browser in-thread / Node.js) or
+   * `{ submissionId: error.submissionId }` (browser Web Worker) to resend the
+   * same proven bytes without re-proving. Do not call `batch` / `submitBatch`
+   * again for that attempt: a new prove changes identities.
    *
    * After a successful retry, confirm with {@link waitFor} / {@link list} for
    * the transaction ids on the error (`error.transactionIds` or
    * `submission.transactionIds()`). A retry the node rejects as a conflict
    * usually means the original attempt landed, but it records nothing locally and
    * a sync does not insert the missing records: look the ids up on the node.
-   *
-   * Browser builds only: the Node.js build prefixes the message with the code but
-   * cannot attach the submission or `transactionIds`, so it cannot retry yet.
    *
    * Accepting an externally proved transaction as a batch member
    * (`push_proven_transaction`) needs a rust-sdk release that exposes it on
@@ -1884,14 +1972,17 @@ export interface TransactionsResource {
   executeProgram(options: ExecuteProgramOptions): Promise<FeltArray>;
 
   /**
-   * List transactions, optionally filtered by status or IDs.
+   * List transactions, optionally filtered by account, status, IDs or a limit.
    *
    * Omitting `query`, or passing a shape this method does not recognise, returns every
-   * stored transaction.
+   * stored transaction. A query with an `account`, a `limit` or a `pending`, `committed` or
+   * `discarded` status returns the matching transactions newest first, at most `limit` of
+   * them.
    *
-   * @param query - Optional filter for transaction status or IDs.
+   * @param query - Optional filter for transaction account, status, IDs or limit.
    * @throws If `query` carries a defined `expiredBefore` and neither `status: "uncommitted"`
-   * nor `ids` — the two shapes that outranked the expiry filter before it was removed.
+   * nor `ids` — the two shapes that outranked the expiry filter before it was removed. A
+   * bounded query throws the same way.
    * That filter was removed upstream — expiry is decided during state sync — and silently
    * widening it to the unfiltered query would return a superset of what was asked for.
    * Compare {@link TransactionRecord.expirationBlockNum} against the height you care about
@@ -1980,12 +2071,21 @@ export interface PswapResource {
 
 export interface NotesResource {
   /**
-   * List received (input) notes, optionally filtered by status, IDs, or note
-   * script roots.
+   * List received (input) notes, optionally filtered by status, IDs, note
+   * script roots, nullifiers or details commitments.
    *
-   * @param query - Optional filter by note status, note IDs, or script roots.
+   * @param query - Optional filter by note status, note IDs, script roots or
+   * nullifiers or details commitments.
    */
   list(query?: NoteQuery): Promise<InputNoteRecord[]>;
+
+  /**
+   * Browser-only scan of at most 256 input notes in details commitment order.
+   * Use the last record's detailsCommitment().toHex() as the exclusive next
+   * cursor.
+   * Each page reflects the store at the time of its own read.
+   */
+  listPage(options: { after?: string; limit: number }): Promise<InputNoteRecord[]>;
   /**
    * Retrieve a note by ID. Returns `null` if not found.
    *
@@ -1994,11 +2094,11 @@ export interface NotesResource {
   get(noteId: NoteInput): Promise<InputNoteRecord | null>;
 
   /**
-   * List sent (output) notes, optionally filtered by status or IDs. A script
-   * root query returns an empty list, since script roots are only tracked for
-   * received notes.
+   * List sent (output) notes, optionally filtered by status, IDs or nullifiers.
+   * A script root query returns an empty list, since script roots are only
+   * tracked for received notes.
    *
-   * @param query - Optional filter by note status or note IDs.
+   * @param query - Optional filter by note status, note IDs or nullifiers.
    */
   listSent(query?: NoteQuery): Promise<OutputNoteRecord[]>;
 
@@ -2018,6 +2118,18 @@ export interface NotesResource {
    * @param options - Options containing the account to check availability for.
    */
   listAvailable(options: { account: AccountRef }): Promise<InputNoteRecord[]>;
+
+  /**
+   * Runs {@link MidenClient.sync} before each {@link NotesResource.listAvailable}
+   * check. Returns every currently consumable P2ID and P2IDE payment once
+   * `minCount` is reached, including any payments that were already available.
+   * Sync, query, and termination errors reject the wait. A pending sync or
+   * query can finish before the timeout is observed.
+   * `terminate()` rejects an idle wait with `Client terminated` and clears its
+   * timer. An in-flight sync or query still finishes, and a count that already
+   * meets `minCount` still resolves.
+   */
+  waitFor(options: WaitForNotesOptions): Promise<InputNoteRecord[]>;
 
   /**
    * List notes consumable by an account, including block-locked ones and
@@ -2157,6 +2269,25 @@ export interface CompileComponentOptions {
   libraries?: Pick<CompileTxScriptLibrary, "namespace" | "code">[];
 }
 
+/** Builds a component from a compiled package (`.masp`) instead of source. */
+export interface CompileComponentPackageOptions {
+  /**
+   * A compiled package, as a `Package` or its serialized bytes, built through
+   * `AccountComponent.fromPackage`: the component gets the fixed metadata name
+   * `"custom"`.
+   */
+  package: Package | Uint8Array;
+  code?: never;
+  /** Source-only: a package carries its own code. */
+  namespace?: never;
+  /** Source-only: a package carries its own code. */
+  libraries?: never;
+  /** Initial storage slots for the component. */
+  slots?: StorageSlot[];
+  /** Same meaning as for source. Default: true. */
+  supportAllTypes?: boolean;
+}
+
 export interface CompileTxScriptLibrary {
   /** MASM namespace for the library (e.g. "counter::module"). */
   namespace: string;
@@ -2201,12 +2332,46 @@ export interface CompileTxScriptOptions {
   libraries?: CompileScriptLibrary[];
 }
 
+/** Builds the transaction script from a compiled package instead of source. */
+export interface CompileTxScriptPackageOptions {
+  /**
+   * A compiled package of the matching kind, as a `Package` or its serialized
+   * bytes.
+   */
+  package: Package | Uint8Array;
+  code?: never;
+  /** Source-only: a package carries its own code. */
+  libraries?: never;
+}
+
 export interface CompileNoteScriptOptions {
   /** MASM source code for the note script. */
   code: string;
   /** Component libraries to link. */
   libraries?: CompileScriptLibrary[];
 }
+
+/** Builds the note script from a compiled package instead of source. */
+export interface CompileNoteScriptPackageOptions {
+  /**
+   * A compiled package of the matching kind, as a `Package` or its serialized
+   * bytes.
+   */
+  package: Package | Uint8Array;
+  code?: never;
+  /** Source-only: a package carries its own code. */
+  libraries?: never;
+}
+
+/**
+ * Stable `code` of the errors MASM failures raise (a message prefix on Node.js, where the
+ * binding cannot attach a property): `MASM_COMPILE_FAILED` when source does not assemble or
+ * link, `TRANSACTION_EXECUTION_FAILED` when a transaction program fails in the VM, for example
+ * a failing `assert`. The message carries the compiler or VM diagnostic.
+ */
+export type MasmErrorCode =
+  | "MASM_COMPILE_FAILED"
+  | "TRANSACTION_EXECUTION_FAILED";
 
 export declare class CompilerResource {
   /**
@@ -2229,7 +2394,7 @@ export declare class CompilerResource {
   );
 
   /**
-   * Compile MASM source into an AccountComponent.
+   * Compile MASM source, or build from a compiled package, into an AccountComponent.
    *
    * Only exports marked `@account_procedure` or `@auth_script` become component
    * procedures. A component with none logs a `[miden-sdk]` console warning and
@@ -2239,18 +2404,36 @@ export declare class CompilerResource {
    *
    * @param options - Component source code, storage slots, and auth options.
    */
+  component(
+    options:
+      | (CompileComponentOptions & { package?: never })
+      | CompileComponentPackageOptions
+  ): Promise<AccountComponent>;
+  /** Source input. Declared last so `Parameters` resolves to the source options. */
   component(options: CompileComponentOptions): Promise<AccountComponent>;
   /**
    * Compile MASM source into a TransactionScript.
    *
    * @param options - Script source code and optional libraries to link.
    */
+  txScript(
+    options:
+      | (CompileTxScriptOptions & { package?: never })
+      | CompileTxScriptPackageOptions
+  ): Promise<TransactionScript>;
+  /** Source input. Declared last so `Parameters` resolves to the source options. */
   txScript(options: CompileTxScriptOptions): Promise<TransactionScript>;
   /**
    * Compile MASM source into a NoteScript.
    *
    * @param options - Script source code and optional libraries to link.
    */
+  noteScript(
+    options:
+      | (CompileNoteScriptOptions & { package?: never })
+      | CompileNoteScriptPackageOptions
+  ): Promise<NoteScript>;
+  /** Source input. Declared last so `Parameters` resolves to the source options. */
   noteScript(options: CompileNoteScriptOptions): Promise<NoteScript>;
 }
 
@@ -2271,6 +2454,66 @@ export interface TagsResource {
    * List all registered note tags.
    */
   list(): Promise<number[]>;
+}
+
+/**
+ * Chain data read straight from the node, with no local store involved. Every
+ * call goes through one cached `RpcClient` that talks to the client's own
+ * endpoint, so the reads are available while a sync or transaction is in
+ * flight. They reject on a mock client, which has no node, and after
+ * `terminate()`. Use the standalone `RpcClient` for node calls this resource
+ * does not cover. Returned `BlockHeader`, `MmrProof` and `NullifierUpdate`
+ * objects are WASM wrappers: call `free()` on them when done. A block number
+ * that is not an integer from 0 to 2^32 - 1 rejects with a `RangeError`.
+ */
+export interface ChainResource {
+  /**
+   * Fetches a block header.
+   *
+   * @param blockNum - The block to fetch; the latest block when omitted.
+   */
+  getBlockHeader(blockNum?: number): Promise<BlockHeader>;
+  /**
+   * Fetches a block header together with the MMR proof that its commitment is
+   * part of the chain. The proof is made against the chain length the node
+   * reports, `mmrProof.forest()`, which can be later than the block.
+   *
+   * @param blockNum - The block to fetch.
+   */
+  getBlockHeaderWithProof(blockNum: number): Promise<{
+    header: BlockHeader;
+    mmrProof: MmrProof;
+  }>;
+  /**
+   * Looks up the block in which each nullifier was consumed, scanning from
+   * `blockFrom` up to the chain tip and comparing full nullifiers.
+   *
+   * @param nullifiers - Nullifiers as `Word`s or 0x-prefixed hex strings. A
+   *   `Word` is only read, never consumed.
+   * @param options.blockFrom - First block to scan, inclusive. Defaults to 0.
+   * @returns A map keyed by each nullifier as you passed it (a `Word` by its
+   *   `toHex()`), to its commit height or `null` when none was found in the
+   *   range. Hex of any case matches.
+   */
+  getNullifierCommitHeights(
+    nullifiers: Array<Word | string>,
+    options?: { blockFrom?: number }
+  ): Promise<Map<string, number | null>>;
+  /**
+   * Fetches consumed nullifiers matching 16-bit prefixes within an inclusive
+   * block range. Prefixes can match unrelated nullifiers, so compare the full
+   * returned nullifier with the one you track.
+   *
+   * @param prefixes - Nullifier prefixes, the high 16 bits of the fourth field
+   *   element: integers from 0 to 65535, else a `RangeError` before any request.
+   * @param blockFrom - First block to scan, inclusive.
+   * @param blockTo - Last block to scan, inclusive; at or below the chain tip.
+   */
+  syncNullifiers(
+    prefixes: ArrayLike<number>,
+    blockFrom: number,
+    blockTo: number
+  ): Promise<NullifierUpdate[]>;
 }
 
 export interface SettingsResource {
@@ -2384,10 +2627,12 @@ export declare class MidenClient {
   readonly transactions: TransactionsResource;
   readonly notes: NotesResource;
   readonly tags: TagsResource;
+  readonly chain: ChainResource;
   readonly settings: SettingsResource;
   readonly compile: CompilerResource;
   readonly keystore: KeystoreResource;
   readonly pswap: PswapResource;
+  readonly contracts: ContractsResource;
 
   /** Syncs the client: fetches private notes from the Note Transport Layer, then syncs on-chain state. Fails fast on either. */
   sync(): Promise<SyncSummary>;
@@ -2398,16 +2643,20 @@ export declare class MidenClient {
   /** Returns the current sync height. */
   getSyncHeight(): Promise<number>;
   /**
-   * Waits for the ordered WASM calls and concurrent sync-height reads already
-   * in flight when called. Calls made later are outside this wait.
+   * Resolves once every serialized WASM call that was already on the
+   * internal call chain when `waitForIdle()` was called (execute, submit,
+   * prove, apply, sync, or account creation) has settled. Use this from
+   * callers that need to perform a non-WASM-side action — e.g. clearing
+   * an in-memory auth key on wallet lock — after the kernel finishes, so
+   * its auth callback doesn't race with the key being cleared. Does NOT
+   * wait for calls enqueued after `waitForIdle()` returns.
    *
-   * Use this before clearing app-side state, such as an in-memory auth key,
-   * that a pending operation may still need.
+   * A call that takes the store lock, a Web Lock shared by every client on
+   * the same store, is on the internal chain from the moment it is made,
+   * like every other call; the `frontend-pitfalls` skill shipped with this
+   * package lists those calls.
    *
-   * During sync or proof work on a live Web Worker, `getSyncHeight()` can
-   * return the committed height if no later ordered call is already queued.
-   * Note screening and account reader acquisition stay ordered. The
-   * balance lookup on an acquired reader runs outside the idle wait.
+   * Returns immediately if nothing was in flight.
    */
   waitForIdle(): Promise<void>;
   /**

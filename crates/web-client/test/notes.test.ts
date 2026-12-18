@@ -1,6 +1,52 @@
 // @ts-nocheck
 import { test, expect } from "./test-setup";
 
+test("notes.waitFor finds a committed payment on the mock chain", async ({
+  run,
+}) => {
+  test.slow();
+  const result = await run(async ({ helpers }) => {
+    const client = await helpers.createMidenMockClient({
+      storeName: "notes_wait_for",
+    });
+    try {
+      const wallet = await client.accounts.create();
+      const faucet = await client.accounts.create({
+        type: "FungibleFaucet",
+        symbol: "DAG",
+        decimals: 8,
+        maxSupply: 10_000_000n,
+      });
+      const { result: mint } = await client.transactions.mint({
+        account: faucet,
+        to: wallet,
+        amount: 1000n,
+        type: "public",
+      });
+      const [minted] = mint.executedTransaction().userOutputNotes();
+      const mintedId = minted.id().toString();
+      await client.proveBlock();
+
+      const progress = [];
+      const payments = await client.notes.waitFor({
+        account: wallet.id(),
+        onProgress: (count) => progress.push(count),
+      });
+      return {
+        progress,
+        paymentIds: payments.map((note) => note.id().toString()),
+        mintedId,
+      };
+    } finally {
+      client.terminate();
+    }
+  });
+
+  expect(result.mintedId).toBeTruthy();
+  expect(result.paymentIds).toEqual([result.mintedId]);
+  expect(result.progress).toEqual([1]);
+});
+
 test.describe("get_input_note", () => {
   test("retrieve input note that does not exist", async ({ run }) => {
     const result = await run(async ({ sdk, helpers }) => {
@@ -60,6 +106,7 @@ test.describe("get_input_note", () => {
 
       // Mint
       await intClient.syncState();
+      await helpers.fundAccounts([walletId, faucetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         walletId,
         faucetId,
@@ -89,7 +136,7 @@ test.describe("get_input_note", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -129,7 +176,7 @@ test.describe("get_input_note", () => {
 
       // Wait for consume tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -206,6 +253,7 @@ test.describe("get_input_note", () => {
 
       // Mint (public note)
       await intClient.syncState();
+      await helpers.fundAccounts([walletId, faucetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         walletId,
         faucetId,
@@ -235,7 +283,7 @@ test.describe("get_input_note", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -275,7 +323,7 @@ test.describe("get_input_note", () => {
 
       // Wait for consume tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -348,6 +396,7 @@ test.describe("get_input_note", () => {
 
       // Mint (public note)
       await intClient.syncState();
+      await helpers.fundAccounts([walletId, faucetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         walletId,
         faucetId,
@@ -377,7 +426,7 @@ test.describe("get_input_note", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -417,7 +466,7 @@ test.describe("get_input_note", () => {
 
       // Wait for consume tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -551,6 +600,7 @@ test.describe("get_input_notes", () => {
 
       // Mint
       await intClient.syncState();
+      await helpers.fundAccounts([walletId, faucetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         walletId,
         faucetId,
@@ -580,7 +630,7 @@ test.describe("get_input_notes", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -620,7 +670,7 @@ test.describe("get_input_notes", () => {
 
       // Wait for consume tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -681,6 +731,7 @@ test.describe("get_consumable_notes", () => {
 
       // Mint
       await intClient.syncState();
+      await helpers.fundAccounts([walletIdStr, faucetIdStr], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         walletIdObj,
         faucetIdObj,
@@ -710,7 +761,7 @@ test.describe("get_consumable_notes", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -784,6 +835,7 @@ test.describe("get_consumable_notes", () => {
         const faucetId = faucet.id();
 
         await intClient.syncState();
+        await helpers.fundAccounts([walletId, faucetId], intClient);
         const mintRequest = await intClient.newMintTransactionRequest(
           walletId,
           faucetId,
@@ -813,7 +865,7 @@ test.describe("get_consumable_notes", () => {
 
         // Wait for mint tx
         let timeWaited = 0;
-        while (timeWaited < 10000) {
+        while (timeWaited < 45000) {
           await intClient.syncState();
           const uncommitted = await intClient.getTransactions(
             sdk.TransactionFilter.uncommitted()
@@ -913,6 +965,10 @@ test.describe("get_consumable_notes", () => {
 
       // Mint
       await intClient.syncState();
+      await helpers.fundAccounts(
+        [senderWalletId, senderFaucetId, targetWalletId],
+        intClient
+      );
       const mintRequest = await intClient.newMintTransactionRequest(
         senderWalletId,
         senderFaucetId,
@@ -932,7 +988,7 @@ test.describe("get_consumable_notes", () => {
 
       // Wait for mint tx
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -966,7 +1022,7 @@ test.describe("get_consumable_notes", () => {
 
       // Wait for consume tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1003,7 +1059,7 @@ test.describe("get_consumable_notes", () => {
 
       // Wait for send tx
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1093,6 +1149,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
 
       // Mint (public note) and wait
       await intClient.syncState();
+      await helpers.fundAccounts([senderId, faucetId, targetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         senderId,
         faucetId,
@@ -1111,7 +1168,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       const mintedNoteId = execUpdate.createdNotes().notes()[0].id().toString();
 
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1138,7 +1195,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1182,7 +1239,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1220,7 +1277,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1289,6 +1346,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
 
       // Mint (public note) and wait
       await intClient.syncState();
+      await helpers.fundAccounts([senderId, faucetId, targetId], intClient);
       const mintRequest = await intClient.newMintTransactionRequest(
         senderId,
         faucetId,
@@ -1307,7 +1365,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       const mintedNoteId = execUpdate.createdNotes().notes()[0].id().toString();
 
       let timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1334,7 +1392,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1380,7 +1438,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1418,7 +1476,7 @@ test.describe("createP2IDNote and createP2IDENote", () => {
       txId = execUpdate.executedTransaction().id().toHex();
 
       timeWaited = 0;
-      while (timeWaited < 10000) {
+      while (timeWaited < 45000) {
         await intClient.syncState();
         const uncommitted = await intClient.getTransactions(
           sdk.TransactionFilter.uncommitted()
@@ -1473,14 +1531,16 @@ test.describe("note filters", () => {
         scriptRoots: () => new sdk.NoteFilter(sdk.NoteFilterTypes.ScriptRoots),
       };
 
-      // The browser build rejects with a bare string, the Node.js build with
-      // an Error.
+      // Both browser and Node.js builds reject with an Error instance.
       const rejectionOf = async (call) => {
         try {
           await call();
-          return "";
+          return { isError: false, message: "" };
         } catch (err) {
-          return String(err?.message ?? err);
+          return {
+            isError: err instanceof Error,
+            message: String(err?.message ?? err),
+          };
         }
       };
 
@@ -1543,10 +1603,19 @@ test.describe("note filters", () => {
 
     for (const method of ["getInputNotes", "getOutputNotes"]) {
       const errors = result.errors[method];
-      expect(errors.list).toContain("Note IDs required for List filter");
-      expect(errors.unique).toContain("Note ID required for Unique filter");
-      expect(errors.uniqueTwo).toContain("Only one Note ID can be provided");
-      expect(errors.scriptRoots).toContain(
+      for (const key of ["list", "unique", "uniqueTwo", "scriptRoots"]) {
+        expect(errors[key].isError).toBe(true);
+      }
+      expect(errors.list.message).toContain(
+        "Note IDs required for List filter"
+      );
+      expect(errors.unique.message).toContain(
+        "Note ID required for Unique filter"
+      );
+      expect(errors.uniqueTwo.message).toContain(
+        "Only one Note ID can be provided"
+      );
+      expect(errors.scriptRoots.message).toContain(
         "Script roots required for ScriptRoots filter"
       );
       expect(result.complete[method]).toEqual({
