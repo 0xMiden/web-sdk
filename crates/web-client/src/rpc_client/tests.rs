@@ -243,6 +243,28 @@ fn genesis_header_response() -> (miden_client::block::BlockHeader, Vec<u8>) {
     (genesis, response)
 }
 
+/// A `GetLimitsResponse` with a limit of 100 for each parameter that the client reads.
+fn limits_response() -> Vec<u8> {
+    [
+        ("GetNotesById", "note_id"),
+        ("SyncNotes", "note_tag"),
+        ("SyncNullifiers", "nullifier_prefix"),
+        ("SyncTransactions", "account_id"),
+        ("GetTransactionsById", "transaction_id"),
+        ("GetCodeWitnesses", "procedure_root"),
+        ("GetAccountVaultWitnesses", "vault_asset"),
+    ]
+    .iter()
+    .flat_map(|(endpoint, parameter)| {
+        let mut parameter_entry = ld(0x0a, parameter.as_bytes());
+        parameter_entry.extend([0x10, 100]); // value, varint
+        let mut endpoint_entry = ld(0x0a, endpoint.as_bytes());
+        endpoint_entry.extend(ld(0x12, &ld(0x0a, &parameter_entry))); // EndpointLimits.parameters
+        ld(0x0a, &endpoint_entry) // GetLimitsResponse.endpoints
+    })
+    .collect()
+}
+
 #[tokio::test]
 async fn chain_reads_block_header_with_proof_returns_the_mmr_proof_the_node_sent() {
     let (genesis, response) = genesis_header_response();
@@ -264,22 +286,23 @@ async fn chain_reads_nullifier_commit_heights_match_full_nullifiers_and_omit_uns
     // Same 16-bit prefix as `spent`, so the node returns it for both lookups.
     let unspent = miden_client::Word::from([5_u32, 6, 7, 4]);
     let word: Vec<u8> = [1_u64, 2, 3, 4].iter().flat_map(|felt| felt.to_le_bytes()).collect();
-    let mut update = ld(0x0a, &ld(0x0a, &word)); // NullifierUpdate.nullifier
-    update.push(0x15); // block_num, fixed32
+    // One item of the `SyncNullifiers` stream.
+    let mut update = ld(0x0a, &ld(0x0a, &word)); // nullifier
+    update.push(0x15); // last_updated_at, fixed32
     update.extend_from_slice(&0_u32.to_le_bytes());
-    let mut page = ld(0x0a, &[0x0d, 0, 0, 0, 0, 0x15, 0, 0, 0, 0]); // chain_tip 0, block_num 0
-    page.extend(ld(0x12, &update));
+    let limits = limits_response();
 
     let (rpc, server) = serve(move |path| {
         if path.ends_with("/GetBlockHeaderByNumber") {
             header_response.clone()
+        } else if path.ends_with("/GetLimits") {
+            limits.clone()
         } else {
             assert!(path.ends_with("/SyncNullifiers"), "unexpected RPC path: {path}");
-            page.clone()
+            update.clone()
         }
     })
     .await;
-    rpc.inner.set_rpc_limits(Default::default()).await;
     let updates = rpc
         .get_nullifier_commit_heights(vec![Word::from(&spent), Word::from(&unspent)], 0)
         .await

@@ -24,6 +24,7 @@ use miden_client::transaction::{
     PaymentNoteDescription,
     ProvenTransaction as NativeProvenTransaction,
     PswapTransactionData,
+    RequestAuthArgs,
     SwapTransactionData,
     TransactionExecutorError,
     TransactionRequest as NativeTransactionRequest,
@@ -710,15 +711,14 @@ impl WebClient {
                 })
                 .collect();
 
-        let result = client
-            .execute_program(
-                account_id.into(),
-                tx_script.into(),
-                advice_inputs.into(),
-                foreign_accounts_map,
-            )
-            .await
-            .map_err(|err| js_error_with_context(err, "failed to execute program"))?;
+        let result = maybe_wrap_send(Box::pin(client.execute_program(
+            account_id.into(),
+            tx_script.into(),
+            advice_inputs.into(),
+            foreign_accounts_map,
+        )))
+        .await
+        .map_err(|err| js_error_with_context(err, "failed to execute program"))?;
 
         let felt_vec: Vec<Felt> = result.iter().map(|f| Felt::from(*f)).collect();
         Ok(felt_vec.into())
@@ -757,8 +757,11 @@ impl WebClient {
             client.prover()
         };
 
-        let executed_transaction = transaction_result.native().executed_transaction().clone();
-        let fut = Box::pin(async move { prover_arc.prove(executed_transaction.into()).await });
+        let witness = transaction_result
+            .native()
+            .transaction_witness()
+            .map_err(|err| js_error_with_context(err, "failed to prove transaction"))?;
+        let fut = Box::pin(async move { prover_arc.prove(witness).await });
         maybe_wrap_send(fut)
             .await
             .map(Into::into)
@@ -973,7 +976,7 @@ impl WebClient {
         // `with_auth_args` replaces the auth argument, so the refusal happens here. It comes
         // before the auth args are built, because building them can draw the salt from the
         // client RNG, and a refused call must leave that stream as it was.
-        if native_request.has_auth_arg() {
+        if matches!(native_request.auth_args(), RequestAuthArgs::Explicit(_)) {
             return Err(from_str_err_with_code(
                 "failed to add the fee-aware auth args to the request: the request already has \
                  an auth argument, which its author owns and which this does not replace",
@@ -983,10 +986,12 @@ impl WebClient {
 
         let overrides = MultisigAuthOverrides {
             approval_expiration_delta,
-            salt: fee_conversion_salt
-                .as_ref()
-                .map(NativeWord::from)
-                .or(native_request.fee_conversion_salt()),
+            salt: fee_conversion_salt.as_ref().map(NativeWord::from).or(
+                match native_request.auth_args() {
+                    RequestAuthArgs::DefaultWithSalt(salt) => Some(*salt),
+                    RequestAuthArgs::Default | RequestAuthArgs::Explicit(_) => None,
+                },
+            ),
             bound_block_num: bound_block_num.map(BlockNumber::from),
             max_fee: max_fee.map(js_u64_to_u64).transpose()?,
         };

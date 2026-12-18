@@ -8,7 +8,7 @@ use crate::models::input_note_record::InputNoteRecord;
 use crate::models::note::Note;
 use crate::models::note_filter::NoteFilter;
 use crate::models::output_note_record::OutputNoteRecord;
-use crate::platform::{JsErr, from_str_err};
+use crate::platform::{JsErr, from_str_err, maybe_wrap_send};
 use crate::{WebClient, js_error_with_context};
 
 #[js_export]
@@ -111,7 +111,7 @@ impl WebClient {
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
         let native_account_id = account_id.map(Into::into);
-        let result = Box::pin(client.get_consumable_notes(native_account_id))
+        let result = maybe_wrap_send(Box::pin(client.get_consumable_notes(native_account_id)))
             .await
             .map_err(|err| js_error_with_context(err, "failed to get consumable notes"))?;
 
@@ -132,7 +132,7 @@ impl WebClient {
         let note = note.0.clone();
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let result = Box::pin(client.note_screener().get_consumability(&note))
+        let result = maybe_wrap_send(Box::pin(client.note_screener().get_consumability(&note)))
             .await
             .map_err(|err| js_error_with_context(err, "failed to screen note"))?;
         Ok(result.into_iter().map(Into::into).collect())
@@ -152,11 +152,11 @@ impl WebClient {
         let account_id: miden_client::account::AccountId = account_id.into();
         let mut guard = self.get_mut_inner().await;
         let client = guard.as_mut().ok_or_else(|| from_str_err("Client not initialized"))?;
-        let mut result = Box::pin(
+        let mut result = maybe_wrap_send(Box::pin(
             client
                 .note_screener()
                 .get_batch_consumability_for_account(account_id, core::slice::from_ref(&note)),
-        )
+        ))
         .await
         .map_err(|err| js_error_with_context(err, "failed to screen note"))?;
         Ok(result
