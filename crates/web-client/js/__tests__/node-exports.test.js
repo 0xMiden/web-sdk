@@ -63,9 +63,6 @@ const fakeNative = vi.hoisted(() => {
     paybackTarget() {
       return null;
     }
-    paybackRecipient() {
-      return null;
-    }
   }
   class PswapNote {}
   class BurnNote {}
@@ -358,7 +355,6 @@ describe("Node napi boundary", () => {
     expect(p2ide.timelockHeight()).toBeUndefined();
     const swap = new nodeIndex.SwapNote();
     expect(swap.paybackTarget()).toBeUndefined();
-    expect(swap.paybackRecipient()).toBeUndefined();
   });
 
   it("exports the PswapNote and BurnNote decoders", () => {
