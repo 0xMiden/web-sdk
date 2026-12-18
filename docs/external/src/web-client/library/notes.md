@@ -167,8 +167,8 @@ if (root === NoteScript.p2id().root().toHex()) {
   swap.offeredAsset(); // what the consumer receives
   swap.requestedAsset(); // what the consumer pays back to swap.sender()
   swap.paybackNoteType();
-  swap.paybackTarget(); // AccountId | undefined (public payback only)
-  swap.paybackRecipient(); // Word | undefined (private payback only)
+  swap.paybackTarget(); // AccountId | undefined (public P2ID payback only)
+  swap.paybackRecipient(); // Word (recipient digest of the payback note)
 }
 ```
 
