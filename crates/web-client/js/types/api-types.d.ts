@@ -1317,6 +1317,19 @@ export type TransactionQuery =
 // Note types
 // ════════════════════════════════════════════════════════════════
 
+export interface WaitForNotesOptions {
+  /** Account to check for available payments. */
+  account: AccountRef;
+  /** Minimum available payments to wait for. A positive integer (default: 1). */
+  minCount?: number;
+  /** Polling timeout in ms. A non-negative integer (default: 60_000). Use 0 to disable the timeout. */
+  timeout?: number;
+  /** Time between checks in ms. An integer from 1 to 2_147_483_647 (default: 5_000). */
+  interval?: number;
+  /** Called after each query with the current available payment count. */
+  onProgress?: (availableCount: number) => void;
+}
+
 /** Discriminated union for note queries. */
 export type NoteQuery =
   | {
@@ -2049,6 +2062,29 @@ export interface TransactionsResource {
    * @param options - Optional polling timeout, interval, and progress callback.
    */
   waitFor(txId: string | TransactionId, options?: WaitOptions): Promise<void>;
+  /**
+   * Records the transaction of a guarded multisig summary, which another
+   * party (for example Guardian) executes and submits, as a pending
+   * transaction. The account and its notes reflect the transaction right
+   * away, and a later sync commits or discards it. It is never discarded as
+   * stale, however long the other party takes to submit it; one that never
+   * lands is discarded once its approval expiration block passes.
+   *
+   * Call it before the transaction can be included in a block, while the
+   * local account is at the state the summary was built against.
+   *
+   * @param summary - The summary of the transaction.
+   * @returns The ID of the pending transaction.
+   */
+  insertPending(summary: TransactionSummary): Promise<TransactionId>;
+  /**
+   * Discards a pending transaction, for example one that Guardian failed to
+   * execute, restoring the account and releasing its input notes.
+   *
+   * @param txId - The ID of the pending transaction.
+   * @returns `false` if there is no pending transaction with that ID.
+   */
+  discardPending(txId: string | TransactionId): Promise<boolean>;
 }
 
 export interface PswapResource {
@@ -2149,6 +2185,18 @@ export interface NotesResource {
    * @param options - Options containing the account to check availability for.
    */
   listAvailable(options: { account: AccountRef }): Promise<InputNoteRecord[]>;
+
+  /**
+   * Runs {@link MidenClient.sync} before each {@link NotesResource.listAvailable}
+   * check. Returns every currently consumable P2ID and P2IDE payment once
+   * `minCount` is reached, including any payments that were already available.
+   * Sync, query, and termination errors reject the wait. A pending sync or
+   * query can finish before the timeout is observed.
+   * `terminate()` rejects an idle wait with `Client terminated` and clears its
+   * timer. An in-flight sync or query still finishes, and a count that already
+   * meets `minCount` still resolves.
+   */
+  waitFor(options: WaitForNotesOptions): Promise<InputNoteRecord[]>;
 
   /**
    * List notes consumable by an account, including block-locked ones and

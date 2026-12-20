@@ -634,7 +634,7 @@ import { WalletAdapterNetwork } from "@miden-sdk/miden-wallet-adapter-base";
 
 <MultiSignerProvider>
   <ParaSignerProvider apiKey={...} environment="BETA"><SignerSlot /></ParaSignerProvider>
-  <TurnkeySignerProvider><SignerSlot /></TurnkeySignerProvider>
+  <TurnkeySignerProvider config={{ defaultOrganizationId: "your-org-id" }}><SignerSlot /></TurnkeySignerProvider>
   <MidenFiSignerProvider network={WalletAdapterNetwork.Testnet} autoConnect={false}>
     <SignerSlot />
   </MidenFiSignerProvider>
