@@ -80,9 +80,16 @@ await client.sync();
 ```tsx
 import { MidenProvider, useAccount, useSend } from "@miden-sdk/react";
 
+// Keep config identity stable so MidenProvider does not recreate the client.
+// MidenProvider does not resolve noteTransportUrl shorthands, so pass a full URL.
+const MIDEN_CONFIG = {
+  rpcUrl: "testnet",
+  noteTransportUrl: "https://transport.miden.io",
+};
+
 function App() {
   return (
-    <MidenProvider config={{ rpcUrl: "testnet" }}>
+    <MidenProvider config={MIDEN_CONFIG}>
       <Wallet senderId="mtst1q...sender" />
     </MidenProvider>
   );
@@ -93,13 +100,17 @@ function Wallet({ senderId }: { senderId: string }) {
   const { send, isLoading: sending, stage, error } = useSend();
 
   const handleSend = async () => {
-    const result = await send({
-      from: senderId,
-      to: "mtst1q...recipient",
-      assetId: "mtst1q...faucet",
-      amount: 100n,
-    });
-    console.log("Tx:", result.txId);
+    try {
+      const result = await send({
+        from: senderId,
+        to: "mtst1q...recipient",
+        assetId: "mtst1q...faucet",
+        amount: 100n,
+      });
+      console.log("Tx:", result.txId);
+    } catch (err) {
+      console.error("Send failed:", err);
+    }
   };
 
   if (isLoading || !account) return <p>Loading…</p>;
