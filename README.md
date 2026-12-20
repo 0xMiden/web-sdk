@@ -57,11 +57,13 @@ import {
 
 const client = await MidenClient.create({
   rpcUrl: "testnet", // or "mainnet", "devnet", "localhost", or a node URL
+  // Or use `MidenClient.createTestnet()` for testnet prover, note-transport,
+  // and auto-sync defaults.
   // Optional: the faucet the chain mints its fee asset from, bech32 or hex.
   // The client receives the chain's protocol configuration, which names the
   // fee asset, from the node when it syncs (`client.protocolConfig()` reads
   // it); this only sets what `client.feeFaucetId()` reports before that sync.
-  feeFaucetId: FEE_FAUCET,
+  // feeFaucetId: "mtst1q...faucet",
 });
 
 const account = await client.accounts.create({ storage: "public" });
