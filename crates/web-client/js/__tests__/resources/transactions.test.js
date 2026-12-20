@@ -230,6 +230,37 @@ function applyRequestGuards(inner) {
   return inner;
 }
 
+/**
+ * Stands in for a wasm-bindgen `AccountId`: a method that takes it by value
+ * frees the handle, and any later use of that handle fails.
+ */
+class FakeAccountId {
+  constructor(hex) {
+    this.hex = hex;
+    this.freed = false;
+  }
+
+  toString() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    return this.hex;
+  }
+
+  free() {
+    this.freed = true;
+  }
+}
+
+/** A by-value wasm method: frees the AccountId it is given, like wasm-bindgen. */
+function consumeAccountId(result) {
+  return vi.fn(async (accountId) => {
+    if (accountId) {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
+      accountId.free();
+    }
+    return result;
+  });
+}
+
 function makeInner(overrides = {}) {
   const txResult = {
     id: vi.fn().mockReturnValue({ toHex: () => "txHex" }),
@@ -1430,6 +1461,36 @@ describe("TransactionsResource", () => {
       expect(result).toEqual({ txId: null, consumed: 0, remaining: 0 });
     });
 
+    it.each([
+      ["hex", "0xaccHex", 1],
+      ["bech32", "mBech32Account", 0],
+      ["Account or AccountHeader", undefined, 0],
+    ])(
+      "moves the AccountId resolved from %s into getConsumableNotes",
+      async (_, ref, hexParses) => {
+        const resolved = new FakeAccountId(ACC);
+        const fromHex = vi.fn((hex) => new FakeAccountId(hex));
+        if (hexParses === 1) fromHex.mockReturnValueOnce(resolved);
+        const { resource, inner } = makeResource(
+          { getConsumableNotes: consumeAccountId([]) },
+          {},
+          {
+            AccountId: {
+              fromHex,
+              fromBech32: vi.fn().mockReturnValue(resolved),
+            },
+          }
+        );
+
+        await resource.consumeAll({ account: ref ?? { id: () => resolved } });
+
+        expect(fromHex).toHaveBeenCalledTimes(hexParses);
+        expect(inner.getConsumableNotes.mock.calls[0][0]).toBe(resolved);
+        expect(resolved.freed).toBe(true);
+        expect(inner.newConsumeTransactionRequest).not.toHaveBeenCalled();
+      }
+    );
+
     it("returns empty result when consumable is null", async () => {
       const { resource } = makeResource({
         getConsumableNotes: vi.fn().mockResolvedValue(null),
@@ -1454,6 +1515,24 @@ describe("TransactionsResource", () => {
       expect(result.txId).toBeDefined();
     });
 
+    it("leaves the caller's AccountId usable across calls", async () => {
+      const { resource, inner } = makeResource(
+        { getConsumableNotes: consumeAccountId([]) },
+        {},
+        {
+          AccountId: {
+            fromHex: vi.fn((hex) => new FakeAccountId(hex)),
+            fromBech32: vi.fn(),
+          },
+        }
+      );
+      const mine = new FakeAccountId("0xaccHex");
+      await resource.consumeAll({ account: mine });
+      await resource.consumeAll({ account: mine });
+      expect(mine.freed).toBe(false);
+      expect(inner.getConsumableNotes).toHaveBeenCalledTimes(2);
+    });
+
     it("replaces the account id getConsumableNotes consumed, once", async () => {
       // getConsumableNotes takes AccountId by value, so the WASM wrapper it was
       // given is freed by that call. Handing the same instance to the request
@@ -1461,14 +1540,20 @@ describe("TransactionsResource", () => {
       // `&AccountId` though, which borrows, so a single replacement serves both
       // — allocating a second wrapper would be waste, not safety.
       const note = consumableNote("n1");
-      const { resource, inner } = makeResource({
-        getConsumableNotes: vi.fn().mockResolvedValue([note]),
-      });
+      const fromHex = vi.fn((hex) => new FakeAccountId(hex));
+      const { resource, inner } = makeResource(
+        { getConsumableNotes: consumeAccountId([note]) },
+        {},
+        { AccountId: { fromHex } }
+      );
       await resource.consumeAll({ account: "0xaccHex" });
       const [consumedAccountId] = inner.getConsumableNotes.mock.calls[0];
       const [, requestAccountId] =
         inner.newConsumeTransactionRequest.mock.calls[0];
       const [executeAccountId] = inner.executeTransaction.mock.calls[0];
+      expect(fromHex).toHaveBeenCalledTimes(2);
+      expect(consumedAccountId).toBe(fromHex.mock.results[0].value);
+      expect(consumedAccountId.freed).toBe(true);
       expect(requestAccountId).not.toBe(consumedAccountId);
       expect(executeAccountId).toBe(requestAccountId);
       expect(requestAccountId.toString()).toBe("0xaccHex");

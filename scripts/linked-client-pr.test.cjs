@@ -35,6 +35,99 @@ function fixture(t) {
   return { root, write, run, read };
 }
 
+function runReadinessFanout(t, prs, apiExit = 0) {
+  const f = fixture(t);
+  const workflow = fs.readFileSync(
+    path.join(sdkRoot, ".github/workflows/check-linked-client-pr.yml"),
+    "utf8"
+  );
+  const list = workflow.split("\n      - id: list\n")[1];
+  const script = list?.match(/\n        run: \|\n((?: {10}[^\n]*\n)+)/)?.[1];
+  assert.ok(script, "scheduled list step has a shell script");
+  f.write("fanout.sh", script.replace(/^ {10}/gm, ""));
+  f.write("prs.json", JSON.stringify(prs));
+  f.write("output", "");
+  f.write(
+    "bin/gh",
+    `#!/usr/bin/env bash
+set -euo pipefail
+(( FANOUT_API_EXIT == 0 )) || exit "$FANOUT_API_EXIT"
+[[ "$1 $2" == "pr list" ]]
+limit=30
+search=
+fields=
+query=
+shift 2
+while (( $# )); do
+  case "$1" in
+    --limit) limit=$2 ;;
+    --search) search=$2 ;;
+    --json) fields=$2 ;;
+    --jq) query=$2 ;;
+  esac
+  shift 2
+done
+jq -c --argjson limit "$limit" --arg search "$search" --arg fields "$fields" '
+  map(select($search == "" or (.body | ascii_downcase | contains("client pr:"))))[:$limit]
+  | map(with_entries(select(.key as $key | $fields | split(",") | index($key))))
+' prs.json | jq -c "$query"
+`,
+    0o755
+  );
+  const result = f.run("bash", ["-eo", "pipefail", "fanout.sh"], {
+    env: {
+      ...process.env,
+      PATH: `${path.join(f.root, "bin")}:${process.env.PATH}`,
+      GITHUB_REPOSITORY: "fixture/web-sdk",
+      GITHUB_OUTPUT: path.join(f.root, "output"),
+      FANOUT_API_EXIT: String(apiExit),
+    },
+  });
+  return { result, output: f.read("output") };
+}
+
+test("scheduled readiness fanout lists marked or unqualified heads", (t) => {
+  const name = "linked-client-pr-ready";
+  const success = [{ name, conclusion: "SUCCESS" }];
+  const { result, output } = runReadinessFanout(t, [
+    { number: 1, body: "Routine change" },
+    {
+      number: 2,
+      body: "Marker removed",
+      statusCheckRollup: [{ name, conclusion: "" }],
+    },
+    { number: 3, body: "cLiEnT pR: #15", statusCheckRollup: success },
+    { number: 4, body: "Routine change", statusCheckRollup: success },
+    {
+      number: 5,
+      body: "Routine change",
+      statusCheckRollup: [{ name: "other-check", conclusion: "SUCCESS" }],
+    },
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(output, "prs=[1,2,3,5]\n");
+});
+
+test("scheduled readiness fanout reaches beyond the default PR limit", (t) => {
+  const prs = Array.from({ length: 31 }, (_, index) => ({
+    number: index + 1,
+    body: "Client PR: #99",
+    statusCheckRollup: [],
+  }));
+  const { result, output } = runReadinessFanout(t, prs);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(output.slice(4)),
+    prs.map(({ number }) => number)
+  );
+});
+
+test("scheduled readiness fanout fails without a matrix on an API error", (t) => {
+  const { result, output } = runReadinessFanout(t, [], 17);
+  assert.equal(result.status, 17, result.stderr);
+  assert.equal(output, "");
+});
+
 function publish(f, name, version, dependencies = {}) {
   const result = f.run("python3", [
     "-c",

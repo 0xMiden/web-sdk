@@ -514,5 +514,46 @@ describe("usePreview", () => {
       });
       expect(result.current.isPreviewing).toBe(false);
     });
+
+    it.each(["resolves", "rejects"] as const)(
+      "keeps the summary and error cleared when a preview running at reset %s",
+      async (outcome) => {
+        const summary = createMockTransactionSummary();
+        const failure = new Error("preview failed");
+        let settle: () => void = () => {};
+        const gate = new Promise((res, rej) => {
+          settle = () => (outcome === "resolves" ? res(summary) : rej(failure));
+        });
+        const mockClient = createMockWebClient({
+          executeForSummary: vi.fn(() => gate),
+        });
+        mockUseMiden.mockReturnValue({ client: mockClient, isReady: true });
+
+        const { result } = renderHook(() => usePreview());
+
+        let pending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          pending = result.current.preview({
+            accountId: "0xaccount",
+            request: createMockTransactionRequest(),
+          });
+        });
+        act(() => {
+          result.current.reset();
+        });
+
+        let settled: unknown;
+        await act(async () => {
+          settle();
+          settled = await pending.catch((error: unknown) => error);
+        });
+
+        // The call's own promise still settles with its outcome.
+        expect(settled).toBe(outcome === "resolves" ? summary : failure);
+        expect(result.current.summary).toBeNull();
+        expect(result.current.error).toBeNull();
+        expect(result.current.isPreviewing).toBe(false);
+      }
+    );
   });
 });

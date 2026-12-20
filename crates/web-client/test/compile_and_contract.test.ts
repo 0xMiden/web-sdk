@@ -1,5 +1,5 @@
 // @ts-nocheck
-import test from "./playwright.global.setup";
+import test, { mockTest } from "./playwright.global.setup";
 import { expect } from "@playwright/test";
 
 // Shared MASM code used across tests — same counter contract as the tutorial.
@@ -195,6 +195,42 @@ test.describe("compile.component()", () => {
 
     expect(result.hash).not.toBeNull();
   });
+});
+
+// AccountComponent.compile takes the slots by value, so compile.component
+// must hand it copies: the caller's StorageSlot objects stay usable.
+mockTest.describe("compile.component() slots", () => {
+  mockTest(
+    "leaves the caller's slots usable for another call",
+    async ({ page }) => {
+      const result = await page.evaluate(
+        async ({ code, slotName }) => {
+          const client = await window.MidenClient.createMock();
+          // One slot list reused, as a caller does when it defines the slots
+          // once and compiles the same contract again.
+          const slots = [window.StorageSlot.emptyValue(slotName)];
+          const first = await client.compile.component({
+            code,
+            namespace: "external_contract::counter_contract",
+            slots,
+          });
+          const second = await client.compile.component({
+            code,
+            namespace: "external_contract::counter_contract",
+            slots,
+          });
+          return {
+            first: first.getProcedureHash("get_count"),
+            second: second.getProcedureHash("get_count"),
+          };
+        },
+        { code: COUNTER_CODE, slotName: COUNTER_SLOT_NAME }
+      );
+
+      expect(result.first).toHaveLength(66);
+      expect(result.second).toEqual(result.first);
+    }
+  );
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -1189,7 +1225,11 @@ test.describe("MASM error codes", () => {
         await client.transactions.execute({ account: wallet.id(), script });
         return null;
       } catch (e: any) {
-        return { code: e.code ?? null, message: e.message ?? String(e) };
+        return {
+          code: e.code ?? null,
+          message: e.message ?? String(e),
+          help: e.help ?? null,
+        };
       }
     });
 
@@ -1199,5 +1239,11 @@ test.describe("MASM error codes", () => {
     expect(result.message).toContain(
       "failed to execute transaction kernel program"
     );
+    // The help names the fields this SDK has, not the removed debug mode.
+    expect(result.help).toContain("error.masm");
+    expect(result.help).not.toContain("gives the error code");
+    expect(result.help).not.toContain("carries the same code");
+    expect(result.help).toContain("numeric assertion code");
+    expect(result.help).not.toMatch(/debug mode/i);
   });
 });

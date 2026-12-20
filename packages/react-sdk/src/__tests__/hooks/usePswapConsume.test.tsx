@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { usePswapConsume } from "../../hooks/usePswapConsume";
 import { useMiden } from "../../context/MidenProvider";
@@ -641,4 +642,40 @@ describe("usePswapConsume", () => {
       expect(noteRecord.toNote).toHaveBeenCalled();
     });
   });
+});
+
+mutationStateCases({
+  useMutation: usePswapConsume,
+  invoke: (hook) =>
+    hook.pswapConsume({
+      accountId: "0xaccount",
+      note: "0xpswap_note",
+      fillAmount: 25n,
+    }),
+  configureClient: () => ({
+    getInputNote: vi
+      .fn()
+      .mockResolvedValue(createMockInputNoteRecord("0xpswap_note")),
+  }),
+  invalid: [
+    [
+      (hook) =>
+        hook.pswapConsume({
+          accountId: "0xaccount",
+          note: "0xpswap_note",
+          fillAmount: 0n,
+        }),
+      "fillAmount must be greater than 0",
+    ],
+    [
+      (hook) =>
+        hook.pswapConsume({
+          accountId: "0xaccount",
+          note: "0xpswap_note",
+          fillAmount: 25n,
+          noteFillAmount: -1n,
+        }),
+      "noteFillAmount must not be negative",
+    ],
+  ],
 });

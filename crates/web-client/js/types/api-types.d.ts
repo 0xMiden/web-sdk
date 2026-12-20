@@ -513,6 +513,10 @@ export interface FundingNote {
   transactionId: string | null;
   /** Expected chain fee asset issuer, as a hex account ID. */
   faucetId: string;
+  /**
+   * Requested amount in base units, defaulting to the faucet metadata's
+   * `base_amount`. The mint response does not confirm the amount.
+   */
   amount: bigint;
 }
 
@@ -1338,10 +1342,10 @@ export type NoteQuery =
     }
   | { ids: (string | NoteId)[] }
   /**
-   * Filter received notes by note script root, given as hex strings or Word
-   * instances (e.g. from `NoteScript.root()`). Notes match regardless of their
-   * state. Only supported by `notes.list`; `notes.listSent` returns an empty
-   * list for this query.
+   * Filter by note script root, given as hex strings or Word instances (e.g.
+   * from `NoteScript.root()`). Notes match regardless of their state. With
+   * `notes.listSent`, a sent note whose recipient is not known has no script
+   * root and never matches.
    */
   | { scriptRoots: (string | Word)[] }
   /**
@@ -1519,10 +1523,11 @@ export interface AccountsResource {
   ): Promise<FundingNote>;
   /**
    * Fund a tracked account from a development faucet: request a public P2ID
-   * note, wait until it is committed locally, verify that it contains the
-   * native fee asset, consume it, and wait for confirmation. A fresh wallet
-   * can pay its first fee from this note. After a failure that retains a note
-   * id, resume that note instead of requesting funds again.
+   * note, wait until it is committed locally, and verify that its native fee
+   * asset meets or exceeds the requested amount recorded in the receipt. Then
+   * consume it and wait for confirmation. A fresh wallet can pay its first fee
+   * from this note. After a failure that retains a note id, resume that note
+   * instead of requesting funds again.
    *
    * @param account - Tracked account to fund.
    * @param options - Faucet URL, amount, and per-stage timeouts.
@@ -2133,11 +2138,11 @@ export interface NotesResource {
   get(noteId: NoteInput): Promise<InputNoteRecord | null>;
 
   /**
-   * List sent (output) notes, optionally filtered by status, IDs or nullifiers.
-   * A script root query returns an empty list, since script roots are only
-   * tracked for received notes.
+   * List sent (output) notes, optionally filtered by status, IDs, script roots,
+   * nullifiers or details commitments. A sent note without a known recipient
+   * has no script root and never matches a script-root filter.
    *
-   * @param query - Optional filter by note status, note IDs or nullifiers.
+   * @param query - Optional note filter.
    */
   listSent(query?: NoteQuery): Promise<OutputNoteRecord[]>;
 

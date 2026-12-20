@@ -42,6 +42,12 @@ extern "C" {
         script_roots: Vec<String>,
     ) -> js_sys::Promise;
 
+    #[wasm_bindgen(js_name = getInputNotesInConsumptionOrder)]
+    pub fn idxdb_get_input_notes_in_consumption_order(
+        db_id: &str,
+        states: Vec<u8>,
+    ) -> js_sys::Promise;
+
     #[wasm_bindgen(js_name = getOutputNotes)]
     pub fn idxdb_get_output_notes(db_id: &str, states: Vec<u8>) -> js_sys::Promise;
 
@@ -58,6 +64,12 @@ extern "C" {
     pub fn idxdb_get_output_notes_from_details_commitments(
         db_id: &str,
         details_commitments: Vec<String>,
+    ) -> js_sys::Promise;
+
+    #[wasm_bindgen(js_name = getOutputNotesFromScriptRoots)]
+    pub fn idxdb_get_output_notes_from_script_roots(
+        db_id: &str,
+        script_roots: Vec<String>,
     ) -> js_sys::Promise;
 
     #[wasm_bindgen(js_name = getUnspentInputNoteNullifiers)]

@@ -21,9 +21,21 @@ export class KeystoreResource {
   async get(pubKeyCommitment) {
     this.#client.assertNotTerminated();
     if (this.#inner.keystore) {
-      return await this.#inner.keystore.get(pubKeyCommitment);
+      // The binding returns undefined for a commitment with no key.
+      return (await this.#inner.keystore.get(pubKeyCommitment)) ?? null;
     }
-    return await this.#inner.getAccountAuthByPubKeyCommitment(pubKeyCommitment);
+    try {
+      return await this.#inner.getAccountAuthByPubKeyCommitment(
+        pubKeyCommitment
+      );
+    } catch (error) {
+      // The fallback rejects with this message for a commitment with no key
+      // (`getAccountAuthByPubKeyCommitment` in src/account.rs).
+      if (error?.message === "Auth not found for account") {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async remove(pubKeyCommitment) {
@@ -45,10 +57,13 @@ export class KeystoreResource {
   async getAccountId(pubKeyCommitment) {
     this.#client.assertNotTerminated();
     if (this.#inner.keystore) {
-      return await this.#inner.keystore.getAccountId(pubKeyCommitment);
+      // The binding returns undefined for a commitment with no account.
+      return (
+        (await this.#inner.keystore.getAccountId(pubKeyCommitment)) ?? null
+      );
     }
     const account =
       await this.#inner.getAccountByKeyCommitment(pubKeyCommitment);
-    return account ? account.id() : undefined;
+    return account ? account.id() : null;
   }
 }

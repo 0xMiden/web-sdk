@@ -19,12 +19,15 @@ impl WebClient {
     /// transport failures are already retried within the call, as the client's
     /// `noteTransportMaxRetries` option sets. To try again later, send the same note again; a
     /// send is idempotent by note id.
+    ///
+    /// The arguments are borrowed, so the caller's `Note`, `Address` and `NoteInclusionProof`
+    /// stay usable for a retry or for another recipient.
     #[js_export(js_name = "sendPrivateNote")]
     pub async fn send_private_note(
         &self,
-        note: crate::models::note::Note,
-        address: crate::models::address::Address,
-        inclusion_proof: crate::models::note_inclusion_proof::NoteInclusionProof,
+        note: &crate::models::note::Note,
+        address: &crate::models::address::Address,
+        inclusion_proof: &crate::models::note_inclusion_proof::NoteInclusionProof,
     ) -> Result<(), JsErr> {
         let mut guard = self.get_mut_inner().await;
         let client = guard
@@ -34,7 +37,11 @@ impl WebClient {
         let native_note: NativeNote = note.into();
 
         client
-            .send_private_note_with_proof(native_note, &address.into(), inclusion_proof.into())
+            .send_private_note_with_proof(
+                native_note,
+                &address.into(),
+                inclusion_proof.clone().into(),
+            )
             .await
             .map_err(|e| js_error_with_context(e, "failed sending private note"))?;
 

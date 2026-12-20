@@ -185,7 +185,7 @@ describe("migrateStorage", () => {
 });
 
 describe("clearMidenStorage", () => {
-  it("should delete miden-related databases", async () => {
+  it("should delete databases with the SDK prefix", async () => {
     const deleteDb = vi.fn().mockImplementation(() => {
       const req = {
         onsuccess: null as any,
@@ -200,19 +200,37 @@ describe("clearMidenStorage", () => {
       databases: vi
         .fn()
         .mockResolvedValue([
-          { name: "miden-client-db" },
+          { name: "MidenClientDB_mtst" },
+          { name: "MidenClientDB_para_wallet-1" },
           { name: "other-db" },
-          { name: "MidenStore" },
         ]),
       deleteDatabase: deleteDb,
     });
 
     await clearMidenStorage();
 
-    // Should only delete miden-related dbs
     expect(deleteDb).toHaveBeenCalledTimes(2);
-    expect(deleteDb).toHaveBeenCalledWith("miden-client-db");
-    expect(deleteDb).toHaveBeenCalledWith("MidenStore");
+    expect(deleteDb).toHaveBeenCalledWith("MidenClientDB_mtst");
+    expect(deleteDb).toHaveBeenCalledWith("MidenClientDB_para_wallet-1");
+  });
+
+  it("should preserve app and workspace databases outside the SDK prefix", async () => {
+    const deleteDb = vi.fn();
+    vi.stubGlobal("indexedDB", {
+      databases: vi
+        .fn()
+        .mockResolvedValue([
+          { name: "miden-notes-app-drafts" },
+          { name: "Midenhall-CRM" },
+          { name: "miden-workspace-alice" },
+          { name: "midenclientdb_legacy" },
+        ]),
+      deleteDatabase: deleteDb,
+    });
+
+    await clearMidenStorage();
+
+    expect(deleteDb).not.toHaveBeenCalled();
   });
 
   it("should handle missing indexedDB gracefully", async () => {
@@ -253,7 +271,7 @@ describe("clearMidenStorage", () => {
       return req as unknown as IDBOpenDBRequest;
     });
     vi.stubGlobal("indexedDB", {
-      databases: vi.fn().mockResolvedValue([{ name: "miden-blocked" }]),
+      databases: vi.fn().mockResolvedValue([{ name: "MidenClientDB_blocked" }]),
       deleteDatabase: deleteDb,
     });
     await clearMidenStorage();
@@ -276,7 +294,7 @@ describe("clearMidenStorage", () => {
       return req as unknown as IDBOpenDBRequest;
     });
     vi.stubGlobal("indexedDB", {
-      databases: vi.fn().mockResolvedValue([{ name: "miden-bad" }]),
+      databases: vi.fn().mockResolvedValue([{ name: "MidenClientDB_bad" }]),
       deleteDatabase: deleteDb,
     });
     // The catch block at clearMidenStorage's top-level swallows the rejection.
