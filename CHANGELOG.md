@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changes
+
+* [CHANGE][web] Pending transaction bindings (`transactions.insertPending` and `transactions.discardPending`, released on `main` in [web-sdk#737](https://github.com/0xMiden/web-sdk/pull/737) and [web-sdk#741](https://github.com/0xMiden/web-sdk/pull/741)) are omitted on `next` until the matching `rust-sdk` client API lands.
+
 ### Fixes
 
 * [FIX][web] IndexedDB and JS-boundary failures in `miden-idxdb-store` and `miden-client-web` now format rejected `Error`/`DOMException` values as `<name>: <message>` (falling back to strings or `JSON.stringify`) instead of raw `JsValue(...)` debug output, and avoid unnecessary panics on WASM boundary conversions ([#79](https://github.com/0xMiden/web-sdk/issues/79)).
