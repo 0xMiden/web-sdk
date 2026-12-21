@@ -474,3 +474,71 @@ for (const [label, relPath, extract] of [
     assert.match(section, /noteTransportUrl/);
   });
 }
+
+for (const [label, relPath, extract] of [
+  [
+    "packages/para/core/src/types.ts",
+    "../src/types.ts",
+    (c) =>
+      sliceBetween(
+        c,
+        "export interface MidenClientOpts",
+        "export type MidenAccountStorageMode",
+        "types.ts"
+      ),
+  ],
+  [
+    "packages/para/core/AGENTS.md",
+    "../AGENTS.md",
+    (c) =>
+      sliceBetween(
+        c,
+        "The third argument is `Opts`:",
+        "The rest of the public surface",
+        "AGENTS.md"
+      ),
+  ],
+  [
+    "packages/para/core/skills/para-signer/SKILL.md",
+    "../skills/para-signer/SKILL.md",
+    (c) =>
+      sliceBetween(c, "`Opts` fields:", "In React, `useParaMiden(", "SKILL.md"),
+  ],
+  [
+    "CHANGELOG.md",
+    "../../../../CHANGELOG.md",
+    (c) => {
+      const line = c
+        .split("\n")
+        .find(
+          (entry) =>
+            entry.startsWith("* [FEATURE][para]") &&
+            entry.includes("proverUrl") &&
+            entry.includes("storeName") &&
+            entry.includes("autoSync")
+        );
+      assert.ok(line, "CHANGELOG.md: missing Para proverUrl/storeName/autoSync entry");
+      return line;
+    },
+  ],
+]) {
+  test(`${label} documents proverUrl, storeName, and autoSync accurately`, () => {
+    const content = fs.readFileSync(path.resolve(__dirname, relPath), "utf8");
+    const section = extract(content);
+    assert.match(section, /proverUrl/);
+    assert.match(section, /storeName/);
+    assert.match(section, /autoSync/);
+    assert.match(section, /MidenClientDB_/);
+    assert.match(section, /accounts\.import/);
+    assert.match(section, /pre-sync/i);
+  });
+}
+
+test("packages/para/core/src/types.ts keeps backticked /rpc.Api and ClientOptions proverUrl type", () => {
+  const content = fs.readFileSync(
+    path.resolve(__dirname, "../src/types.ts"),
+    "utf8"
+  );
+  assert.match(content, /`"\/rpc\.Api"`/);
+  assert.match(content, /proverUrl\?:\s*ClientOptions\["proverUrl"\]/);
+});

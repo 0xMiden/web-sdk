@@ -108,6 +108,16 @@ unrecognized endpoint cannot identify its Miden network, so set
 bounds each `sign`, `getKey`, and `insertKey` callback in milliseconds; omitted
 leaves signing unlimited, `0` removes the limit for all three, and a positive
 value sets the limit. Invalid values throw `TypeError` from `MidenClient.create`.
+`proverUrl` accepts `"local"`, `"mainnet"`, `"devnet"`, `"testnet"`, or a raw
+remote prover URL; omitting it proves locally when `endpoint` is provided or uses
+the `"testnet"` remote prover when `endpoint` is omitted. `storeName` selects
+the store; omitting it opens `MidenClientDB_{network_id}` in the browser or a
+temporary directory (or `<dataDir>/default`) on Node.js. `autoSync` defaults to
+`true`: when `true` or omitted, `MidenClient.create`'s duplicate initial sync
+is skipped and account setup syncs before import and after insert; when `false`,
+both `client.sync()` calls in account setup are skipped (public mode still runs
+`accounts.import`, and `accounts.insert` still runs the SDK's best-effort
+genesis pre-sync if the store is at genesis).
 
 In React, `useParaMiden(nodeUrl, storageMode?, opts?, showSigningModal?, customSignConfirmStep?)`
 wraps the same call under a Para `ParaProvider` ancestor and returns

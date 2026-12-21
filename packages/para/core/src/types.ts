@@ -1,10 +1,12 @@
+import type { ClientOptions } from "@miden-sdk/miden-sdk";
+
 /** @public */
 export interface MidenClientOpts {
   endpoint?: string;
   /**
    * Note transport URL. Defaults to the transport for a recognized network
    * endpoint; unknown, custom, proxied, or relative endpoints (for example,
-   * "/rpc.Api") default to the testnet transport. Set this explicitly when
+   * `"/rpc.Api"`) default to the testnet transport. Set this explicitly when
    * such an endpoint targets another network.
    */
   noteTransportUrl?: string;
@@ -15,11 +17,27 @@ export interface MidenClientOpts {
   seed?: string;
   /** Optional callback timeout in milliseconds. Omitted leaves signing unlimited. */
   callbackTimeoutMs?: number;
-  /** Optional prover URL. If not provided, transactions are proven locally. */
-  proverUrl?: string;
-  /** Optional store name. If not provided, the default store for the RPC URL is used. */
+  /**
+   * Optional prover URL or shorthand (`"local"`, `"mainnet"`, `"devnet"`,
+   * `"testnet"`). When omitted, transactions are proven locally if `endpoint`
+   * is provided, or on the `"testnet"` remote prover if `endpoint` is omitted
+   * (matching `MidenClient.create`).
+   */
+  proverUrl?: ClientOptions["proverUrl"];
+  /**
+   * Optional store name. When omitted, browser clients open
+   * `MidenClientDB_{network_id}` derived from `endpoint`, and Node.js clients
+   * use a temporary directory (or `<dataDir>/default` when `dataDir` is set).
+   */
   storeName?: string;
-  /** Optional auto-sync flag. If not provided, defaults to true. */
+  /**
+   * Optional startup sync flag (default: `true`). When `true` or omitted,
+   * `MidenClient.create`'s duplicate initial sync is skipped and account setup
+   * syncs before import and after insert (2 syncs total). When `false`, both
+   * `client.sync()` calls in account setup are skipped; public mode still runs
+   * `accounts.import`, and `accounts.insert` still runs the SDK's best-effort
+   * genesis pre-sync if the store is at genesis.
+   */
   autoSync?: boolean;
 }
 
