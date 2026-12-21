@@ -1,6 +1,6 @@
 import { NoteType } from "@miden-sdk/miden-sdk";
 import type { Address } from "@miden-sdk/miden-sdk";
-import { parseAccountId, parseAddress } from "./accountParsing";
+import { freeLive, parseAccountId, parseAddress } from "./accountParsing";
 import type { AccountRef } from "./accountParsing";
 import { PrivateNoteDeliveryError } from "./errors";
 import type { PrivateNoteDelivery } from "./errors";
@@ -88,8 +88,7 @@ export function sentNoteOwed(
 
 /**
  * Relays each note through `runExclusiveSafe`, attempting every one whatever
- * happened to the previous. `sendPrivateOutputNote` takes the address by value,
- * so each call parses its own.
+ * happened to the previous. Each call parses its own address from `to`.
  */
 export async function deliverPrivateNotes(
   client: ClientWithRelay,
@@ -105,9 +104,14 @@ export async function deliverPrivateNotes(
   let firstError: unknown;
   for (const { noteId, to } of notes) {
     try {
-      await runExclusiveSafe(() =>
-        client.sendPrivateOutputNote(noteId, parseAddress(to))
-      );
+      await runExclusiveSafe(async () => {
+        const address = parseAddress(to);
+        try {
+          await client.sendPrivateOutputNote(noteId, address);
+        } finally {
+          freeLive(address);
+        }
+      });
       delivered.push({ noteId, to });
     } catch (err) {
       if (undelivered.length === 0) firstError = err;

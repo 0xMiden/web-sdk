@@ -544,15 +544,12 @@ export const createMockWebClient = (
       }
       return undefined;
     }),
-    // `Address` crosses by value, so the call moves it: a second relay with
-    // the same address fails the way it does in WASM.
+    // `Address` is borrowed and stays usable across repeated calls; still reject
+    // an explicitly freed handle, matching `sendPrivateNote` above.
     sendPrivateOutputNote: vi.fn(async (_noteId: unknown, address: unknown) => {
       const handle = address as { _live?: boolean } | null;
-      if (handle && typeof handle === "object") {
-        if (handle._live === false) {
-          throw new Error("null pointer passed to rust");
-        }
-        handle._live = false;
+      if (handle && typeof handle === "object" && handle._live === false) {
+        throw new Error("null pointer passed to rust");
       }
     }),
     importAccountFile: vi.fn().mockResolvedValue("Imported account"),

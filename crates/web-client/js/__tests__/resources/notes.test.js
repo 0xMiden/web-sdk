@@ -1044,5 +1044,76 @@ describe("NotesResource", () => {
       });
       expect(wasm.Address.fromBech32).toHaveBeenCalledWith("mBech32Address");
     });
+
+    it("frees the temporary Address after a successful relay", async () => {
+      const freeSpy = vi.fn();
+      wasm.Address.fromAccountId.mockReturnValueOnce({
+        accountId: "0xrecipient",
+        free: freeSpy,
+      });
+      inner.sendPrivateOutputNote.mockResolvedValue(undefined);
+      const resource = makeResource();
+      await resource.sendPrivateOutput({
+        noteId: "0xoutputNote",
+        to: "0xrecipient",
+      });
+      expect(freeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees the temporary Address when the relay rejects", async () => {
+      const freeSpy = vi.fn();
+      wasm.Address.fromAccountId.mockReturnValueOnce({
+        accountId: "0xrecipient",
+        free: freeSpy,
+      });
+      inner.sendPrivateOutputNote.mockRejectedValue(new Error("relay down"));
+      const resource = makeResource();
+      await expect(
+        resource.sendPrivateOutput({
+          noteId: "0xoutputNote",
+          to: "0xrecipient",
+        })
+      ).rejects.toThrow("relay down");
+      expect(freeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips free on already-moved handles (__wbg_ptr === 0) and ignores missing or throwing free", async () => {
+      const movedFree = vi.fn();
+      wasm.Address.fromAccountId
+        // eslint-disable-next-line camelcase
+        .mockReturnValueOnce({ __wbg_ptr: 0, free: movedFree })
+        .mockReturnValueOnce({ accountId: "0xno-free" })
+        .mockReturnValueOnce({
+          accountId: "0xthrow",
+          free: vi.fn(() => {
+            throw new Error("cleanup boom");
+          }),
+        })
+        .mockReturnValueOnce({
+          accountId: "0xthrow-reject",
+          free: vi.fn(() => {
+            throw new Error("cleanup boom");
+          }),
+        });
+      inner.sendPrivateOutputNote
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("relay down"));
+      const resource = makeResource();
+      await expect(
+        resource.sendPrivateOutput({ noteId: "0x1", to: "0xa" })
+      ).resolves.toBeUndefined();
+      expect(movedFree).not.toHaveBeenCalled();
+      await expect(
+        resource.sendPrivateOutput({ noteId: "0x2", to: "0xb" })
+      ).resolves.toBeUndefined();
+      await expect(
+        resource.sendPrivateOutput({ noteId: "0x3", to: "0xc" })
+      ).resolves.toBeUndefined();
+      await expect(
+        resource.sendPrivateOutput({ noteId: "0x4", to: "0xd" })
+      ).rejects.toThrow("relay down");
+    });
   });
 });

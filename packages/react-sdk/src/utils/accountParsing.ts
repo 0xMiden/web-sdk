@@ -41,6 +41,18 @@ export const parseAccountId = (value: AccountRef): AccountIdType => {
   return value as AccountIdType;
 };
 
+export const freeLive = (handle: unknown): void => {
+  if (!handle || typeof handle !== "object") return;
+  const target = handle as { free?: unknown; __wbg_ptr?: number };
+  if (typeof target.free !== "function") return;
+  if ("__wbg_ptr" in target && target.__wbg_ptr === 0) return;
+  try {
+    (target.free as () => void).call(handle);
+  } catch {
+    // Cleanup must never mask the call's own outcome.
+  }
+};
+
 export const parseAddress = (
   value: AccountRef,
   accountId?: AccountIdType
