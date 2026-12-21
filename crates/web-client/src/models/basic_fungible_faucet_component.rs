@@ -1,7 +1,7 @@
 use js_export_macro::js_export;
 use miden_client::Felt as NativeFelt;
 use miden_client::account::component::FungibleFaucet as NativeFungibleFaucet;
-use miden_client::account::{Account as NativeAccount, AccountStorage as NativeAccountStorage};
+use miden_client::account::AccountStorage as NativeAccountStorage;
 
 use super::account::Account;
 use super::felt::Felt;
@@ -27,8 +27,7 @@ impl BasicFungibleFaucetComponent {
     /// The account is borrowed, so it stays usable after the call.
     #[js_export(js_name = "fromAccount")]
     pub fn from_account(account: &Account) -> Result<Self, JsErr> {
-        let native_account: NativeAccount = account.into();
-        let faucet = NativeFungibleFaucet::try_from(&native_account).map_err(|e| {
+        let faucet = NativeFungibleFaucet::try_from(account.as_native()).map_err(|e| {
             js_error_with_context(e, "failed to get basic fungible faucet details from account")
         })?;
         Ok(Self(faucet))
