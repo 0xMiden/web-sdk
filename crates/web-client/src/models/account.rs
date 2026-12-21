@@ -282,6 +282,12 @@ impl Account {
     }
 }
 
+impl Account {
+    pub(crate) fn as_native(&self) -> &NativeAccount {
+        &self.0
+    }
+}
+
 /// The root of the auth procedure of the bundled standard auth component that `component` names,
 /// or `None` for a custom or non-auth component.
 ///
