@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use miden_client::Word;
 use miden_client::note::BlockNumber;
-use miden_client::store::{StoreError, TransactionFilter};
+use miden_client::store::{StoreError, TransactionFilter, TransactionFilterQuery};
 use miden_client::sync::{NoteTagRecord, NoteTagSource};
 use miden_client::transaction::{
     BatchStoreUpdate,
@@ -14,6 +14,7 @@ use miden_client::transaction::{
     TransactionRecord,
     TransactionScript,
     TransactionStatus,
+    TransactionStatusVariant,
     TransactionStoreUpdate,
 };
 use miden_client_core::store::NoteUpdates;
@@ -122,18 +123,47 @@ struct BatchUpdatePayload {
     tags: Vec<BatchNoteTag>,
 }
 
+/// Applies a [`TransactionFilterQuery`] to decoded records, as the `SQLite` store does: it keeps
+/// the records that match the account and the status, orders them from the newest to the oldest,
+/// and keeps at most `limit` of them. The transaction ID breaks a tie between equal creation times,
+/// so the order is stable.
+fn apply_transaction_query(records: &mut Vec<TransactionRecord>, query: &TransactionFilterQuery) {
+    if let Some(account_id) = query.account_id {
+        records.retain(|record| record.details.account_id == account_id);
+    }
+    if let Some(status) = query.status {
+        records.retain(|record| record.status.variant() == status);
+    }
+    records.sort_by(|a, b| {
+        b.details
+            .creation_timestamp
+            .cmp(&a.details.creation_timestamp)
+            .then_with(|| b.id.as_bytes().cmp(&a.id.as_bytes()))
+    });
+    if let Some(limit) = query.limit {
+        records.truncate(limit as usize);
+    }
+}
+
 impl IdxdbStore {
     pub async fn get_transactions(
         &self,
         filter: TransactionFilter,
     ) -> Result<Vec<TransactionRecord>, StoreError> {
-        let filter_as_str = match filter {
+        let filter_as_str = match &filter {
             TransactionFilter::All => "All",
             TransactionFilter::Uncommitted => "Uncommitted",
             TransactionFilter::Ids(ids) => &{
                 let ids_str =
                     ids.iter().map(ToString::to_string).collect::<Vec<String>>().join(",");
                 format!("Ids:{ids_str}")
+            },
+            // The status is the only criterion of a query that the JS side can select by, and it
+            // has an index for the pending transactions alone. `apply_transaction_query` applies
+            // the whole query to the decoded records.
+            TransactionFilter::Query(query) => match query.status {
+                Some(TransactionStatusVariant::Pending) => "Uncommitted",
+                _ => "All",
             },
             _ => {
                 return Err(StoreError::DatabaseError(format!(
@@ -178,8 +208,13 @@ impl IdxdbStore {
                 })
             })
             .collect();
+        let mut transaction_records = transaction_records?;
 
-        transaction_records
+        if let TransactionFilter::Query(query) = &filter {
+            apply_transaction_query(&mut transaction_records, query);
+        }
+
+        Ok(transaction_records)
     }
 
     pub async fn apply_transaction(
