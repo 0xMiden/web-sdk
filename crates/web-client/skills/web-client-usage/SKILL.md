@@ -23,7 +23,7 @@ The SDK exposes a top-level `MidenClient` whose state is split across typed
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `client.accounts`    | Wallets, faucets, custom contracts, listing, import/export, addresses                                                                                                          |
 | `client.contracts`   | `deploy`: a contract from compiled components with a generated seed and auth                                                                                                   |
-| `client.transactions` | `send` / `mint` / `bridge` / `withdrawUsdcx` / `claimAggLayerDeposit` / `consume` / `consumeAll` / `swap` / `pswapCreate` / `pswapConsume` / `pswapCancel` / `createNetworkNote` / `execute` / `executeProgram` / `batch` / `submitBatch` / `retryProvenBatch` / `preview` / `captureAnchor` / `executeRequest` / `submit` / `submitProven` / `list` / `waitFor` |
+| `client.transactions` | `send` / `mint` / `bridge` / `withdrawUsdcx` / `claimAggLayerDeposit` / `consume` / `consumeAll` / `swap` / `pswapCreate` / `pswapConsume` / `pswapCancel` / `createNetworkNote` / `execute` / `executeProgram` / `batch` / `submitBatch` / `retryProvenBatch` / `preview` / `captureAnchor` / `executeRequest` / `submit` / `submitProven` / `insertPending` / `discardPending` / `list` / `waitFor` |
 | `client.notes`       | Listing, fetching, importing/exporting, private-note transport                                                                                                                 |
 | `client.tags`        | Note-tag subscriptions                                                                                                                                                         |
 | `client.chain`       | Block headers with MMR proofs and nullifier commit heights, read from the node                                                                                                 |
@@ -1872,15 +1872,23 @@ await client.transactions.consumeAll({
 
 ```typescript
 await client.sync();
-const before = (await client.notes.listAvailable({ account: wallet })).length;
-
-while (true) {
-  await new Promise((r) => setTimeout(r, 3000));
-  await client.sync();
-  const now = (await client.notes.listAvailable({ account: wallet })).length;
-  if (now > before) break;
-}
+const available = await client.notes.listAvailable({ account: wallet });
+const payments = await client.notes.waitFor({
+  account: wallet,
+  minCount: available.length + 1,
+});
 ```
+
+`waitFor` runs full sync before each check and returns every currently
+consumable P2ID or P2IDE payment. Existing payments count toward `minCount`
+(default 1), so use the last available count plus one when waiting for the
+total to increase. The default timeout is 60,000 ms and the interval is
+5,000 ms. Pass `timeout: 0` to keep waiting or `onProgress` to receive each
+count.
+
+`terminate()` rejects an idle wait with `Client terminated` and clears its
+timer. An in-flight sync or query still finishes, and a count that already
+meets `minCount` still resolves.
 
 ## Common Pitfalls
 

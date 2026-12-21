@@ -49,21 +49,30 @@ Everything is published from this monorepo, in lockstep with the upstream Rust [
 ### Vanilla JavaScript
 
 ```ts
-import { MidenClient } from "@miden-sdk/miden-sdk";
+import {
+  AccountInterface,
+  MidenClient,
+  NetworkId,
+} from "@miden-sdk/miden-sdk";
 
 const client = await MidenClient.create({
-  endpoint: "https://rpc.testnet.miden.xyz",
+  rpcUrl: "testnet", // or "mainnet", "devnet", "localhost", or a node URL
+  // Or use `MidenClient.createTestnet()` for testnet prover, note-transport,
+  // and auto-sync defaults.
   // Optional: the faucet the chain mints its fee asset from, bech32 or hex.
   // The client receives the chain's protocol configuration, which names the
   // fee asset, from the node when it syncs (`client.protocolConfig()` reads
   // it); this only sets what `client.feeFaucetId()` reports before that sync.
-  feeFaucetId: FEE_FAUCET,
+  // feeFaucetId: "mtst1q...faucet",
 });
 
 const account = await client.accounts.create({ storage: "public" });
-console.log("New account:", account.id().toBech32());
+console.log(
+  "New account:",
+  account.id().toBech32(NetworkId.testnet(), AccountInterface.BasicWallet),
+);
 
-await client.syncState();
+await client.sync();
 ```
 
 ### React
@@ -71,9 +80,16 @@ await client.syncState();
 ```tsx
 import { MidenProvider, useAccount, useSend } from "@miden-sdk/react";
 
+// Keep config identity stable so MidenProvider does not recreate the client.
+// MidenProvider does not resolve noteTransportUrl shorthands, so pass a full URL.
+const MIDEN_CONFIG = {
+  rpcUrl: "testnet",
+  noteTransportUrl: "https://transport.miden.io",
+};
+
 function App() {
   return (
-    <MidenProvider config={{ endpoint: "https://rpc.testnet.miden.xyz" }}>
+    <MidenProvider config={MIDEN_CONFIG}>
       <Wallet senderId="mtst1q...sender" />
     </MidenProvider>
   );
@@ -84,19 +100,23 @@ function Wallet({ senderId }: { senderId: string }) {
   const { send, isLoading: sending, stage, error } = useSend();
 
   const handleSend = async () => {
-    const result = await send({
-      from: senderId,
-      to: "mtst1q...recipient",
-      assetId: "mtst1q...faucet",
-      amount: 100n,
-    });
-    console.log("Tx:", result.transactionId);
+    try {
+      const result = await send({
+        from: senderId,
+        to: "mtst1q...recipient",
+        assetId: "mtst1q...faucet",
+        amount: 100n,
+      });
+      console.log("Tx:", result.txId);
+    } catch (err) {
+      console.error("Send failed:", err);
+    }
   };
 
   if (isLoading || !account) return <p>Loading…</p>;
   return (
     <button onClick={handleSend} disabled={sending}>
-      {sending ? stage : `Send from ${account.id().toBech32()}`}
+      {sending ? stage : `Send from ${account.bech32id()}`}
       {error && <span> — {error.message}</span>}
     </button>
   );

@@ -171,10 +171,16 @@ export const WalletModal: FC<WalletModalProps> = ({
     [container]
   );
 
+  const connectRef = useRef(connect);
+  useLayoutEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
   useLayoutEffect(() => {
     // A Loadable Bread is handed off by its Open in Bread button, from the tap.
     if (wallet && !opensInBread(wallet)) {
-      connect(
+      const connectWallet = connectRef.current;
+      connectWallet(
         privateDataPermission || PrivateDataPermission.UponRequest,
         network || WalletAdapterNetwork.Testnet,
         allowedPrivateData ?? AllowedPrivateData.None
@@ -182,7 +188,7 @@ export const WalletModal: FC<WalletModalProps> = ({
         console.log({ e });
       });
     }
-  }, [wallet, privateDataPermission, network, allowedPrivateData, connect]);
+  }, [wallet, privateDataPermission, network, allowedPrivateData]);
 
   return (
     portal &&

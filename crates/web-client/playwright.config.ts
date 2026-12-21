@@ -108,6 +108,7 @@ const ciShardProjects = process.env.CI
           "test/remote_keystore.test.ts",
           "test/import_export.test.ts",
           "test/import.test.ts",
+          "test/import_external_keystore.browser.test.ts",
           "test/store_isolation.test.ts",
         ],
         testIgnore: browserTestIgnore,

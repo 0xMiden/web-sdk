@@ -1430,3 +1430,53 @@ test.describe("Account.applyPatch tests", () => {
     expect(result.message).toMatch(/not strictly greater than/);
   });
 });
+
+test.describe("AccountCode.hasProcedure", () => {
+  test("leaves the MAST root usable", async ({ run }) => {
+    const result = await run(async ({ client, sdk }) => {
+      const codeBuilder = await client.createCodeBuilder();
+      const library = codeBuilder.buildLibrary(
+        "custom::probe",
+        `
+        @account_procedure
+        pub proc probe_value
+            push.1 drop
+        end
+      `
+      );
+      const component = sdk.AccountComponent.fromLibrary(
+        library,
+        []
+      ).withSupportsAllTypes();
+      const root = sdk.Word.fromHex(component.getProcedureHash("probe_value"));
+
+      const build = (fill) =>
+        new sdk.AccountBuilder(new Uint8Array(32).fill(fill))
+          .withNoAuthComponent()
+          .withComponent(component)
+          .withBasicWalletComponent()
+          .storageMode(sdk.AccountStorageMode.public())
+          .build().account;
+      const first = build(0x41);
+      const second = build(0x42);
+      const plain = new sdk.AccountBuilder(new Uint8Array(32).fill(0x43))
+        .withNoAuthComponent()
+        .withBasicWalletComponent()
+        .storageMode(sdk.AccountStorageMode.public())
+        .build().account;
+
+      // One root checked against several accounts, as a caller does when it
+      // looks for the accounts that export a procedure.
+      return {
+        first: first.code().hasProcedure(root),
+        second: second.code().hasProcedure(root),
+        plain: plain.code().hasProcedure(root),
+        root: root.toHex(),
+      };
+    });
+    expect(result.first).toBe(true);
+    expect(result.second).toBe(true);
+    expect(result.plain).toBe(false);
+    expect(result.root).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+});
