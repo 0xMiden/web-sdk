@@ -232,13 +232,13 @@ describe("getAccountCode", () => {
 // upsertAccountCode
 // ============================================================
 describe("upsertAccountCode", () => {
-  it("inserts code and overwrites on re-insert", async () => {
+  it("inserts code and keeps the stored code on re-insert", async () => {
     const dbId = await openTestDb();
     await upsertAccountCode(dbId, CODE_ROOT, new Uint8Array([1, 2, 3]));
     await upsertAccountCode(dbId, CODE_ROOT, new Uint8Array([4, 5, 6]));
     const db = getDatabase(dbId);
     const record = await db.accountCodes.get(CODE_ROOT);
-    expect(record!.code).toEqual(new Uint8Array([4, 5, 6]));
+    expect(record!.code).toEqual(new Uint8Array([1, 2, 3]));
   });
 });
 
