@@ -86,9 +86,8 @@ test.describe("multisig proposal", () => {
   // moved past that window. Executing at the tip fetches the bound block's
   // header and MMR path from the node instead, which it keeps. Needs a running
   // node (CI's test node, or `TEST_MIDEN_RPC_URL`) and skips without one. The
-  // unfunded multisig relies on the fee-free chain CI starts
-  // (`MIDEN_VERIFICATION_BASE_FEE=0`); the fee-charging path is covered by
-  // rust-sdk's `multisig_proposal_reexecutes_after_bound_account_state_is_pruned`.
+  // chain charges fees and the multisig starts with an empty vault, so the
+  // proposal consumes a note that pays it the fee asset.
   test("a multisig proposal reproduces its summary on a node after the bound block leaves the history window", async ({
     run,
   }) => {
@@ -123,9 +122,47 @@ test.describe("multisig proposal", () => {
         await client.keystore.insert(multisigId, key);
       }
 
-      const request = (
-        await client.feeAwareTransactionRequestBuilder(multisigId)
-      ).build();
+      const sent = await helpers.sendFundingNotes([multisigId]);
+      let fundingNote = null;
+      if (sent && sent.targetNotes.length > 0) {
+        const noteId = sent.targetNotes[0].noteId;
+        const noteDeadline = Date.now() + 30_000;
+        while (!fundingNote) {
+          await client.syncState();
+          let record = await client.getInputNote(noteId);
+          if (!record) {
+            try {
+              const noteFile = await sent.funderClient.exportNoteFile(
+                noteId,
+                sdk.NoteExportFormat.Full
+              );
+              await client.importNoteFile(
+                sdk.NoteFile.deserialize(noteFile.serialize())
+              );
+              record = await client.getInputNote(noteId);
+            } catch {
+              // The funder may not have the note's proof yet; sync again.
+            }
+          }
+          if (record) {
+            fundingNote = record.toNote();
+            break;
+          }
+          if (Date.now() >= noteDeadline) {
+            throw new Error(`funding note ${noteId} did not reach the client`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+
+      const builder =
+        await client.feeAwareTransactionRequestBuilder(multisigId);
+      if (fundingNote) {
+        builder.withInputNotes(
+          new sdk.NoteAndArgsArray([new sdk.NoteAndArgs(fundingNote, null)])
+        );
+      }
+      const request = builder.build();
       const boundBlock = await client.getSyncHeight();
       const original = await client.executeForSummary(multisigId, request);
 
