@@ -46,8 +46,8 @@ browser entries the passed `Word`s are consumed. `client.chain` wraps both; see
 
 `syncNullifiers(prefixes, blockFrom, blockTo)` returns every matching
 `NullifierUpdate` in the inclusive block range. Each update exposes
-`nullifier(): Word` and `blockNum(): number`. The SDK handles request chunking
-and pagination; the caller keeps its own sync cursor.
+`nullifier(): Word` and `blockNum(): number`. The SDK handles request chunking;
+the caller keeps its own sync cursor.
 
 Prefixes are copied before asynchronous work and duplicate values are scanned
 once, without modifying the caller's array. On Node.js, use an
@@ -90,9 +90,8 @@ at `blockTo + 1`.
 These records come from the node and are distinct from the `TransactionRecord`
 objects a stateful client tracks locally. No local store is opened or updated.
 
-The SDK scans duplicate account IDs once and handles account-list chunking and
-all pagination, including pages with no matching transactions. `blockFrom` must
-be at most `blockTo`, and `blockTo`
+The SDK scans duplicate account IDs once and handles account-list chunking.
+`blockFrom` must be at most `blockTo`, and `blockTo`
 must not exceed the node's chain tip. An empty account list returns `[]` without
 contacting the node; a reversed range rejects.
 

@@ -71,8 +71,8 @@ own account and note state. It opens no local store. On a lazy entry, await
 `MidenClient.ready()` before constructing WASM objects.
 
 `rpc.syncNullifiers(prefixes: Uint16Array, blockFrom, blockTo)` returns
-`NullifierUpdate[]` for the inclusive range, handling request chunking and
-pagination internally. Each update exposes `nullifier(): Word` and
+`NullifierUpdate[]` for the inclusive range, handling request chunking
+internally. Each update exposes `nullifier(): Word` and
 `blockNum(): number`. Compute a prefix as
 `Number(nullifier.toU64s()[3] >> 48n)`; filter returned matches by the full
 nullifier because unrelated notes can share a prefix. An empty prefix array
@@ -88,7 +88,7 @@ the caller's array is unchanged. Node.js requires an `ArrayBuffer`-backed
 `RpcTransactionRecord[]` for an inclusive range. Each record exposes
 `id(): TransactionId`, `accountId(): AccountId` and `blockNum(): number`.
 This is a node result, distinct from a locally tracked `TransactionRecord`.
-The SDK collects every page for every account chunk and verifies that returned
+The SDK collects every account chunk and verifies that returned
 accounts were requested. Duplicate account IDs are scanned once. An empty account
 list returns `[]` without RPC calls; a reversed range rejects. Keep `blockTo` at
 or below the node's chain tip. In the browser, create a fresh `AccountId` wrapper
