@@ -197,10 +197,6 @@ test.describe("basic fungible faucet", () => {
         .storageMode(sdk.AccountStorageMode.public())
         .build();
 
-      // Read the storage first: fromAccount takes the wasm Account by value,
-      // so the handle is consumed even when the call throws.
-      const accountStorage = account.storage();
-
       let fromAccountError;
       try {
         sdk.BasicFungibleFaucetComponent.fromAccount(account);
@@ -208,6 +204,7 @@ test.describe("basic fungible faucet", () => {
         fromAccountError = e.message;
       }
 
+      const accountStorage = account.storage();
       const meta =
         sdk.BasicFungibleFaucetComponent.fromAccountStorage(accountStorage);
 
