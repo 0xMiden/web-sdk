@@ -171,11 +171,11 @@ salt and need nothing extra. A wallet handed a finished request, such as a
 dApp's, cannot rebuild it, so it adds the same auth args with
 `await client.withFeeAwareAuth(request, multisig)`.
 
-Two caveats. `withAuthArgs` and `withFeeConversionSalt` occupy the same slot and
-each setter clears the other, so a request cannot carry both. Never call either
-on a builder from `feeAwareTransactionRequestBuilder` for a multisig: that
-builder already carries the three-word auth args, and either setter discards
-them, so the transaction aborts in the auth procedure. Pass `feeConversionSalt`
+Two caveats. `withAuthArgs` and `withFeeConversionSalt` are mutually exclusive:
+`build()` throws when a builder sets both. Never call either on a builder from
+`feeAwareTransactionRequestBuilder` for a multisig: that builder already
+carries the three-word auth args, so `withFeeConversionSalt` makes `build()`
+throw and `withAuthArgs` replaces them. Pass `feeConversionSalt`
 to `feeAwareTransactionRequestBuilder` instead. And because the salt and the
 bound block are chosen per build, build the request once and ship its bytes, as
 the proposer above does. Co-signers re-derive from those bytes; one that
