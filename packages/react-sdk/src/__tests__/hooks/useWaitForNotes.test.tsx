@@ -83,12 +83,15 @@ describe("useWaitForNotes", () => {
         if (id.freed) throw new Error("null pointer passed to rust");
         return hex;
       }),
-      free: vi.fn(),
+      free: vi.fn(() => {
+        id.freed = true;
+      }),
     };
     return id;
   };
   const freeingGetConsumableNotes = (results: unknown[][]) =>
     vi.fn(async (accountId: { freed?: boolean; toString(): string }) => {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
       accountId.toString();
       accountId.freed = true;
       return results.shift() ?? [];
@@ -108,15 +111,21 @@ describe("useWaitForNotes", () => {
     });
 
     const { result } = renderHook(() => useWaitForNotes());
+    const accountId = createFreeableAccountId("0xaccount");
 
     const notes = await result.current.waitForConsumableNotes({
-      accountId: createFreeableAccountId("0xaccount") as never,
+      accountId: accountId as never,
       timeoutMs: 1000,
       intervalMs: 1,
     });
 
     expect(notes).toEqual([payment]);
     expect(getConsumableNotes).toHaveBeenCalledTimes(2);
+    expect(getConsumableNotes.mock.calls[0]?.[0]).not.toBe(
+      getConsumableNotes.mock.calls[1]?.[0]
+    );
+    expect(accountId.freed).toBe(false);
+    expect(accountId.free).not.toHaveBeenCalled();
   });
 
   it("leaves the caller's AccountId usable", async () => {
