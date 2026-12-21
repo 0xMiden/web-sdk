@@ -161,10 +161,12 @@ impl AccountId {
     }
 
     /// Will turn the Account ID into its bech32 string representation.
+    ///
+    /// The network ID is borrowed, so one `NetworkId` can encode any number of IDs.
     #[js_export(js_name = "toBech32")]
     pub fn to_bech32(
         &self,
-        network_id: NetworkId,
+        network_id: &NetworkId,
         account_interface: AccountInterface,
     ) -> Result<String, JsErr> {
         let network_id: NativeNetworkId = network_id.into();
@@ -228,6 +230,12 @@ impl From<AccountId> for NativeAccountId {
 impl From<&AccountId> for NativeAccountId {
     fn from(account_id: &AccountId) -> Self {
         account_id.0
+    }
+}
+
+impl From<&NetworkId> for NativeNetworkId {
+    fn from(value: &NetworkId) -> Self {
+        value.clone().into()
     }
 }
 

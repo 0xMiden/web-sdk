@@ -191,8 +191,8 @@ vi.mock("@miden-sdk/miden-sdk", () => {
       fromHex: vi.fn((hex: string) => createMockAccountId(hex)),
       fromBech32: vi.fn((bech32: string) => createMockAccountId(bech32)),
     },
-    // `_live` lets a by-value consumer (the shared `sendPrivateOutputNote`
-    // mock) mark an address moved, so reusing one fails as it does in WASM.
+    // `_live` lets mocks reject an already-freed `Address` handle, matching
+    // `sendPrivateNote` and `sendPrivateOutputNote`.
     Address: {
       fromBech32: vi.fn((bech32: string) => ({
         _live: true,

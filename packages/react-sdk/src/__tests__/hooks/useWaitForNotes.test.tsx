@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import { AccountId } from "@miden-sdk/miden-sdk";
 import { useWaitForNotes } from "../../hooks/useWaitForNotes";
 import { useMiden } from "../../context/MidenProvider";
 import { useMidenStore } from "../../store/MidenStore";
@@ -71,6 +72,164 @@ describe("useWaitForNotes", () => {
       .mock.calls;
     expect(calls.length).toBeGreaterThan(1);
     expect(calls[0]?.[0]).not.toBe(calls[1]?.[0]);
+  });
+
+  // The browser binding of getConsumableNotes takes its AccountId by value and
+  // frees it; any later read of that handle throws.
+  const createFreeableAccountId = (hex: string) => {
+    const id = {
+      freed: false,
+      toString: vi.fn(() => {
+        if (id.freed) throw new Error("null pointer passed to rust");
+        return hex;
+      }),
+      free: vi.fn(() => {
+        id.freed = true;
+      }),
+    };
+    return id;
+  };
+  const freeingGetConsumableNotes = (results: unknown[][]) =>
+    vi.fn(async (accountId: { freed?: boolean; toString(): string }) => {
+      if (accountId.freed) throw new Error("null pointer passed to rust");
+      accountId.toString();
+      accountId.freed = true;
+      return results.shift() ?? [];
+    });
+
+  it("keeps polling for an AccountId the caller passes in", async () => {
+    const payment = createMockConsumableNoteRecord("0xpayment", "0xaccount");
+    const getConsumableNotes = freeingGetConsumableNotes([[], [payment]]);
+    const mockClient = createMockWebClient({
+      syncState: vi.fn().mockResolvedValue({}),
+      getConsumableNotes,
+    });
+
+    mockUseMiden.mockReturnValue({
+      client: mockClient,
+      isReady: true,
+    });
+
+    const { result } = renderHook(() => useWaitForNotes());
+    const accountId = createFreeableAccountId("0xaccount");
+
+    const notes = await result.current.waitForConsumableNotes({
+      accountId: accountId as never,
+      timeoutMs: 1000,
+      intervalMs: 1,
+    });
+
+    expect(notes).toEqual([payment]);
+    expect(getConsumableNotes).toHaveBeenCalledTimes(2);
+    expect(getConsumableNotes.mock.calls[0]?.[0]).not.toBe(
+      getConsumableNotes.mock.calls[1]?.[0]
+    );
+    expect(accountId.freed).toBe(false);
+    expect(accountId.free).not.toHaveBeenCalled();
+  });
+
+  it("leaves the caller's AccountId usable", async () => {
+    const payment = createMockConsumableNoteRecord("0xpayment", "0xaccount");
+    const getConsumableNotes = freeingGetConsumableNotes([[payment]]);
+    const mockClient = createMockWebClient({
+      syncState: vi.fn().mockResolvedValue({}),
+      getConsumableNotes,
+    });
+
+    mockUseMiden.mockReturnValue({
+      client: mockClient,
+      isReady: true,
+    });
+
+    const { result } = renderHook(() => useWaitForNotes());
+    const accountId = createFreeableAccountId("0xaccount");
+
+    await result.current.waitForConsumableNotes({
+      accountId: accountId as never,
+      timeoutMs: 1000,
+      intervalMs: 1,
+    });
+
+    expect(getConsumableNotes.mock.calls[0]?.[0]).not.toBe(accountId);
+    expect(accountId.freed).toBe(false);
+    expect(accountId.free).not.toHaveBeenCalled();
+    expect(accountId.toString()).toBe("0xaccount");
+  });
+
+  it("frees temporary AccountId handles for string and Account inputs", async () => {
+    const payment = createMockConsumableNoteRecord("0xpayment", "0xaccount");
+    const getConsumableNotes = freeingGetConsumableNotes([
+      [payment],
+      [payment],
+    ]);
+    const mockClient = createMockWebClient({
+      syncState: vi.fn().mockResolvedValue({}),
+      getConsumableNotes,
+    });
+
+    mockUseMiden.mockReturnValue({
+      client: mockClient,
+      isReady: true,
+    });
+
+    const fromHexSpy = vi.mocked(AccountId.fromHex);
+    fromHexSpy.mockClear();
+    const { result } = renderHook(() => useWaitForNotes());
+
+    await result.current.waitForConsumableNotes({
+      accountId: "0xaccount",
+      timeoutMs: 1000,
+      intervalMs: 1,
+    });
+
+    const parsedFromString = fromHexSpy.mock.results[0]?.value as {
+      free: ReturnType<typeof vi.fn>;
+    };
+    const polledForString = getConsumableNotes.mock.calls[0]?.[0];
+    expect(parsedFromString).not.toBe(polledForString);
+    expect(parsedFromString.free).toHaveBeenCalledTimes(1);
+
+    const tempId = createFreeableAccountId("0xaccount");
+    const accountLike = { id: vi.fn(() => tempId) };
+
+    await result.current.waitForConsumableNotes({
+      accountId: accountLike as never,
+      timeoutMs: 1000,
+      intervalMs: 1,
+    });
+
+    expect(tempId.free).toHaveBeenCalledTimes(1);
+    expect(getConsumableNotes.mock.calls[1]?.[0]).not.toBe(tempId);
+  });
+
+  it("frees a temporary AccountId handle even when toString throws", async () => {
+    const mockClient = createMockWebClient({
+      syncState: vi.fn().mockResolvedValue({}),
+      getConsumableNotes: vi.fn().mockResolvedValue([]),
+    });
+
+    mockUseMiden.mockReturnValue({
+      client: mockClient,
+      isReady: true,
+    });
+
+    const tempId = {
+      toString: vi.fn(() => {
+        throw new Error("boom");
+      }),
+      free: vi.fn(),
+    };
+    const { result } = renderHook(() => useWaitForNotes());
+
+    await expect(
+      result.current.waitForConsumableNotes({
+        accountId: { id: vi.fn(() => tempId) } as never,
+        timeoutMs: 1000,
+        intervalMs: 1,
+      })
+    ).rejects.toThrow("boom");
+
+    expect(tempId.free).toHaveBeenCalledTimes(1);
   });
 
   it("gives up at the timeout, not a full interval later", async () => {

@@ -4,6 +4,22 @@
  */
 
 /**
+ * Frees a wasm handle unless it has already been consumed (`__wbg_ptr === 0`)
+ * or has no `free` method (as on Node.js napi objects or mocks).
+ *
+ * @param {unknown} handle - The handle to release.
+ */
+export function freeLive(handle) {
+  if (typeof handle?.free !== "function") return;
+  if ("__wbg_ptr" in handle && handle.__wbg_ptr === 0) return;
+  try {
+    handle.free();
+  } catch {
+    // Cleanup must never mask the call's own outcome.
+  }
+}
+
+/**
  * Resolves an AccountRef (string | Account | AccountId) to an AccountId.
  *
  * - Strings starting with `0x`/`0X` are parsed as hex via `AccountId.fromHex()`.
@@ -453,6 +469,44 @@ const NOTE_TRANSPORT_DEFAULT_RETRY_INTERVAL_MS = 250;
  */
 export function isQueryLimit(limit) {
   return Number.isInteger(limit) && limit >= 1 && limit <= 0xffffffff;
+}
+
+/**
+ * Sleeps one polling interval, cut short at a finite `timeout` measured from
+ * `start`, so a polling loop gives up at its deadline rather than up to one
+ * interval after it. `timeout: 0` (poll indefinitely) sleeps the full interval.
+ *
+ * @param {number} start - `Date.now()` when polling began.
+ * @param {number} timeout - The polling timeout in ms, or 0 for none.
+ * @param {number} interval - The polling interval in ms.
+ * @param {(cancel: (error: Error) => void) => () => void} [arm] - Notes polling
+ * registers cancellation with the client. Without it the timer runs to expiry.
+ * @returns {Promise<void>}
+ */
+export function waitBeforeNextPoll(start, timeout, interval, arm) {
+  const sleepMs =
+    timeout > 0
+      ? Math.max(0, Math.min(interval, timeout - (Date.now() - start)))
+      : interval;
+  if (!arm) return new Promise((resolve) => setTimeout(resolve, sleepMs));
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let unregister = () => {};
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unregister();
+      resolve();
+    }, sleepMs);
+    unregister = arm((error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unregister();
+      reject(error);
+    });
+  });
 }
 
 /**
