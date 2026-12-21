@@ -656,13 +656,9 @@ test.describe("fee conversion salt", () => {
   test("withAuthArgs and withFeeConversionSalt are mutually exclusive", async ({
     run,
   }) => {
-    // miden-client keeps these two in the same slot and has each setter clear
-    // the other, so the exclusion is enforced by construction and the last call
-    // simply wins. This used to be an error case in this binding — a request
-    // could declare conversion info and then have its commitment replaced,
-    // leaving the preimage keyed by a word nothing looked up — and the guard
-    // that caught it was deleted because the shape can no longer be built.
-    // This test is what pins that claim.
+    // miden-client refuses to build a request that sets both, in either
+    // order: the client derives the default auth args from the salt, so a salt
+    // next to explicit auth args would have no effect.
     const result = await run(async ({ sdk }) => {
       const salt = () =>
         sdk.Word.newFromFelts([
@@ -673,42 +669,35 @@ test.describe("fee conversion salt", () => {
         ]);
       const authArgs = () =>
         new sdk.FeltArray([55n, 66n, 77n, 88n].map((v) => new sdk.Felt(v)));
-
-      const saltLast = new sdk.TransactionRequestBuilder()
-        .withAuthArgs(authArgs())
-        .withFeeConversionSalt(salt())
-        .build();
-
-      const authArgLast = new sdk.TransactionRequestBuilder()
-        .withFeeConversionSalt(salt())
-        .withAuthArgs(authArgs())
-        .build();
-
-      const saltOnly = new sdk.TransactionRequestBuilder()
-        .withFeeConversionSalt(salt())
-        .build();
-      const authArgsOnly = new sdk.TransactionRequestBuilder()
-        .withAuthArgs(authArgs())
-        .build();
-      const commitment = () => sdk.Eidos.hashElements(authArgs());
+      const errorOf = (build) => {
+        try {
+          build();
+          return null;
+        } catch (err) {
+          return String(err?.message ?? err);
+        }
+      };
 
       return {
-        saltLastIsSaltOnly: saltLast.equals(saltOnly),
-        saltLastHasPreimage: saltLast.adviceMap().get(commitment()) != null,
-        authArgLastIsAuthArgsOnly: authArgLast.equals(authArgsOnly),
-        authArgLastHasPreimage:
-          authArgLast.adviceMap().get(commitment()) != null,
+        saltLast: errorOf(() =>
+          new sdk.TransactionRequestBuilder()
+            .withAuthArgs(authArgs())
+            .withFeeConversionSalt(salt())
+            .build()
+        ),
+        authArgsLast: errorOf(() =>
+          new sdk.TransactionRequestBuilder()
+            .withFeeConversionSalt(salt())
+            .withAuthArgs(authArgs())
+            .build()
+        ),
       };
     });
 
-    // Salt called last: it wins and the auth args are cleared, with their
-    // preimage.
-    expect(result.saltLastIsSaltOnly).toBe(true);
-    expect(result.saltLastHasPreimage).toBe(false);
-
-    // Auth args called last: they win and the declaration is cleared.
-    expect(result.authArgLastIsAuthArgsOnly).toBe(true);
-    expect(result.authArgLastHasPreimage).toBe(true);
+    const message =
+      "cannot set both explicit auth args and a fee conversion salt";
+    expect(result.saltLast).toContain(message);
+    expect(result.authArgsLast).toContain(message);
   });
 
   test("withAuthArgs stores the preimage under its commitment", async ({

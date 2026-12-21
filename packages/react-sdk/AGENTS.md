@@ -566,10 +566,9 @@ procedure pays - not the recipient. For any account that is not a multisig the b
 back untouched, so it is a safe drop-in; a zero base fee is not a second
 condition, since 0.17 a multisig resolves its auth args whatever the chain
 charges. `withAuthArgs` and `withFeeConversionSalt` are mutually exclusive:
-miden-client has each setter clear the other, so whichever is called last wins
-rather than producing an error. Never call either on a builder this method
-returned for a multisig - it already carries the three-word auth args, and
-either setter discards them. Pass `feeConversionSalt` in the options instead, building a fresh `Word` per call - the parameter is moved across the WASM boundary, so a reused handle arrives as "no salt given" and one is drawn.
+`build()` throws when a builder sets both. Never call either on a builder this
+method returned for a multisig - it already carries the three-word auth args,
+so `withFeeConversionSalt` makes `build()` throw and `withAuthArgs` replaces them. Pass `feeConversionSalt` in the options instead, building a fresh `Word` per call - the parameter is moved across the WASM boundary, so a reused handle arrives as "no salt given" and one is drawn.
 
 A request you did not build, such as a finished one a dApp hands to a wallet,
 cannot go back through the builder. Add the multisig auth args to it with

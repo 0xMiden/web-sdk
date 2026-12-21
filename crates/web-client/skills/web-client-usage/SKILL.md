@@ -884,8 +884,8 @@ What happens if you skip it:
   adds its advice-map preimage, or on a finished request with
   `request.withAuthArgs(preimage)`.
 
-`withAuthArgs` and `withFeeConversionSalt` are mutually exclusive - each setter
-clears the other, so whichever is called last wins. Never call either on a builder from `feeAwareTransactionRequestBuilder` for a multisig: that builder already carries the three-word auth args, and either setter discards them, so the transaction aborts in the auth procedure. Pass `feeConversionSalt` to `feeAwareTransactionRequestBuilder` instead - and build a fresh `Word` for every call, because the parameter is moved across the WASM boundary and a spent handle arrives as "no salt given".
+`withAuthArgs` and `withFeeConversionSalt` are mutually exclusive - `build()`
+throws `cannot set both explicit auth args and a fee conversion salt` when a builder sets both. Never call either on a builder from `feeAwareTransactionRequestBuilder` for a multisig: that builder already carries the three-word auth args, so `withFeeConversionSalt` makes `build()` throw and `withAuthArgs` replaces them. Pass `feeConversionSalt` to `feeAwareTransactionRequestBuilder` instead - and build a fresh `Word` for every call, because the parameter is moved across the WASM boundary and a spent handle arrives as "no salt given".
 
 A request you did not build, such as a finished one a dApp hands to a wallet,
 cannot go back through the builder. Add the multisig auth args to it instead:

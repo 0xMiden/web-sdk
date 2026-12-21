@@ -754,8 +754,8 @@ export class MidenClient {
    * that is not a multisig the builder comes back untouched, so this is a safe
    * drop-in; a zero base fee is not a second condition, since 0.17 a multisig
    * resolves its auth args whatever the chain charges. `withAuthArgs` and
-   * `withFeeConversionSalt` are mutually exclusive: each clears the other, so
-   * whichever is called last wins.
+   * `withFeeConversionSalt` are mutually exclusive: `build()` throws when a
+   * builder sets both.
    *
    * Four options let a caller pin what the approvers sign over. All are
    * multisig-only and all are defaulted when omitted.
@@ -788,8 +788,9 @@ export class MidenClient {
    * "requested block N is after transaction reference block M" until it syncs.
    *
    * Do not call `withFeeConversionSalt` or `withAuthArgs` on the builder this
-   * returns for a multisig: the two setters clear each other, so either one
-   * discards the auth args this already set. Pass `feeConversionSalt` here.
+   * returns for a multisig: it already carries the auth args, so
+   * `withFeeConversionSalt` makes `build()` throw and `withAuthArgs` replaces
+   * them. Pass `feeConversionSalt` here.
    *
    * @param {AccountRef} account - The executing account.
    * @param {object} [options] - Multisig-only overrides.
