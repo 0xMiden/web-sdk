@@ -3,11 +3,11 @@ import { test, expect, type Route } from "@playwright/test";
 import {
   frame,
   limits,
-  nullifierPage,
+  nullifierUpdate,
   syncRequest,
   transactionAccounts,
   transactionIds,
-  transactionPage,
+  transactionRecord,
   transactionRequest,
   transactionAccount,
 } from "./rpc-client-fixture";
@@ -15,16 +15,18 @@ import {
 // Exercise the published WASM binding and its real gRPC-web transport without
 // creating a WebClient, opening a store, or requiring a running Miden node.
 // The fixture implements the GetLimits, SyncNullifiers and SyncTransactions wire contracts from
-// miden-node-proto's rpc.proto and primitives.proto.
+// miden-node-proto's rpc_v2.proto and primitives.proto.
 const rpcUrl = "http://localhost:8080";
-const rpcRoutes = `${rpcUrl}/miden.node.v1.NodeService/*`;
+const rpcRoutes = `${rpcUrl}/miden.node.v2.NodeService/*`;
 
-async function respond(route: Route, message: Buffer) {
+// Answers with one frame for each message: one for a unary call, and one for each item of
+// a server stream.
+async function respond(route: Route, messages: Buffer[]) {
   await route.fulfill({
     status: 200,
     contentType: "application/grpc-web+proto",
     body: Buffer.concat([
-      frame(message),
+      ...messages.map((message) => frame(message)),
       frame(Buffer.from("grpc-status: 0\r\n"), 0x80),
     ]),
   });
@@ -39,25 +41,22 @@ test("syncTransactions exposes typed records through the WASM gRPC-web binding",
 }) => {
   await page.route(rpcRoutes, async (route) => {
     if (route.request().url().endsWith("/GetLimits")) {
-      await respond(route, limits);
+      await respond(route, [limits]);
       return;
     }
     expect(route.request().url()).toMatch(/\/SyncTransactions$/);
     expect(transactionRequest(route.request().postDataBuffer()!)).toEqual({
-      blockFrom: 12,
-      blockTo: 12,
+      fromBlockExclusive: 11,
+      toBlockInclusive: 12,
       accountIds: [transactionAccount(transactionAccounts[0])],
     });
-    await respond(
-      route,
-      transactionPage(12, [
-        {
-          accountId: transactionAccounts[0],
-          finalState: 1,
-          blockNum: 12,
-        },
-      ])
-    );
+    await respond(route, [
+      transactionRecord({
+        accountId: transactionAccounts[0],
+        finalState: 1,
+        blockNum: 12,
+      }),
+    ]);
   });
 
   const result = await page.evaluate(async (accountId) => {
@@ -95,33 +94,24 @@ for (const { name, accountId, blockNum, message } of [
     name: "a block below the requested range",
     accountId: transactionAccounts[0],
     blockNum: 11,
-    message:
-      "node returned transaction at block 11 outside requested range 12..=12",
+    message: "at block 11 outside requested range",
   },
   {
     name: "a block above the requested range",
     accountId: transactionAccounts[0],
     blockNum: 13,
-    message:
-      "node returned transaction at block 13 outside requested range 12..=12",
+    message: "at block 13 outside requested range",
   },
 ]) {
   test(`syncTransactions rejects a node response for ${name}`, async ({
     page,
   }) => {
     await page.route(rpcRoutes, async (route) => {
-      await respond(
-        route,
+      await respond(route, [
         route.request().url().endsWith("/GetLimits")
           ? limits
-          : transactionPage(12, [
-              {
-                accountId,
-                finalState: 1,
-                blockNum,
-              },
-            ])
-      );
+          : transactionRecord({ accountId, finalState: 1, blockNum }),
+      ]);
     });
 
     const error = await page.evaluate(async (accountId) => {
@@ -139,13 +129,13 @@ for (const { name, accountId, blockNum, message } of [
   });
 }
 
-test("syncNullifiers scans each unique prefix across every block page", async ({
+test("syncNullifiers scans each unique prefix once and collects every stream item", async ({
   page,
 }) => {
   const syncRequests: ReturnType<typeof syncRequest>[] = [];
   await page.route(rpcRoutes, async (route) => {
     if (route.request().url().endsWith("/GetLimits")) {
-      await respond(route, limits);
+      await respond(route, [limits]);
       return;
     }
     expect(route.request().url()).toMatch(/\/SyncNullifiers$/);
@@ -154,12 +144,12 @@ test("syncNullifiers scans each unique prefix across every block page", async ({
     expect(request.prefixLength).toBe(16);
     expect(request.prefixes).toHaveLength(1);
     expect([1, 2]).toContain(request.prefixes[0]);
-    expect([10, 12]).toContain(request.blockFrom);
-    expect(request.blockTo).toBe(12);
-    await respond(
-      route,
-      nullifierPage(request.prefixes[0], request.blockFrom === 10 ? 11 : 12)
-    );
+    expect(request.fromBlockExclusive).toBe(9);
+    expect(request.toBlockInclusive).toBe(12);
+    await respond(route, [
+      nullifierUpdate(request.prefixes[0], 11),
+      nullifierUpdate(request.prefixes[0], 12),
+    ]);
   });
 
   const result = await page.evaluate(async () => {
@@ -187,7 +177,7 @@ test("syncNullifiers scans each unique prefix across every block page", async ({
       { blockNum: 12, word: ["12", "0", "0", "562949953421312"] },
     ])
   );
-  expect(syncRequests).toHaveLength(4);
+  expect(syncRequests).toHaveLength(2);
 });
 
 test("syncNullifiers handles empty prefixes and rejects an inverted range before RPC", async ({
@@ -222,12 +212,11 @@ test("syncNullifiers rejects a node response for an unrequested prefix", async (
   page,
 }) => {
   await page.route(rpcRoutes, async (route) => {
-    await respond(
-      route,
+    await respond(route, [
       route.request().url().endsWith("/GetLimits")
         ? limits
-        : nullifierPage(2, 12)
-    );
+        : nullifierUpdate(2, 12),
+    ]);
   });
 
   const error = await page.evaluate(async () => {

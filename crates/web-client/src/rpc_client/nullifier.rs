@@ -33,7 +33,7 @@ impl NullifierUpdate {
 impl RpcClient {
     /// Fetches consumed nullifiers matching 16-bit prefixes within an inclusive block range.
     ///
-    /// Uses the Rust RPC client's request chunking, pagination, response verification and
+    /// Uses the Rust RPC client's request chunking, response verification and
     /// deduplication. No local store or tracked accounts are required. The caller must supply
     /// a `block_to` at or below the node's chain tip and retain its own sync cursor.
     ///
@@ -47,7 +47,7 @@ impl RpcClient {
     /// @param prefixes - A `Uint16Array` of nullifier prefixes.
     /// @param `block_from` - First block to scan, inclusive.
     /// @param block_to - Last block to scan, inclusive; must be at least `block_from`.
-    /// @returns All matching nullifier updates across every chunk and page.
+    /// @returns All matching nullifier updates across every chunk.
     #[allow(clippy::doc_markdown)]
     #[js_export(js_name = "syncNullifiers")]
     pub async fn sync_nullifiers(

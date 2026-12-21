@@ -5,14 +5,23 @@ import { loadNodeSdk } from "./test-setup";
 import {
   frame,
   limits,
-  nullifierPage,
+  nullifierUpdate,
+  streamBody,
   syncRequest,
   transactionAccount,
   transactionAccounts,
   transactionIds,
-  transactionPage,
+  transactionRecord,
   transactionRequest,
+  type TransactionFixture,
 } from "./rpc-client-fixture";
+
+// The transactions that the node holds, in block order.
+const nodeTransactions: TransactionFixture[] = [
+  { accountId: transactionAccounts[0], finalState: 2, blockNum: 10 },
+  { accountId: transactionAccounts[0], finalState: 1, blockNum: 12 },
+  { accountId: transactionAccounts[1], finalState: 2, blockNum: 12 },
+];
 
 type RpcServer = {
   url: string;
@@ -38,41 +47,27 @@ const test = base.extend<{ rpcServer: RpcServer }>({
       stream.on("end", () => {
         const path = String(headers[":path"]);
         paths.push(path);
-        let response = limits;
+        let response = frame(limits);
         if (path.endsWith("/SyncNullifiers")) {
           const request = syncRequest(Buffer.concat(chunks));
           requests.push(request);
-          response = nullifierPage(request.prefixes[0], 12);
+          response = streamBody([nullifierUpdate(request.prefixes[0], 12)]);
         } else if (path.endsWith("/SyncTransactions")) {
           const request = transactionRequest(Buffer.concat(chunks));
           transactionRequests.push(request);
           expect(request.accountIds).toHaveLength(1);
-          const accountIndex = transactionAccounts.findIndex((account) =>
-            transactionAccount(account).equals(request.accountIds[0])
+          response = streamBody(
+            nodeTransactions
+              .filter(
+                (record) =>
+                  transactionAccount(record.accountId).equals(
+                    request.accountIds[0]
+                  ) &&
+                  record.blockNum > (request.fromBlockExclusive ?? -1) &&
+                  record.blockNum <= request.toBlockInclusive
+              )
+              .map(transactionRecord)
           );
-          expect(accountIndex).toBeGreaterThanOrEqual(0);
-          if (request.blockFrom === 12) {
-            response = transactionPage(12, [
-              {
-                accountId: transactionAccounts[accountIndex],
-                finalState: (accountIndex + 1) as 1 | 2,
-                blockNum: 12,
-              },
-            ]);
-          } else {
-            response = transactionPage(
-              11,
-              request.blockFrom === 10 && accountIndex === 0
-                ? [
-                    {
-                      accountId: transactionAccounts[0],
-                      finalState: 2,
-                      blockNum: 10,
-                    },
-                  ]
-                : []
-            );
-          }
         } else {
           expect(path).toMatch(/\/GetLimits$/);
         }
@@ -83,7 +78,7 @@ const test = base.extend<{ rpcServer: RpcServer }>({
         stream.on("wantTrailers", () =>
           stream.sendTrailers({ "grpc-status": "0" })
         );
-        stream.end(frame(response));
+        stream.end(response);
       });
     });
     await new Promise<void>((resolve, reject) => {
@@ -107,7 +102,7 @@ const test = base.extend<{ rpcServer: RpcServer }>({
   },
 });
 
-test("syncTransactions collects every account chunk and advances past empty pages", async ({
+test("syncTransactions collects every account chunk and returns an empty range as an empty array", async ({
   rpcServer,
 }) => {
   const sdk = loadNodeSdk();
@@ -135,29 +130,29 @@ test("syncTransactions collects every account chunk and advances past empty page
         blockNum: 10,
         isRpcRecord: true,
       },
-      ...transactionAccounts.map((accountId, index) => ({
-        id: transactionIds[index],
-        accountId,
+      {
+        id: transactionIds[0],
+        accountId: transactionAccounts[0],
         blockNum: 12,
         isRpcRecord: true,
-      })),
+      },
+      {
+        id: transactionIds[1],
+        accountId: transactionAccounts[1],
+        blockNum: 12,
+        isRpcRecord: true,
+      },
     ])
   );
-  expect(rpcServer.transactionRequests).toHaveLength(4);
+  // One request for each distinct account: the node accepts one account ID in a request.
+  expect(rpcServer.transactionRequests).toHaveLength(2);
   expect(rpcServer.transactionRequests).toEqual(
     expect.arrayContaining(
-      transactionAccounts.flatMap((accountId) => [
-        {
-          blockFrom: 10,
-          blockTo: 12,
-          accountIds: [transactionAccount(accountId)],
-        },
-        {
-          blockFrom: 12,
-          blockTo: 12,
-          accountIds: [transactionAccount(accountId)],
-        },
-      ])
+      transactionAccounts.map((accountId) => ({
+        fromBlockExclusive: 9,
+        toBlockInclusive: 12,
+        accountIds: [transactionAccount(accountId)],
+      }))
     )
   );
   expect(
