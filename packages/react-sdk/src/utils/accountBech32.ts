@@ -6,7 +6,7 @@ import {
   NetworkId,
 } from "@miden-sdk/miden-sdk";
 import { useMidenStore } from "../store/MidenStore";
-import { parseAccountId } from "./accountParsing";
+import { freeLive, parseAccountId } from "./accountParsing";
 import { resolveNetworkName } from "./network";
 
 type AccountPrototype = {
@@ -32,22 +32,33 @@ const toBech32FromAccountId = (id: AccountId): string => {
   }
 
   try {
-    const address = Address.fromAccountId(id, "BasicWallet");
-    return address.toBech32(networkId);
-  } catch {
-    // Fall through to AccountId conversion or string fallback.
-  }
-
-  try {
-    const maybeBech32 = id.toBech32?.(networkId, AccountInterface.BasicWallet);
-    if (typeof maybeBech32 === "string") {
-      return maybeBech32;
+    try {
+      const address = Address.fromAccountId(id, "BasicWallet");
+      try {
+        return address.toBech32(networkId);
+      } finally {
+        freeLive(address);
+      }
+    } catch {
+      // Fall through to AccountId conversion or string fallback.
     }
-  } catch {
-    // Fall through to string fallback.
-  }
 
-  return id.toString();
+    try {
+      const maybeBech32 = id.toBech32?.(
+        networkId,
+        AccountInterface.BasicWallet
+      );
+      if (typeof maybeBech32 === "string") {
+        return maybeBech32;
+      }
+    } catch {
+      // Fall through to string fallback.
+    }
+
+    return id.toString();
+  } finally {
+    freeLive(networkId);
+  }
 };
 
 const defineBech32 = (target: AccountPrototype | Account): boolean => {

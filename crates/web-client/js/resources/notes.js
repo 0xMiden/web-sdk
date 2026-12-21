@@ -1,4 +1,5 @@
 import {
+  freeLive,
   isConsumableNow,
   isStandardPaymentNote,
   resolveAccountRef,
@@ -217,7 +218,11 @@ export class NotesResource {
     const wasm = await this.#getWasm();
     const noteHex = resolveNoteIdHex(opts.noteId);
     const address = resolveAddress(opts.to, wasm);
-    await this.#inner.sendPrivateOutputNote(noteHex, address);
+    try {
+      await this.#inner.sendPrivateOutputNote(noteHex, address);
+    } finally {
+      freeLive(address);
+    }
   }
 }
 

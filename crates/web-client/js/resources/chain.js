@@ -1,13 +1,4 @@
-// Frees a wasm handle unless the call it was passed to already consumed it.
-function freeLive(handle) {
-  if (typeof handle?.free !== "function") return;
-  if ("__wbg_ptr" in handle && handle.__wbg_ptr === 0) return;
-  try {
-    handle.free();
-  } catch {
-    // Cleanup must never mask the read's own outcome.
-  }
-}
+import { freeLive } from "../utils.js";
 
 const MAX_PREFIX = 0xffff;
 const MAX_BLOCK = 0xffffffff;

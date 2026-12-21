@@ -6,6 +6,8 @@ import { useMultiSend } from "../../hooks/useMultiSend";
 import { useMiden } from "../../context/MidenProvider";
 import { useMidenStore } from "../../store/MidenStore";
 import * as transactionCommit from "../../utils/transactionCommit";
+import { deliverPrivateNotes } from "../../utils/privateNoteDelivery";
+import { freeLive } from "../../utils/accountParsing";
 import { Address, AccountId, Note, NoteType } from "@miden-sdk/miden-sdk";
 import {
   createMockAccount,
@@ -593,5 +595,97 @@ describe("sendPrivateOutputNote borrowing and cleanup", () => {
     await expect(
       mockClient.sendPrivateOutputNote("0xn1", { _live: false })
     ).rejects.toThrow("null pointer passed to rust");
+  });
+
+  it("frees the temporary Address after both resolved and rejected deliverPrivateNotes calls", async () => {
+    const okFree = vi.fn();
+    const errFree = vi.fn();
+    const movedFree = vi.fn();
+    const fromAccountIdSpy = vi
+      .spyOn(Address, "fromAccountId")
+      .mockReturnValueOnce({
+        _live: true,
+        accountId: vi.fn(),
+        toString: vi.fn(() => "0xr1"),
+        free: okFree,
+      } as never)
+      .mockReturnValueOnce({
+        _live: true,
+        accountId: vi.fn(),
+        toString: vi.fn(() => "0xr2"),
+        free: errFree,
+      } as never)
+      .mockReturnValueOnce({
+        __wbg_ptr: 0,
+        _live: true,
+        accountId: vi.fn(),
+        toString: vi.fn(() => "0xr3"),
+        free: movedFree,
+      } as never)
+      .mockReturnValueOnce({
+        _live: true,
+        accountId: vi.fn(),
+        toString: vi.fn(() => "0xr4"),
+        free: vi.fn(() => {
+          throw new Error("cleanup boom");
+        }),
+      } as never)
+      .mockReturnValueOnce({
+        _live: true,
+        accountId: vi.fn(),
+        toString: vi.fn(() => "0xr5"),
+        free: vi.fn(() => {
+          throw new Error("cleanup boom");
+        }),
+      } as never);
+
+    try {
+      const sendPrivateOutputNote = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(relayDown())
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(relayDown());
+      const report = await deliverPrivateNotes(
+        { sendPrivateOutputNote },
+        (fn) => fn(),
+        [
+          { noteId: "0xn1", to: "0xr1" },
+          { noteId: "0xn2", to: "0xr2" },
+          { noteId: "0xn3", to: "0xr3" },
+          { noteId: "0xn4", to: "0xr4" },
+          { noteId: "0xn5", to: "0xr5" },
+        ]
+      );
+      expect(okFree).toHaveBeenCalledTimes(1);
+      expect(errFree).toHaveBeenCalledTimes(1);
+      expect(movedFree).not.toHaveBeenCalled();
+      expect(report.delivered).toEqual([
+        { noteId: "0xn1", to: "0xr1" },
+        { noteId: "0xn3", to: "0xr3" },
+        { noteId: "0xn4", to: "0xr4" },
+      ]);
+      expect(report.undelivered).toEqual([
+        { noteId: "0xn2", to: "0xr2" },
+        { noteId: "0xn5", to: "0xr5" },
+      ]);
+      expect(report.firstError).toBeInstanceOf(Error);
+      expect((report.firstError as Error).message).toBe(
+        "transport unavailable"
+      );
+    } finally {
+      fromAccountIdSpy.mockRestore();
+    }
+  });
+
+  it("ignores non-objects and handles without free in freeLive", () => {
+    expect(() => freeLive(null)).not.toThrow();
+    expect(() => freeLive(undefined)).not.toThrow();
+    expect(() => freeLive("not-an-object")).not.toThrow();
+    expect(() => freeLive({})).not.toThrow();
+    const deadFree = vi.fn();
+    expect(() => freeLive({ __wbg_ptr: 0, free: deadFree })).not.toThrow();
+    expect(deadFree).not.toHaveBeenCalled();
   });
 });

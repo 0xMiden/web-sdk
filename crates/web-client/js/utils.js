@@ -4,6 +4,22 @@
  */
 
 /**
+ * Frees a wasm handle unless it has already been consumed (`__wbg_ptr === 0`)
+ * or has no `free` method (as on Node.js napi objects or mocks).
+ *
+ * @param {unknown} handle - The handle to release.
+ */
+export function freeLive(handle) {
+  if (typeof handle?.free !== "function") return;
+  if ("__wbg_ptr" in handle && handle.__wbg_ptr === 0) return;
+  try {
+    handle.free();
+  } catch {
+    // Cleanup must never mask the call's own outcome.
+  }
+}
+
+/**
  * Resolves an AccountRef (string | Account | AccountId) to an AccountId.
  *
  * - Strings starting with `0x`/`0X` are parsed as hex via `AccountId.fromHex()`.
