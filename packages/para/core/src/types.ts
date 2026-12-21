@@ -26,8 +26,9 @@ export interface MidenClientOpts {
   proverUrl?: ClientOptions["proverUrl"];
   /**
    * Optional store name. When omitted, browser clients open
-   * `MidenClientDB_{network_id}` derived from `endpoint`, and Node.js clients
-   * use a temporary directory (or `<dataDir>/default` when `dataDir` is set).
+   * `MidenClientDB_{network_id}` derived from `endpoint` (or `"testnet"` when
+   * `endpoint` is omitted). `createParaMidenClient` uses an external keystore,
+   * which Node.js rejects.
    */
   storeName?: string;
   /**

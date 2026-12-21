@@ -532,6 +532,8 @@ for (const [label, relPath, extract] of [
     assert.match(section, /storeName/);
     assert.match(section, /autoSync/);
     assert.match(section, /MidenClientDB_/);
+    assert.match(section, /external\s+keystore/i);
+    assert.doesNotMatch(section, /dataDir/);
     assert.match(section, /accounts\.import/);
     assert.match(section, /pre-sync/i);
   });

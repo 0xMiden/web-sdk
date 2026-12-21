@@ -111,8 +111,10 @@ value sets the limit. Invalid values throw `TypeError` from `MidenClient.create`
 `proverUrl` accepts `"local"`, `"mainnet"`, `"devnet"`, `"testnet"`, or a raw
 remote prover URL; omitting it proves locally when `endpoint` is provided or uses
 the `"testnet"` remote prover when `endpoint` is omitted. `storeName` selects
-the store; omitting it opens `MidenClientDB_{network_id}` in the browser or a
-temporary directory (or `<dataDir>/default`) on Node.js. `autoSync` defaults to
+the store; omitting it opens `MidenClientDB_{network_id}` derived from
+`endpoint` (or `"testnet"` when `endpoint` is omitted) in the browser
+(`createParaMidenClient` uses an external keystore, which Node.js rejects).
+`autoSync` defaults to
 `true`: when `true` or omitted, `MidenClient.create`'s duplicate initial sync
 is skipped and account setup syncs before import and after insert; when `false`,
 both `client.sync()` calls in account setup are skipped (public mode still runs
