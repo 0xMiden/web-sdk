@@ -570,3 +570,28 @@ describe("useMultiSend with private recipients", () => {
     expect(result.current.result).toBeNull();
   });
 });
+
+describe("sendPrivateOutputNote borrowing and cleanup", () => {
+  it("allows reusing the same live Address across repeated mock calls", async () => {
+    const mockClient = createMockWebClient();
+    const address = Address.fromAccountId(
+      createMockAccountId("0xrecipient"),
+      "BasicWallet"
+    ) as unknown as { _live: boolean };
+
+    await expect(
+      mockClient.sendPrivateOutputNote("0xn1", address)
+    ).resolves.toBeUndefined();
+    await expect(
+      mockClient.sendPrivateOutputNote("0xn2", address)
+    ).resolves.toBeUndefined();
+    expect(address._live).toBe(true);
+  });
+
+  it("still rejects an already-freed Address handle", async () => {
+    const mockClient = createMockWebClient();
+    await expect(
+      mockClient.sendPrivateOutputNote("0xn1", { _live: false })
+    ).rejects.toThrow("null pointer passed to rust");
+  });
+});
