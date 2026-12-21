@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { getDatabase, PSWAP_STATE_ACTIVE, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 /** Returns the record of the lineage of `orderId`, or null if the store does not track it. */
@@ -33,7 +34,8 @@ export async function getPswapLineages(dbId, filter) {
         }
         else if (filter === "active") {
             lineages = await table
-                .filter((l) => l.state === PSWAP_STATE_ACTIVE)
+                .where("[state+currentTipNoteId]")
+                .between([PSWAP_STATE_ACTIVE, Dexie.minKey], [PSWAP_STATE_ACTIVE, Dexie.maxKey])
                 .toArray();
         }
         else {

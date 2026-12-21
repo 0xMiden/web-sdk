@@ -401,8 +401,8 @@ describe("MidenDatabase migrations", () => {
     expect(seen.accountAuth).toEqual([AUTH_SENTINEL]);
   });
 
-  // v13/v14: `settings` splits into `userSettings` and `clientConfig`, as SQLite migration 5
-  // does, and is then dropped.
+  // v13/v14: `settings` splits into `userSettings` and `clientConfig`, as the SQLite store
+  // splits it, and is then dropped.
   it("v13/v14 migration splits settings and keeps only the rows it needs", async () => {
     const name = uniqueDbName();
 
