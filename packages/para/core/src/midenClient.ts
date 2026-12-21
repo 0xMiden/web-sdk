@@ -217,7 +217,7 @@ export async function createParaMidenClient(
       : {}),
     // createAccount owns startup syncing so default creation does not sync back-to-back.
     autoSync: false,
-    ...(opts.proverUrl !== undefined ? { proverUrl: opts.proverUrl } : {}),
+    ...(opts.proverUrl ? { proverUrl: opts.proverUrl } : {}),
     ...(opts.storeName !== undefined ? { storeName: opts.storeName } : {}),
   });
 

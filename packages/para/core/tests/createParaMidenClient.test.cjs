@@ -314,6 +314,14 @@ for (const endpoint of [undefined, ""]) {
   });
 }
 
+test("createParaMidenClient omits empty proverUrl so createTestnet default is preserved", async () => {
+  const options = await createOptionsFor({
+    endpoint: undefined,
+    proverUrl: "",
+  });
+  assert.strictEqual(Object.hasOwn(options, "proverUrl"), false);
+});
+
 test("createParaMidenClient forwards explicit proverUrl, storeName, and callbackTimeoutMs", async () => {
   const options = await createOptionsFor({
     endpoint: "https://rpc.testnet.miden.io",
