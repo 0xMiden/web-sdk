@@ -20,7 +20,6 @@ impl WebClient {
             .get_transactions((&transaction_filter).into())
             .await
             .map_err(|err| js_error_with_context(err, "failed to get transactions"))?;
-        let transaction_records = transaction_filter.select(transaction_records);
 
         Ok(transaction_records.into_iter().map(Into::into).collect())
     }
