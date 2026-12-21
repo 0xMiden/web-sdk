@@ -577,7 +577,7 @@ describe("sendPrivateOutputNote borrowing and cleanup", () => {
   it("allows reusing the same live Address across repeated mock calls", async () => {
     const mockClient = createMockWebClient();
     const address = Address.fromAccountId(
-      createMockAccountId("0xrecipient"),
+      createMockAccountId("0xrecipient") as unknown as AccountId,
       "BasicWallet"
     ) as unknown as { _live: boolean };
 
@@ -616,6 +616,7 @@ describe("sendPrivateOutputNote borrowing and cleanup", () => {
         free: errFree,
       } as never)
       .mockReturnValueOnce({
+        // eslint-disable-next-line camelcase
         __wbg_ptr: 0,
         _live: true,
         accountId: vi.fn(),
@@ -685,7 +686,13 @@ describe("sendPrivateOutputNote borrowing and cleanup", () => {
     expect(() => freeLive("not-an-object")).not.toThrow();
     expect(() => freeLive({})).not.toThrow();
     const deadFree = vi.fn();
-    expect(() => freeLive({ __wbg_ptr: 0, free: deadFree })).not.toThrow();
+    expect(() =>
+      freeLive({
+        // eslint-disable-next-line camelcase
+        __wbg_ptr: 0,
+        free: deadFree,
+      })
+    ).not.toThrow();
     expect(deadFree).not.toHaveBeenCalled();
   });
 });
