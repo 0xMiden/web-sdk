@@ -84,15 +84,18 @@ test.describe("multisig proposal", () => {
   // web-sdk#432. A node serves account state only ~50 blocks back, so a
   // proposal re-executed at its bound block stopped working once the chain
   // moved past that window. Executing at the tip fetches the bound block's
-  // header and MMR path from the node instead, which it keeps. Needs a running
-  // node (CI's test node, or `TEST_MIDEN_RPC_URL`) and skips without one. The
-  // chain charges fees and the multisig starts with an empty vault, so the
-  // proposal consumes a note that pays it the fee asset.
+  // header and MMR path from the node instead, which it keeps. The proposal
+  // binds block 1, which is past the window as soon as the chain is 52 blocks
+  // tall, so the test waits only for the blocks a young chain still lacks.
+  // Needs a running node (CI's test node, or `TEST_MIDEN_RPC_URL`) and skips
+  // without one. The chain charges fees and the multisig starts with an empty
+  // vault, so the proposal consumes a note that pays it the fee asset.
   test("a multisig proposal reproduces its summary on a node after the bound block leaves the history window", async ({
     run,
   }) => {
-    // ~51 blocks at the test node's 3 s interval, plus setup.
-    test.setTimeout(480_000);
+    // A chain that just started still has to reach block 52, at the test
+    // node's block interval.
+    test.setTimeout(1_020_000);
     const result = await run(async ({ sdk, helpers }) => {
       const integration = await helpers.createIntegrationClient();
       if (!integration) return { skip: true };
@@ -155,38 +158,52 @@ test.describe("multisig proposal", () => {
         }
       }
 
-      const builder =
-        await client.feeAwareTransactionRequestBuilder(multisigId);
+      // Positional on the raw client: (account, approvalExpirationDelta,
+      // feeConversionSalt, boundBlockNum).
+      const boundBlock = 1;
+      const builder = await client.feeAwareTransactionRequestBuilder(
+        multisigId,
+        undefined,
+        undefined,
+        boundBlock
+      );
       if (fundingNote) {
         builder.withInputNotes(
           new sdk.NoteAndArgsArray([new sdk.NoteAndArgs(fundingNote, null)])
         );
       }
       const request = builder.build();
-      const boundBlock = await client.getSyncHeight();
-      const original = await client.executeForSummary(multisigId, request);
+
+      // Syncs until the chain reaches `target`.
+      const waitForBlock = async (target) => {
+        const deadline = Date.now() + 900_000;
+        let tip = await client.getSyncHeight();
+        while (tip < target) {
+          if (Date.now() > deadline) {
+            throw new Error(`chain stalled at ${tip}, waiting for ${target}`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+          await client.syncState();
+          tip = await client.getSyncHeight();
+        }
+        return tip;
+      };
 
       // One block past the node's 50-block account history.
-      const target = boundBlock + 51;
-      const deadline = Date.now() + 360_000;
-      let tip = boundBlock;
-      while (tip < target) {
-        if (Date.now() > deadline) {
-          throw new Error(`chain stalled at ${tip}, waiting for ${target}`);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 3_000));
-        await client.syncState();
-        tip = await client.getSyncHeight();
-      }
+      const originalTip = await waitForBlock(boundBlock + 51);
+      const original = await client.executeForSummary(multisigId, request);
 
+      const tip = await waitForBlock(originalTip + 1);
       const atTip = await client.executeForSummary(multisigId, request);
 
       return {
         skip: false,
         boundBlock,
+        originalTip,
         tip,
         original: original.toCommitment().toHex(),
         atTip: atTip.toCommitment().toHex(),
+        summaryBlockAtTip: atTip.blockNum(),
       };
     });
     if (result.skip) {
@@ -194,8 +211,11 @@ test.describe("multisig proposal", () => {
       return;
     }
 
-    expect(result.tip).toBeGreaterThan(result.boundBlock + 50);
+    expect(result.originalTip).toBeGreaterThan(result.boundBlock + 50);
+    expect(result.tip).toBeGreaterThan(result.originalTip);
     expect(result.atTip).toBe(result.original);
+    // The summary names the bound block, not the block the execution ran at.
+    expect(result.summaryBlockAtTip).toBe(result.boundBlock);
   });
 
   // A proposal's bound block has to be at or below the executing client's
