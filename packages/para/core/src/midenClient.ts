@@ -68,12 +68,15 @@ export const signCb = (
 async function createAccount(
   client: MidenClient,
   publicKey: string,
-  opts: MidenAccountOpts
+  opts: MidenAccountOpts,
+  shouldSync: boolean = true
 ) {
   const { AccountBuilder, AccountComponent, AccountStorageMode } =
     await import("@miden-sdk/miden-sdk");
 
-  await client.sync();
+  if (shouldSync) {
+    await client.sync();
+  }
   let pkc = await evmPkToCommitment(publicKey);
   // create a new account
   const accountBuilder = new AccountBuilder(
@@ -110,7 +113,9 @@ async function createAccount(
   if (!existing) {
     await client.accounts.insert({ account });
   }
-  await client.sync();
+  if (shouldSync) {
+    await client.sync();
+  }
   return account.id().toString();
 }
 
@@ -191,6 +196,7 @@ export async function createParaMidenClient(
     opts.nodeTransportUrl ||
     defaultNoteTransportUrl(opts.endpoint);
 
+  const shouldSync = opts.autoSync ?? true;
   const seed = accountSeedFromStr(opts.seed);
   const client = await MidenClient.create({
     ...(opts.endpoint ? { rpcUrl: opts.endpoint } : {}),
@@ -209,7 +215,8 @@ export async function createParaMidenClient(
     ...(opts.callbackTimeoutMs !== undefined
       ? { callbackTimeoutMs: opts.callbackTimeoutMs }
       : {}),
-    autoSync: opts.autoSync ?? true,
+    // createAccount owns startup syncing so default creation does not sync back-to-back.
+    autoSync: false,
     ...(opts.proverUrl !== undefined ? { proverUrl: opts.proverUrl } : {}),
     ...(opts.storeName !== undefined ? { storeName: opts.storeName } : {}),
   });
@@ -219,7 +226,8 @@ export async function createParaMidenClient(
     accountId = await createAccount(
       client,
       publicKey,
-      opts as MidenAccountOpts
+      opts as MidenAccountOpts,
+      shouldSync
     );
   } catch (error) {
     // Never handed to the caller, so nothing else would terminate it.

@@ -362,6 +362,44 @@ test("createParaMidenClient forwards seed when accountSeedFromStr returns a valu
   assert.strictEqual(received.seed, seedBytes);
 });
 
+for (const [autoSync, storageMode, expectedSyncs] of [
+  [undefined, "public", 2],
+  [true, "public", 2],
+  [false, "public", 0],
+  [false, "private", 0],
+]) {
+  test(`createParaMidenClient passes autoSync false and calls client.sync ${expectedSyncs} times when opts.autoSync is ${String(autoSync)} (${storageMode})`, async () => {
+    const sync = test.mock.fn(async () => {});
+    const client = makeClient(sync);
+    const mocks = buildMocks(client);
+    let received;
+    mocks["@miden-sdk/miden-sdk"].MidenClient = {
+      create: async (options) => {
+        received = options;
+        return client;
+      },
+    };
+    const { createParaMidenClient, restore } = loadMidenClient(mocks);
+    try {
+      await createParaMidenClient(
+        { id: "para" },
+        [{ id: "evm-1", type: "EVM" }],
+        {
+          endpoint: "https://rpc.testnet.miden.io",
+          storageMode,
+          ...(storageMode === "private" ? { accountSeed: "seed-1" } : {}),
+          ...(autoSync !== undefined ? { autoSync } : {}),
+        },
+        false
+      );
+    } finally {
+      restore();
+    }
+    assert.strictEqual(received.autoSync, false);
+    assert.strictEqual(sync.mock.callCount(), expectedSyncs);
+  });
+}
+
 const sliceBetween = (content, startMarker, endMarker, label) => {
   const start = content.indexOf(startMarker);
   assert.ok(start >= 0, `${label}: missing marker ${startMarker}`);
