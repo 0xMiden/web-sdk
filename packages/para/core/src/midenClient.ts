@@ -191,10 +191,11 @@ export async function createParaMidenClient(
     opts.nodeTransportUrl ||
     defaultNoteTransportUrl(opts.endpoint);
 
+  const seed = accountSeedFromStr(opts.seed);
   const client = await MidenClient.create({
-    rpcUrl: opts.endpoint,
+    ...(opts.endpoint ? { rpcUrl: opts.endpoint } : {}),
     noteTransportUrl,
-    seed: accountSeedFromStr(opts.seed),
+    ...(seed !== undefined ? { seed } : {}),
     keystore: {
       getKey: async () => undefined,
       // Keys handed here would be lost: this client has no store for them.
@@ -205,10 +206,12 @@ export async function createParaMidenClient(
       },
       sign: signCallback,
     },
-    callbackTimeoutMs: opts.callbackTimeoutMs,
+    ...(opts.callbackTimeoutMs !== undefined
+      ? { callbackTimeoutMs: opts.callbackTimeoutMs }
+      : {}),
     autoSync: opts.autoSync ?? true,
-    proverUrl: opts.proverUrl,
-    storeName: opts.storeName,
+    ...(opts.proverUrl !== undefined ? { proverUrl: opts.proverUrl } : {}),
+    ...(opts.storeName !== undefined ? { storeName: opts.storeName } : {}),
   });
 
   let accountId: string;

@@ -295,6 +295,73 @@ test("createParaMidenClient keeps an explicit noteTransportUrl for a relative pr
   );
 });
 
+for (const endpoint of [undefined, ""]) {
+  test(`createParaMidenClient omits unset optional keys for endpoint ${JSON.stringify(endpoint)}`, async () => {
+    const options = await createOptionsFor({ endpoint });
+    for (const key of [
+      "rpcUrl",
+      "proverUrl",
+      "storeName",
+      "seed",
+      "callbackTimeoutMs",
+    ]) {
+      assert.strictEqual(
+        Object.hasOwn(options, key),
+        false,
+        `expected ${key} to be omitted`
+      );
+    }
+  });
+}
+
+test("createParaMidenClient forwards explicit proverUrl, storeName, and callbackTimeoutMs", async () => {
+  const options = await createOptionsFor({
+    endpoint: "https://rpc.testnet.miden.io",
+    proverUrl: "testnet",
+    storeName: "custom-db",
+    callbackTimeoutMs: 0,
+  });
+  assert.strictEqual(options.rpcUrl, "https://rpc.testnet.miden.io");
+  assert.strictEqual(options.proverUrl, "testnet");
+  assert.strictEqual(options.storeName, "custom-db");
+  assert.strictEqual(options.callbackTimeoutMs, 0);
+
+  const customProver = await createOptionsFor({
+    endpoint: "https://rpc.testnet.miden.io",
+    proverUrl: "https://prover.example.com",
+    storeName: "",
+  });
+  assert.strictEqual(customProver.proverUrl, "https://prover.example.com");
+  assert.strictEqual(customProver.storeName, "");
+});
+
+test("createParaMidenClient forwards seed when accountSeedFromStr returns a value", async () => {
+  const seedBytes = new Uint8Array(32).fill(7);
+  const client = makeClient(async () => {});
+  const mocks = buildMocks(client);
+  let received;
+  mocks["./utils.js"].accountSeedFromStr = (value) =>
+    value === "my-seed" ? seedBytes : undefined;
+  mocks["@miden-sdk/miden-sdk"].MidenClient = {
+    create: async (options) => {
+      received = options;
+      return client;
+    },
+  };
+  const { createParaMidenClient, restore } = loadMidenClient(mocks);
+  try {
+    await createParaMidenClient(
+      { id: "para" },
+      [{ id: "evm-1", type: "EVM" }],
+      { storageMode: "public", seed: "my-seed" },
+      false
+    );
+  } finally {
+    restore();
+  }
+  assert.strictEqual(received.seed, seedBytes);
+});
+
 const sliceBetween = (content, startMarker, endMarker, label) => {
   const start = content.indexOf(startMarker);
   assert.ok(start >= 0, `${label}: missing marker ${startMarker}`);
