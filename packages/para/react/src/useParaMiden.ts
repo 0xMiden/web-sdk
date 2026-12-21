@@ -84,7 +84,24 @@ export function useParaMiden(
   const hasPara = Boolean(para);
   const hasWallets = Boolean(embedded.wallets?.length);
   const hasCustomSignConfirmStep = Boolean(customSignConfirmStep);
-  const { accountSeed, noteTransportUrl, nodeTransportUrl, seed } = opts;
+  const {
+    accountSeed,
+    noteTransportUrl,
+    nodeTransportUrl,
+    seed,
+    callbackTimeoutMs,
+    proverUrl,
+    storeName,
+    autoSync,
+  } = opts;
+  const normalizedAutoSync = autoSync ?? true;
+  const callbackTimeoutKey =
+    callbackTimeoutMs === undefined
+      ? null
+      : typeof callbackTimeoutMs === "number" &&
+          !Number.isFinite(callbackTimeoutMs)
+        ? { nonFinite: String(callbackTimeoutMs) }
+        : callbackTimeoutMs;
 
   const activeKey =
     isConnected && hasPara && hasWallets
@@ -96,6 +113,10 @@ export function useParaMiden(
           noteTransportUrl ?? null,
           nodeTransportUrl ?? null,
           seed ?? null,
+          callbackTimeoutKey,
+          proverUrl ?? null,
+          storeName ?? null,
+          normalizedAutoSync,
           showSigningModal,
           hasCustomSignConfirmStep,
         ])
@@ -188,6 +209,10 @@ export function useParaMiden(
     noteTransportUrl,
     nodeTransportUrl,
     seed,
+    callbackTimeoutMs,
+    proverUrl,
+    storeName,
+    normalizedAutoSync,
     showSigningModal,
     hasCustomSignConfirmStep,
   ]);
