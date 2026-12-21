@@ -66,23 +66,23 @@ async function signWithTurnkey(
   return result;
 }
 
+const TURNKEY_DEFAULTS = {
+  apiBaseUrl: "https://api.turnkey.com",
+};
+
 /**
  * TurnkeySignerProvider wraps MidenProvider to enable Turnkey wallet signing.
  * Constructs a TurnkeyBrowserClient internally from the provided config.
  *
  * @example
  * ```tsx
- * <TurnkeySignerProvider config={{ apiBaseUrl: "https://api.turnkey.com", organizationId: "your-org-id", stamper }}>
+ * <TurnkeySignerProvider config={{ defaultOrganizationId: "your-org-id" }}>
  *   <MidenProvider config={{ rpcUrl: "testnet" }}>
  *     <App />
  *   </MidenProvider>
  * </TurnkeySignerProvider>
  * ```
  */
-const TURNKEY_DEFAULTS = {
-  apiBaseUrl: "https://api.turnkey.com",
-};
-
 export function TurnkeySignerProvider({
   children,
   config,

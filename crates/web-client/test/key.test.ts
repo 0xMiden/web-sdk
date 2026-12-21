@@ -72,6 +72,35 @@ test.describe("signature", () => {
     expect(result).toEqual(false);
   });
 
+  test("toPreparedSignature leaves the message usable", async ({ run }) => {
+    const result = await run(async ({ sdk }) => {
+      const out = {};
+      for (const scheme of ["rpoFalconWithRNG", "ecdsaWithRNG"]) {
+        const secretKey = sdk.AuthSecretKey[scheme]();
+        const message = new sdk.Word(sdk.u64Array([1, 2, 3, 4]));
+        const signature = secretKey.sign(message);
+        // Prepare, then verify and prepare again with the same message, as a
+        // caller does when it checks a signature before handing it on.
+        const first = signature.toPreparedSignature(message);
+        const verified = secretKey.publicKey().verify(message, signature);
+        const second = signature.toPreparedSignature(message);
+        out[scheme] = {
+          verified,
+          sameFelts:
+            first.length === second.length &&
+            first.every((felt, i) => felt.asInt() === second[i].asInt()),
+          message: message.toHex(),
+        };
+      }
+      return out;
+    });
+    for (const scheme of ["rpoFalconWithRNG", "ecdsaWithRNG"]) {
+      expect(result[scheme].verified).toBe(true);
+      expect(result[scheme].sameFelts).toBe(true);
+      expect(result[scheme].message).toMatch(/^0x[0-9a-f]{64}$/);
+    }
+  });
+
   test("should be able to serialize and deserialize a signature: Falcon Scheme", async ({
     run,
   }) => {

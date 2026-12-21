@@ -2176,6 +2176,9 @@ describe("TransactionsResource", () => {
         "retryProvenBatch",
         "list",
         "waitFor",
+        // Record or discard a transaction that another party executes.
+        "insertPending",
+        "discardPending",
         // Receives the request directly and has no options bag.
         "captureAnchor",
       ]);
@@ -2708,6 +2711,43 @@ describe("TransactionsResource", () => {
       const { resource, wasm } = makeResource();
       await resource.list({ expiredBefore: undefined });
       expect(wasm.TransactionFilter.all).toHaveBeenCalled();
+    });
+  });
+
+  describe("insertPending", () => {
+    it("records the summary through the client and returns its ID", async () => {
+      const txId = { toHex: () => "0xtxHex" };
+      const { resource, inner } = makeResource({
+        insertPendingTransaction: vi.fn().mockResolvedValue(txId),
+      });
+      const summary = { serialize: vi.fn() };
+
+      await expect(resource.insertPending(summary)).resolves.toBe(txId);
+      expect(inner.insertPendingTransaction).toHaveBeenCalledWith(summary);
+    });
+  });
+
+  describe("discardPending", () => {
+    it("discards the transaction with a hex ID", async () => {
+      const { resource, inner, wasm } = makeResource({
+        discardPendingTransaction: vi.fn().mockResolvedValue(true),
+      });
+
+      await expect(resource.discardPending("0xtxHex")).resolves.toBe(true);
+      expect(wasm.TransactionId.fromHex).toHaveBeenCalledWith("0xtxHex");
+      expect(inner.discardPendingTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ hex: "0xtxHex" })
+      );
+    });
+
+    it("accepts a TransactionId and reports an unknown transaction", async () => {
+      const { resource } = makeResource({
+        discardPendingTransaction: vi.fn().mockResolvedValue(false),
+      });
+      const txId = { toHex: vi.fn().mockReturnValue("0xtxHex") };
+
+      await expect(resource.discardPending(txId)).resolves.toBe(false);
+      expect(txId.toHex).toHaveBeenCalled();
     });
   });
 

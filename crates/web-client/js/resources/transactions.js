@@ -7,6 +7,7 @@ import {
   resolveNoteType,
   resolveTransactionIdHex,
   toAmount,
+  waitBeforeNextPoll,
 } from "../utils.js";
 
 /** Preview operations that build their own request, and so cannot be anchored. */
@@ -139,24 +140,6 @@ function applyAfterSubmitError(applyError, txId, height) {
   wrapped.transactionId = txIdHex;
   wrapped.submissionHeight = height;
   return wrapped;
-}
-
-/**
- * Sleeps one polling interval, cut short at a finite `timeout` measured from
- * `start`, so a polling loop gives up at its deadline rather than up to one
- * interval after it. `timeout: 0` (poll indefinitely) sleeps the full interval.
- *
- * @param {number} start - `Date.now()` when polling began.
- * @param {number} timeout - The polling timeout in ms, or 0 for none.
- * @param {number} interval - The polling interval in ms.
- * @returns {Promise<void>}
- */
-function waitBeforeNextPoll(start, timeout, interval) {
-  const sleepMs =
-    timeout > 0
-      ? Math.max(0, Math.min(interval, timeout - (Date.now() - start)))
-      : interval;
-  return new Promise((resolve) => setTimeout(resolve, sleepMs));
 }
 
 export class TransactionsResource {
@@ -1199,6 +1182,41 @@ export class TransactionsResource {
     this.#client.assertNotTerminated();
     const blockNumber = await this.#inner.retryProvenBatch(submission);
     return { blockNumber };
+  }
+
+  /**
+   * Records the transaction of a guarded multisig summary, which another
+   * party (for example Guardian) executes and submits, as a pending
+   * transaction. The account and its notes reflect the transaction right
+   * away, and a later sync commits or discards it. It is never discarded as
+   * stale, however long the other party takes to submit it; one that never
+   * lands is discarded once its approval expiration block passes.
+   *
+   * Call it before the transaction can be included in a block, while the
+   * local account is at the state the summary was built against.
+   *
+   * @param {TransactionSummary} summary - The summary of the transaction.
+   * @returns {Promise<TransactionId>} The ID of the pending transaction.
+   */
+  async insertPending(summary) {
+    this.#client.assertNotTerminated();
+    return await this.#inner.insertPendingTransaction(summary);
+  }
+
+  /**
+   * Discards a pending transaction, for example one that Guardian failed to
+   * execute, restoring the account and releasing its input notes.
+   *
+   * @param {string|TransactionId} txId - The ID of the pending transaction.
+   * @returns {Promise<boolean>} `false` if there is no pending transaction
+   *   with that ID.
+   */
+  async discardPending(txId) {
+    this.#client.assertNotTerminated();
+    const wasm = await this.#getWasm();
+    return await this.#inner.discardPendingTransaction(
+      wasm.TransactionId.fromHex(resolveTransactionIdHex(txId))
+    );
   }
 
   /**

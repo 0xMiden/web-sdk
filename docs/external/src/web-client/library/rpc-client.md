@@ -17,7 +17,9 @@ import { Endpoint, RpcClient } from "@miden-sdk/miden-sdk";
 const rpc = new RpcClient(Endpoint.testnet());
 ```
 
-For a custom node, pass `new Endpoint(rpcUrl)`. The class is available from
+`Endpoint.mainnet()`, `Endpoint.testnet()`, `Endpoint.devnet()` and
+`Endpoint.localhost()` name the public networks and a local node. For a custom
+node, pass `new Endpoint(rpcUrl)`. The class is available from
 the same eager/lazy and ST/MT entry points as `MidenClient`. With a lazy entry,
 await `MidenClient.ready()` before constructing WASM objects.
 

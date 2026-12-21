@@ -92,6 +92,34 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
   );
 
   mockTest(
+    "Endpoint names mainnet, testnet, devnet and a local node",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const mainnet = window.Endpoint.mainnet();
+        return {
+          mainnet: mainnet.toString(),
+          protocol: mainnet.protocol,
+          host: mainnet.host,
+          port: mainnet.port ?? null,
+          rpc: new window.RpcClient(window.Endpoint.mainnet()).endpoint(),
+          testnet: window.Endpoint.testnet().toString(),
+          devnet: window.Endpoint.devnet().toString(),
+          localhost: window.Endpoint.localhost().toString(),
+        };
+      });
+
+      expect(result.mainnet).toBe("https://rpc.mainnet.miden.io");
+      expect(result.protocol).toBe("https");
+      expect(result.host).toBe("rpc.mainnet.miden.io");
+      expect(result.port).toBeNull();
+      expect(result.rpc).toBe(result.mainnet);
+      expect(result.testnet).toBe("https://rpc.testnet.miden.io");
+      expect(result.devnet).toBe("https://rpc.devnet.miden.io");
+      expect(result.localhost).toBe("http://localhost:57291");
+    }
+  );
+
+  mockTest(
     "accounts.create defaults to private mutable wallet",
     async ({ page }) => {
       const result = await page.evaluate(async () => {
