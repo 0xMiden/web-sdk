@@ -796,6 +796,10 @@ impl WebClient {
     /// A SQLite store keeps a lock on its file for as long as it lives, so the client that a new
     /// one replaces has to let go of the store before the same file can be opened again. A client
     /// on another store is kept, and stays in place when creating the new one fails.
+    ///
+    /// A client on the same store is dropped before the new one exists. If creating the new one
+    /// then fails, for example on a schema error or an unreachable node, this `WebClient` holds
+    /// no client until a later create call succeeds.
     pub(crate) async fn release_store_at(&self, db_path: &str) {
         use std::path::Path;
 
