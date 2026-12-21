@@ -257,7 +257,9 @@ cleanup() {
 trap 'echo; cleanup; exit 0' INT TERM
 
 STORAGE_KEY_FILE="$ROOT/scripts/testdata/insecure-golden-storage-key/storage-key.bundle"
+# The validator catches up on missed blocks from the sequencer RPC, which can be offline at startup.
 start validator   "$BIN/miden-validator" start --listen "$VALIDATOR" --data-directory "$DATA/validator" \
+    --recovery.url "http://$RPC" \
     --signing-key.hex "$SIGNING_KEY" \
     --encryption-key.hex "$ENCRYPTION_KEY" \
     --storage-key.file "$STORAGE_KEY_FILE"
