@@ -41,8 +41,17 @@ export function useWaitForNotes(): UseWaitForNotesResult {
       const minCount = Math.max(1, options.minCount ?? 1);
       const deadline = Date.now() + timeoutMs;
       // Read once: an AccountId passed in is the caller's handle, and is only
-      // read here, never handed to the binding.
-      const accountIdHex = parseAccountId(options.accountId).toString();
+      // read here, never handed to the binding or freed. Free temporary handles
+      // returned for strings, Account, or AccountHeader values.
+      const parsedAccountId = parseAccountId(options.accountId);
+      let accountIdHex: string;
+      try {
+        accountIdHex = parsedAccountId.toString();
+      } finally {
+        if (parsedAccountId !== options.accountId) {
+          (parsedAccountId as { free?: () => void }).free?.();
+        }
+      }
 
       while (Date.now() < deadline) {
         await runExclusiveSafe(() =>
