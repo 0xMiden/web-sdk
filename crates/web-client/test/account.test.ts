@@ -1078,7 +1078,6 @@ test.describe("Account.getPublicKeyCommitments", () => {
         pub use {update_signers_and_threshold} from miden::standards::auth::multisig
         pub use {set_procedure_threshold} from miden::standards::auth::multisig
         pub use {get_signer_at} from miden::standards::auth::multisig
-        pub use {is_signer} from miden::standards::auth::multisig
 
         @account_procedure
         pub proc auth_tx_multisig(auth_args: word)
@@ -1086,9 +1085,10 @@ test.describe("Account.getPublicKeyCommitments", () => {
             dup.5 exec.tx::get_reference_block_number
             exec.multisig::assert_approval_not_expired movdn.11
             exec.multisig::get_initial_threshold_and_num_approvers drop
+            push.0
             exec.multisig::estimate_max_fee
-            movup.7 dup eq.0
-            movup.2 swap cdrop
+            movup.7 swap dup.1 eq.0
+            cdrop
             movdn.6
             dup.6 movdn.11
             exec.active_account::get_nonce movdn.11
@@ -1216,7 +1216,6 @@ test.describe("Account.getPublicKeyCommitments", () => {
         pub use {get_threshold_and_num_approvers} from miden::standards::auth::multisig
         pub use {set_procedure_threshold} from miden::standards::auth::multisig
         pub use {get_signer_at} from miden::standards::auth::multisig
-        pub use {is_signer} from miden::standards::auth::multisig
         pub use {update_guardian_public_key} from miden::standards::auth::guardian
 
         @auth_script
@@ -1226,9 +1225,10 @@ test.describe("Account.getPublicKeyCommitments", () => {
             exec.multisig::assert_approval_not_expired movdn.11
             exec.multisig::get_initial_threshold_and_num_approvers drop
             add.1
+            push.0
             exec.multisig::estimate_max_fee
-            movup.7 dup eq.0
-            movup.2 swap cdrop
+            movup.7 swap dup.1 eq.0
+            cdrop
             movdn.6
             exec.guardian::assert_rotation_policy movdn.11
             dup.6 movdn.12

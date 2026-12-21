@@ -218,7 +218,11 @@ test.describe("auth args on a finished request", () => {
       const original = sdk.TransactionRequest.deserialize(
         declared().serialize()
       );
-      const withArgs = original.withAuthArgs(preimage());
+      // The finished request takes the felts as a plain array, and the builder
+      // takes a `FeltArray`.
+      const withArgs = original.withAuthArgs(
+        values.map((value) => new sdk.Felt(value))
+      );
       const restored = sdk.TransactionRequest.deserialize(withArgs.serialize());
 
       return {
