@@ -1,7 +1,7 @@
 use js_export_macro::js_export;
 use miden_client::Felt as NativeFelt;
-use miden_client::account::component::FungibleFaucet as NativeFungibleFaucet;
 use miden_client::account::AccountStorage as NativeAccountStorage;
+use miden_client::account::component::FungibleFaucet as NativeFungibleFaucet;
 
 use super::account::Account;
 use super::felt::Felt;
