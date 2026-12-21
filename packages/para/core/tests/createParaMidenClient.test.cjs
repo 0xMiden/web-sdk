@@ -517,7 +517,10 @@ for (const [label, relPath, extract] of [
             entry.includes("storeName") &&
             entry.includes("autoSync")
         );
-      assert.ok(line, "CHANGELOG.md: missing Para proverUrl/storeName/autoSync entry");
+      assert.ok(
+        line,
+        "CHANGELOG.md: missing Para proverUrl/storeName/autoSync entry"
+      );
       return line;
     },
   ],
