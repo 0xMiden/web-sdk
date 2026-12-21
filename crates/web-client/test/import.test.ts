@@ -677,6 +677,8 @@ test.describe("import from seed", () => {
 
       const serializedChain = Array.from(await client.serializeMockChain());
       const freshClient = await helpers.createFreshMockClient(serializedChain);
+      // An import reads the account at the client's sync height.
+      await freshClient.syncState();
       const imported = await freshClient.importPublicAccountFromSeed(
         walletSeed,
         "falcon"

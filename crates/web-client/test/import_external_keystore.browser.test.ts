@@ -1,36 +1,6 @@
 // @ts-nocheck
-import { mockTest } from "./playwright.global.setup";
+import { getRpcUrl, mockTest } from "./playwright.global.setup";
 import { expect } from "@playwright/test";
-
-function grpcVarint(value: number): Buffer {
-  const bytes: number[] = [];
-  let v = value >>> 0;
-  do {
-    const byte = v & 0x7f;
-    v >>>= 7;
-    bytes.push(byte | (v ? 0x80 : 0));
-  } while (v);
-  return Buffer.from(bytes);
-}
-
-function grpcBytesField(field: number, value: Buffer): Buffer {
-  return Buffer.concat([
-    grpcVarint((field << 3) | 2),
-    grpcVarint(value.length),
-    value,
-  ]);
-}
-
-function grpcVarintField(field: number, value: number): Buffer {
-  return Buffer.concat([grpcVarint(field << 3), grpcVarint(value)]);
-}
-
-function grpcFixed32Field(field: number, value: number): Buffer {
-  const bytes = Buffer.alloc(5);
-  bytes[0] = (field << 3) | 5;
-  bytes.writeUInt32LE(value >>> 0, 1);
-  return bytes;
-}
 
 function grpcFrame(message: Buffer, flags = 0): Buffer {
   const header = Buffer.alloc(5);
@@ -39,55 +9,21 @@ function grpcFrame(message: Buffer, flags = 0): Buffer {
   return Buffer.concat([header, message]);
 }
 
-function mockGenesisHeaderResponse(): Buffer {
-  const zeroWord = grpcBytesField(1, Buffer.alloc(32));
-  const secpGenPubKey = Buffer.from(
-    "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
-    "hex"
-  );
-  const pubKeyMsg = grpcBytesField(1, secpGenPubKey);
-  const validatorConfig = Buffer.concat([
-    grpcBytesField(1, pubKeyMsg),
-    grpcVarintField(2, 1),
-  ]);
-  const feeParameters = grpcFixed32Field(1, 0);
-  const blockNum = grpcFixed32Field(1, 0);
-  const header = Buffer.concat([
-    grpcVarintField(1, 1), // BlockVersion::V1
-    grpcFixed32Field(2, 0), // timestamp
-    grpcBytesField(3, blockNum),
-    grpcBytesField(4, zeroWord),
-    grpcBytesField(5, zeroWord),
-    grpcBytesField(6, zeroWord),
-    grpcBytesField(7, zeroWord),
-    grpcBytesField(8, zeroWord),
-    grpcBytesField(9, zeroWord),
-    grpcBytesField(10, validatorConfig),
-    grpcBytesField(11, feeParameters),
-    grpcBytesField(12, zeroWord),
-  ]);
-  return grpcBytesField(1, header);
-}
-
 mockTest.describe("external keystore with getKey only", () => {
   mockTest(
     "rejects missing-insertKey writes and preserves matching-key imports",
     async ({ page }) => {
       let accountDetailsCalls = 0;
-      const genesisPayload = mockGenesisHeaderResponse();
+      // Creating a client fetches the genesis block header with the protocol configuration it
+      // commits to, and checks one against the other, so that request goes to the node. Every
+      // other request gets "not found".
+      const rpcUrl = getRpcUrl();
       await page.route(
-        "http://localhost:8080/miden.node.v1.NodeService/*",
+        `${rpcUrl}/miden.node.v1.NodeService/*`,
         async (route) => {
           const url = route.request().url();
           if (url.endsWith("/GetBlockHeaderByNumber")) {
-            await route.fulfill({
-              status: 200,
-              contentType: "application/grpc-web+proto",
-              body: Buffer.concat([
-                grpcFrame(genesisPayload),
-                grpcFrame(Buffer.from("grpc-status: 0\r\n"), 0x80),
-              ]),
-            });
+            await route.continue();
             return;
           }
           if (url.endsWith("/GetAccountDetails")) {
@@ -104,7 +40,7 @@ mockTest.describe("external keystore with getKey only", () => {
         }
       );
 
-      const result = await page.evaluate(async () => {
+      const result = await page.evaluate(async (rpcUrl) => {
         const w = window;
         const mock = await w.MockWasmWebClient.createClient();
         const fixtureWallet = await mock.newWallet(
@@ -172,7 +108,7 @@ mockTest.describe("external keystore with getKey only", () => {
           let getCalls = 0;
           const external =
             await w.WasmWebClient.createClientWithExternalKeystore(
-              "http://localhost:8080",
+              rpcUrl,
               undefined,
               undefined,
               storeName,
@@ -209,7 +145,7 @@ mockTest.describe("external keystore with getKey only", () => {
           external.terminate();
 
           const local = await w.WasmWebClient.createClient(
-            "http://localhost:8080",
+            rpcUrl,
             undefined,
             undefined,
             storeName,
@@ -308,7 +244,7 @@ mockTest.describe("external keystore with getKey only", () => {
           directInsert,
           importMatched,
         };
-      });
+      }, rpcUrl);
 
       expect(result.importMissing.error).toMatch(/insertKey/i);
       expect(result.importMissing.getCalls).toBe(1);
