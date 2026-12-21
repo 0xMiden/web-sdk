@@ -505,7 +505,7 @@ for (const update of updates) {
 ```
 
 `syncNullifiers(prefixes, blockFrom, blockTo)` includes both range bounds and
-handles chunking and pagination internally. It returns prefix matches, so
+handles request chunking internally. It returns prefix matches, so
 filter by the full nullifier when tracking particular notes. Keep `blockTo`
 at or below the node's chain tip, available through
 `(await rpc.getBlockHeaderByNumber()).blockNum()`.
@@ -517,7 +517,7 @@ without modifying your array. On Node.js, pass an `ArrayBuffer`-backed
 To find included transactions, use
 `rpc.syncTransactions(blockFrom, blockTo, accountIds)`. It returns
 `RpcTransactionRecord[]` with `id(): TransactionId`, `accountId(): AccountId`
-and `blockNum(): number`, collecting every page and account chunk in the
+and `blockNum(): number`, collecting every account chunk in the
 inclusive range. Duplicate account IDs are scanned once. An empty account list
 returns `[]`; a reversed range rejects.
 Keep `blockTo` at or below the node's tip.
