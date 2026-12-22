@@ -312,6 +312,24 @@ const rustDoc = (file, jsName) => {
 };
 const BUILDER = "crates/web-client/src/models/transaction_request/";
 
+// `RpcClient` reaches consumers as the raw binding, so its Rust doc comment is
+// the generated declaration they read.
+describe("RpcClient.getAccountProof documentation", () => {
+  const doc = () =>
+    rustDoc("crates/web-client/src/rpc_client/mod.rs", "getAccountProof");
+
+  it("builds the zero word with a constructor the package exports", () => {
+    expect(doc()).not.toContain("Word.new(");
+    expect(doc()).toContain("new Word(new BigUint64Array([0n, 0n, 0n, 0n]))");
+  });
+
+  it("says the optional arguments are consumed in the browser", () => {
+    expect(doc()).toContain(
+      "`storage_requirements` and `known_vault_commitment` are consumed"
+    );
+  });
+});
+
 describe("request builder documentation", () => {
   it.each(REQUEST_BUILDER_DOCS)(
     "%s names the registration request and the 20-note limit",
