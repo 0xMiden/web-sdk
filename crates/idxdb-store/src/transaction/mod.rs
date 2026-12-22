@@ -279,6 +279,14 @@ impl IdxdbStore {
         new_tags: &[NoteTagRecord],
     ) -> Result<(), StoreError> {
         if transactions.is_empty() {
+            if !note_updates.input_notes().is_empty()
+                || !note_updates.output_notes().is_empty()
+                || !new_tags.is_empty()
+            {
+                return Err(StoreError::DatabaseError(
+                    "cannot apply note updates or tags without an executed transaction".into(),
+                ));
+            }
             return Ok(());
         }
         let mut expected = BTreeMap::new();

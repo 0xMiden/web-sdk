@@ -287,6 +287,22 @@ describe("forceImportStore", () => {
     expect(await getDatabase(target).userSettings.get("kept")).toBeDefined();
   });
 
+  it("refuses a dump with clientConfig lacking the protocol 1.0 stamp", async () => {
+    const jsonStr = JSON.stringify({
+      clientConfig: [stampRow(CLIENT_VERSION)],
+    });
+    const target = await openTestDb();
+    await getDatabase(target).userSettings.put({
+      key: "kept",
+      value: new Uint8Array([9]),
+    });
+
+    await expect(forceImportStore(target, jsonStr)).rejects.toThrow(
+      /exported before protocol 1\.0/
+    );
+    expect(await getDatabase(target).userSettings.get("kept")).toBeDefined();
+  });
+
   it("handles double-serialized JSON (string payload)", async () => {
     const dbIdA = await openTestDb();
     const jsonStr = await exportStore(dbIdA);
