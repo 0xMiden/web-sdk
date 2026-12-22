@@ -473,15 +473,16 @@ vi.mock("@miden-sdk/miden-sdk", () => {
       }
       private static cloneItem(item: unknown) {
         if (!item || typeof item !== "object") return item;
-        return Object.create(Object.getPrototypeOf(item), {
-          ...Object.getOwnPropertyDescriptors(item),
-          _live: {
+        const descriptors = Object.getOwnPropertyDescriptors(item);
+        if ("_live" in item) {
+          descriptors._live = {
             value: true,
             writable: true,
             enumerable: true,
             configurable: true,
-          },
-        });
+          };
+        }
+        return Object.create(Object.getPrototypeOf(item), descriptors);
       }
       constructor(notes?: unknown[]) {
         // Mirror the wasm-bindgen Vec<Note> ABI: the constructor MOVES each
