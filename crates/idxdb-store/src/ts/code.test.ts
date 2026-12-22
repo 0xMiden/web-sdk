@@ -1,12 +1,15 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
 import { openDatabase, getDatabase } from "./schema.js";
 import {
+  getCodeTreeStamp,
+  getCodeTreeState,
   getProcedure,
   getProcedureCount,
   getProcedureRoots,
   insertProcedures,
   type CodeForestInput,
 } from "./code.js";
+import { CODE_REGISTRY_EPOCH_KEY } from "./schema.js";
 import { uint8ArrayToBase64 } from "./utils.js";
 
 let dbCounter = 0;
@@ -166,10 +169,33 @@ describe("code registry", () => {
     expect(await getProcedureCount(dbId)).toBe(0);
   });
 
+  it("reads procedure count, roots, and import epoch consistently", async () => {
+    const dbId = await openTestDb();
+    await insertProcedures(dbId, [forest("0xf1", ["0xa", "0xb"], 1)]);
+    expect(await getCodeTreeStamp(dbId)).toEqual({ count: 2, epoch: "" });
+    expect(await getCodeTreeState(dbId)).toEqual({
+      roots: ["0xa", "0xb"],
+      epoch: "",
+    });
+
+    const epoch = "epoch-1";
+    await getDatabase(dbId).clientConfig.put({
+      key: CODE_REGISTRY_EPOCH_KEY,
+      value: new TextEncoder().encode(epoch),
+    });
+    expect(await getCodeTreeStamp(dbId)).toEqual({ count: 2, epoch });
+    expect(await getCodeTreeState(dbId)).toEqual({
+      roots: ["0xa", "0xb"],
+      epoch,
+    });
+  });
+
   it("rethrows errors of an unknown database", async () => {
     await expect(getProcedure("missing-db", "0xa")).rejects.toThrow();
     await expect(getProcedureRoots("missing-db")).rejects.toThrow();
     await expect(getProcedureCount("missing-db")).rejects.toThrow();
+    await expect(getCodeTreeStamp("missing-db")).rejects.toThrow();
+    await expect(getCodeTreeState("missing-db")).rejects.toThrow();
     await expect(insertProcedures("missing-db", [])).rejects.toThrow();
   });
 });

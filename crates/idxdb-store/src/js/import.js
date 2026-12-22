@@ -3,7 +3,7 @@
 // should be enough + the TS compiler.
 /* eslint-disable */
 import * as semver from "semver";
-import { CLIENT_VERSION_SETTING_KEY, getDatabase, MIGRATION_BASELINE, PROTOCOL_V1_STAMP_KEY, Table, } from "./schema.js";
+import { CODE_REGISTRY_EPOCH_KEY, CLIENT_VERSION_SETTING_KEY, getDatabase, MIGRATION_BASELINE, PROTOCOL_V1_STAMP_KEY, Table, } from "./schema.js";
 import { logWebStoreError } from "./utils.js";
 async function recursivelyTransformForImport(obj) {
     switch (obj.type) {
@@ -108,6 +108,12 @@ export async function forceImportStore(dbId, jsonStr) {
             if (db.clientVersion) {
                 await db.persistClientVersion(db.clientVersion);
             }
+            // Rotate the code registry epoch so live stores rebuild cached code trees even when the
+            // replacement dump has the same procedure count.
+            await db.clientConfig.put({
+                key: CODE_REGISTRY_EPOCH_KEY,
+                value: new TextEncoder().encode(globalThis.crypto.randomUUID()),
+            });
         });
         console.log("Store imported successfully.");
     }

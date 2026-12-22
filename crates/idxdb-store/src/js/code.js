@@ -1,4 +1,4 @@
-import { getDatabase } from "./schema.js";
+import { CODE_REGISTRY_EPOCH_KEY, getDatabase, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 /** Returns the number of procedure roots in the code registry. */
 export async function getProcedureCount(dbId) {
@@ -7,6 +7,36 @@ export async function getProcedureCount(dbId) {
     }
     catch (error) {
         logWebStoreError(error, "Error while counting code registry procedures");
+    }
+}
+async function readCodeRegistryEpoch(db) {
+    const row = await db.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
+    return row ? new TextDecoder().decode(row.value) : "";
+}
+/** Returns the procedure count and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeStamp(dbId) {
+    try {
+        const db = getDatabase(dbId);
+        return await db.dexie.transaction("r", db.codeProcedures, db.clientConfig, async () => ({
+            count: await db.codeProcedures.count(),
+            epoch: await readCodeRegistryEpoch(db),
+        }));
+    }
+    catch (error) {
+        logWebStoreError(error, "Error while reading code tree stamp");
+    }
+}
+/** Returns the procedure roots and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeState(dbId) {
+    try {
+        const db = getDatabase(dbId);
+        return await db.dexie.transaction("r", db.codeProcedures, db.clientConfig, async () => ({
+            roots: await db.codeProcedures.toCollection().primaryKeys(),
+            epoch: await readCodeRegistryEpoch(db),
+        }));
+    }
+    catch (error) {
+        logWebStoreError(error, "Error while reading code tree state");
     }
 }
 /** Returns the procedure roots of the code registry, which are the leaves of the code tree. */

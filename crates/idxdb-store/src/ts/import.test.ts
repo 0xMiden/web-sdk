@@ -3,6 +3,7 @@ import {
   openDatabase,
   getDatabase,
   CLIENT_VERSION_SETTING_KEY,
+  CODE_REGISTRY_EPOCH_KEY,
   PROTOCOL_V1_STAMP_KEY,
   SETTING_SCOPE_CLIENT,
 } from "./schema.js";
@@ -206,8 +207,11 @@ describe("forceImportStore", () => {
     const dbIdB = await openTestDb();
     await forceImportStore(dbIdB, jsonStr);
 
-    // Verify DB-B has the same inputNotes row
+    // Verify DB-B has the same inputNotes row and rotated codeRegistryEpoch
     const dbB = getDatabase(dbIdB);
+    const epochRow = await dbB.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
+    expect(epochRow).toBeDefined();
+    expect(new TextDecoder().decode(epochRow!.value).length).toBeGreaterThan(0);
     const notesB = await dbB.inputNotes.toArray();
     const imported = notesB.find((n) => n.noteId === "round-trip-note");
     expect(imported).toBeDefined();

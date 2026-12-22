@@ -229,9 +229,9 @@ impl IdxdbStore {
             )
             .await?;
 
-        let (code_forests, code_procedure_roots) = match &code_registry_update {
+        let (code_forests, pending_code_tree) = match &code_registry_update {
             Some(update) => self.prepare_code_registry_update(update).await?,
-            None => (Vec::new(), Vec::new()),
+            None => (Vec::new(), None),
         };
 
         self.persist_protocol_config(protocol_config).await?;
@@ -269,7 +269,7 @@ impl IdxdbStore {
         await_js_value(promise, "failed to apply state sync").await?;
 
         // The cached code tree follows the registry only after the write landed.
-        self.add_to_cached_code_tree(code_procedure_roots);
+        self.commit_prepared_code_registry_update(pending_code_tree);
 
         // Rebuild the forest for the accounts the write just replaced. Deferred until the write
         // landed so a failed sync leaves the forest untouched instead of ahead of the tables.

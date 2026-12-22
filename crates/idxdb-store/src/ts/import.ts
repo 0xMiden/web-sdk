@@ -4,6 +4,7 @@
 /* eslint-disable */
 import * as semver from "semver";
 import {
+  CODE_REGISTRY_EPOCH_KEY,
   CLIENT_VERSION_SETTING_KEY,
   getDatabase,
   MIGRATION_BASELINE,
@@ -160,6 +161,12 @@ export async function forceImportStore(dbId: string, jsonStr: string) {
       if (db.clientVersion) {
         await db.persistClientVersion(db.clientVersion);
       }
+      // Rotate the code registry epoch so live stores rebuild cached code trees even when the
+      // replacement dump has the same procedure count.
+      await db.clientConfig.put({
+        key: CODE_REGISTRY_EPOCH_KEY,
+        value: new TextEncoder().encode(globalThis.crypto.randomUUID()),
+      });
     });
 
     console.log("Store imported successfully.");

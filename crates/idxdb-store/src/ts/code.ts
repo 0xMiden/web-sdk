@@ -1,4 +1,8 @@
-import { getDatabase, type MidenDatabase } from "./schema.js";
+import {
+  CODE_REGISTRY_EPOCH_KEY,
+  getDatabase,
+  type MidenDatabase,
+} from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 
 /** A MAST forest to add to the code registry, with its procedure roots. */
@@ -14,6 +18,47 @@ export async function getProcedureCount(dbId: string) {
     return await getDatabase(dbId).codeProcedures.count();
   } catch (error) {
     logWebStoreError(error, "Error while counting code registry procedures");
+  }
+}
+
+async function readCodeRegistryEpoch(db: MidenDatabase): Promise<string> {
+  const row = await db.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
+  return row ? new TextDecoder().decode(row.value) : "";
+}
+
+/** Returns the procedure count and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeStamp(dbId: string) {
+  try {
+    const db = getDatabase(dbId);
+    return await db.dexie.transaction(
+      "r",
+      db.codeProcedures,
+      db.clientConfig,
+      async () => ({
+        count: await db.codeProcedures.count(),
+        epoch: await readCodeRegistryEpoch(db),
+      })
+    );
+  } catch (error) {
+    logWebStoreError(error, "Error while reading code tree stamp");
+  }
+}
+
+/** Returns the procedure roots and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeState(dbId: string) {
+  try {
+    const db = getDatabase(dbId);
+    return await db.dexie.transaction(
+      "r",
+      db.codeProcedures,
+      db.clientConfig,
+      async () => ({
+        roots: await db.codeProcedures.toCollection().primaryKeys(),
+        epoch: await readCodeRegistryEpoch(db),
+      })
+    );
+  } catch (error) {
+    logWebStoreError(error, "Error while reading code tree state");
   }
 }
 
