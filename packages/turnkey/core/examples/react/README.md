@@ -63,8 +63,9 @@ const signCb = (turnkeyConfig: TConfig) => {
 // Create Miden client with external keystore (Turnkey).
 // The list is positional, so every skipped slot needs its own `undefined`:
 // (rpcUrl, noteTransportUrl, seed, storeName, getKeyCb, insertKeyCb, signCb,
-//  logLevel, useWorker, observability, noteTransportMaxRetries,
-//  noteTransportRetryIntervalMs)
+//  logLevel, useWorker, observability, feeFaucetId (deprecated),
+//  noteTransportMaxRetries, noteTransportRetryIntervalMs, callbackTimeoutMs,
+//  exclusive)
 const webClient = await WebClient.createClientWithExternalKeystore(
   endpoint,
   noteTransportUrl,

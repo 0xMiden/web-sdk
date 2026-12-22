@@ -48,33 +48,29 @@ between the preview and the execution, the summary changes and the collected
 signatures no longer match it.
 
 On a chain that charges a fee, the proposer turns the estimate of its preview
-into a cap with `client.withEstimatedMaxFee`, and ships the request and the
+into a cap with `draft.withEstimatedMaxFee`, and ships the request and the
 summary that it returns:
 
 ```tsx
 const draft = (await client.feeAwareTransactionRequestBuilder(multisig))
   .withCustomScript(script)
   .build();
-const estimated = await preview({ accountId: multisig, request: draft });
+const estimate = await preview({ accountId: multisig, request: draft });
 
 // The max fee is the estimate plus 50%.
-const { request, summary } = await client.withEstimatedMaxFee(
-  draft,
-  estimated,
-  { feeMarginPercent: 150 }
-);
+const estimated = draft.withEstimatedMaxFee(estimate, 150);
 await shipToCosigners({
-  request: request.serialize(),
-  summary: summary.serialize(),
+  request: estimated.request().serialize(),
+  summary: estimated.summary().serialize(),
 });
 ```
 
-The approvers sign the returned `summary`. Executing the returned `request`
+The approvers sign `estimated.summary()`. Executing `estimated.request()`
 reproduces it, so no second preview is needed. A max fee of zero means that the
 auth procedure estimates the fee: on a chain that charges nothing the estimate
 is zero, and the helper returns an equal request and summary. To set a cap that
-you already know, pass `maxFee` in the options of
-`feeAwareTransactionRequestBuilder` or `withFeeAwareAuth`.
+you already know, pass `maxFee` as the fifth positional argument of
+`feeAwareTransactionRequestBuilder` (or the sixth of `withFeeAwareAuth`).
 
 ```tsx
 import { useMiden, usePreview, useTransaction } from "@miden-sdk/react";
