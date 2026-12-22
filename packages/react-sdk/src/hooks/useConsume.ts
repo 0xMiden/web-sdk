@@ -8,7 +8,7 @@ import type {
   TransactionStage,
   TransactionResult,
 } from "../types";
-import { parseAccountId } from "../utils/accountParsing";
+import { freeLive, parseAccountId } from "../utils/accountParsing";
 import { copyNote } from "../utils/notes";
 import { runExclusiveDirect } from "../utils/runExclusive";
 
@@ -103,75 +103,97 @@ export function useConsume(): UseConsumeResult {
           const resolved: Note[] = new Array(options.notes.length);
           const lookupIndices: number[] = [];
           const lookupIds: NoteId[] = [];
+          let lookupIdsMoved = false;
+          let filter: NoteFilter | undefined;
+          let filterMoved = false;
+          let notesMoved = false;
 
-          for (let i = 0; i < options.notes.length; i++) {
-            const item = options.notes[i];
-            if (typeof item === "string") {
-              lookupIndices.push(i);
-              lookupIds.push(NoteId.fromHex(item));
-            } else if (
-              item !== null &&
-              typeof item === "object" &&
-              typeof (item as InputNoteRecord).toNote === "function"
-            ) {
-              resolved[i] = (item as InputNoteRecord).toNote();
-            } else if (
-              item !== null &&
-              typeof item === "object" &&
-              typeof (item as Note).id === "function"
-            ) {
-              resolved[i] = copyNote(item as Note);
-            } else {
-              lookupIndices.push(i);
-              lookupIds.push(NoteId.fromHex((item as NoteId).toString()));
-            }
-          }
-
-          if (lookupIds.length > 0) {
-            // Snapshot id strings before handing the array to NoteFilter
-            const lookupIdStrings = lookupIds.map((id) => id.toString());
-            const filter = new NoteFilter(NoteFilterTypes.List, lookupIds);
-            const noteRecords = await client.getInputNotes(filter);
-
-            if (noteRecords.length !== lookupIdStrings.length) {
-              throw new Error("Some notes could not be found for provided IDs");
+          let txRequest;
+          try {
+            for (let i = 0; i < options.notes.length; i++) {
+              const item = options.notes[i];
+              if (typeof item === "string") {
+                lookupIndices.push(i);
+                lookupIds.push(NoteId.fromHex(item));
+              } else if (
+                item !== null &&
+                typeof item === "object" &&
+                typeof (item as InputNoteRecord).toNote === "function"
+              ) {
+                resolved[i] = (item as InputNoteRecord).toNote();
+              } else if (
+                item !== null &&
+                typeof item === "object" &&
+                typeof (item as Note).id === "function"
+              ) {
+                resolved[i] = copyNote(item as Note);
+              } else {
+                lookupIndices.push(i);
+                lookupIds.push(NoteId.fromHex((item as NoteId).toString()));
+              }
             }
 
-            // Match returned records back to their original positions by ID.
-            // `InputNoteRecord.id()` is now `NoteId | undefined` on the 0.15
-            // surface (partial / metadata-less notes have no id); records
-            // returned from a list-by-id lookup always carry one, so a
-            // missing id here is a degenerate Store invariant violation.
-            const recordById = new Map(
-              noteRecords.map((r) => {
-                const id = r.id();
-                if (!id) {
-                  throw new Error(
-                    "getInputNotes returned a record without a note id"
-                  );
-                }
-                return [id.toString(), r];
-              })
-            );
-            for (let j = 0; j < lookupIndices.length; j++) {
-              const record = recordById.get(lookupIdStrings[j]);
-              if (!record) {
+            if (lookupIds.length > 0) {
+              // Snapshot id strings before handing the array to NoteFilter
+              const lookupIdStrings = lookupIds.map((id) => id.toString());
+              filter = new NoteFilter(NoteFilterTypes.List, lookupIds);
+              lookupIdsMoved = true;
+              const noteRecords = await client.getInputNotes(filter);
+              filterMoved = true;
+
+              if (noteRecords.length !== lookupIdStrings.length) {
                 throw new Error(
                   "Some notes could not be found for provided IDs"
                 );
               }
-              resolved[lookupIndices[j]] = record.toNote();
+
+              // Match returned records back to their original positions by ID.
+              // `InputNoteRecord.id()` is now `NoteId | undefined` on the 0.15
+              // surface (partial / metadata-less notes have no id); records
+              // returned from a list-by-id lookup always carry one, so a
+              // missing id here is a degenerate Store invariant violation.
+              const recordById = new Map(
+                noteRecords.map((r) => {
+                  const id = r.id();
+                  if (!id) {
+                    throw new Error(
+                      "getInputNotes returned a record without a note id"
+                    );
+                  }
+                  return [id.toString(), r];
+                })
+              );
+              for (let j = 0; j < lookupIndices.length; j++) {
+                const record = recordById.get(lookupIdStrings[j]);
+                if (!record) {
+                  throw new Error(
+                    "Some notes could not be found for provided IDs"
+                  );
+                }
+                resolved[lookupIndices[j]] = record.toNote();
+              }
+            }
+
+            const notes = resolved;
+
+            // Naming the consuming account lets the request omit fee conversion
+            // info for auth components that cannot read it.
+            txRequest = await client.newConsumeTransactionRequest(
+              notes,
+              accountIdObj
+            );
+            notesMoved = true;
+          } finally {
+            if (!lookupIdsMoved) {
+              for (const id of lookupIds) freeLive(id);
+            }
+            if (filter && !filterMoved) {
+              freeLive(filter);
+            }
+            if (!notesMoved) {
+              for (const note of resolved) freeLive(note);
             }
           }
-
-          const notes = resolved;
-
-          // Naming the consuming account lets the request omit fee conversion
-          // info for auth components that cannot read it.
-          const txRequest = await client.newConsumeTransactionRequest(
-            notes,
-            accountIdObj
-          );
           const txId = prover
             ? await client.submitNewTransactionWithProver(
                 accountIdObj,

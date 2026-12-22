@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
-import { NoteId } from "@miden-sdk/miden-sdk";
+import { NoteFilter, NoteId } from "@miden-sdk/miden-sdk";
 import type { Note } from "@miden-sdk/miden-sdk";
 import { useConsume } from "../../hooks/useConsume";
 import { useMiden } from "../../context/MidenProvider";
@@ -318,6 +318,405 @@ describe("useConsume", () => {
       });
 
       expect(passedNoteIds).toEqual([["0xfirst", "0xstored", "0xlast"]]);
+    });
+  });
+
+  describe("error-path handle cleanup", () => {
+    const createTrackedNote = (hex: string) => {
+      const free = vi.fn(function (this: {
+        __wbg_ptr: number;
+        _live: boolean;
+      }) {
+        this.__wbg_ptr = 0;
+        this._live = false;
+      });
+      return {
+        _live: true,
+        __wbg_ptr: 1,
+        free,
+        id(this: { _live: boolean }) {
+          if (!this._live) throw new Error("null pointer passed to rust");
+          return { toString: () => hex };
+        },
+      } as unknown as Note & {
+        _live: boolean;
+        __wbg_ptr: number;
+        free: ReturnType<typeof vi.fn>;
+      };
+    };
+
+    const createTrackedNoteId = (hex: string) => {
+      const free = vi.fn(function (this: {
+        __wbg_ptr: number;
+        _live: boolean;
+      }) {
+        this.__wbg_ptr = 0;
+        this._live = false;
+      });
+      return {
+        _hex: hex,
+        _live: true,
+        __wbg_ptr: 1,
+        free,
+        toString(this: { _live: boolean; _hex: string }) {
+          if (!this._live) throw new Error("invalid NoteId handle");
+          return this._hex;
+        },
+      } as unknown as NoteId & {
+        _live: boolean;
+        __wbg_ptr: number;
+        free: ReturnType<typeof vi.fn>;
+      };
+    };
+
+    it("frees copied Note and NoteId handles when the resolution loop throws", async () => {
+      const allocatedIds: Array<ReturnType<typeof createTrackedNoteId>> = [];
+      const origFromHex = NoteId.fromHex;
+      const fromHexMock = vi.mocked(origFromHex);
+      fromHexMock.mockImplementationOnce((hex: string) => {
+        const handle = createTrackedNoteId(hex);
+        allocatedIds.push(handle);
+        return handle;
+      });
+      fromHexMock.mockImplementationOnce(() => {
+        throw new Error("bad hex");
+      });
+
+      const noteFree = vi.fn();
+      const record = {
+        id: () => ({ toString: () => "0xrec" }),
+        toNote: () => ({
+          _live: true,
+          __wbg_ptr: 1,
+          free: noteFree,
+          id: () => ({ toString: () => "0xrec" }),
+        }),
+      };
+
+      const mockClient = createMockWebClient();
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [record as never, "0xfirst", "not-hex"],
+          })
+        ).rejects.toThrow("bad hex");
+      });
+
+      expect(noteFree).toHaveBeenCalledTimes(1);
+      expect(allocatedIds[0].free).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees only unmoved NoteIds and resolved Notes when NoteFilter throws", async () => {
+      const allocatedIds: Array<ReturnType<typeof createTrackedNoteId>> = [];
+      const fromHexMock = vi.mocked(NoteId.fromHex);
+      fromHexMock
+        .mockImplementationOnce((hex: string) => {
+          const handle = createTrackedNoteId(hex);
+          allocatedIds.push(handle);
+          return handle;
+        })
+        .mockImplementationOnce((hex: string) => {
+          const handle = createTrackedNoteId(hex);
+          allocatedIds.push(handle);
+          return handle;
+        });
+
+      const filterMock = vi.mocked(NoteFilter);
+      filterMock.mockImplementationOnce((_type: unknown, ids?: unknown) => {
+        const first = (ids as Array<{ __wbg_ptr: number; _live: boolean }>)[0];
+        first.__wbg_ptr = 0;
+        first._live = false;
+        throw new Error("invalid NoteId");
+      });
+
+      const noteFree = vi.fn();
+      const record = {
+        id: () => ({ toString: () => "0xrec" }),
+        toNote: () => ({
+          _live: true,
+          __wbg_ptr: 1,
+          free: noteFree,
+          id: () => ({ toString: () => "0xrec" }),
+        }),
+      };
+
+      const mockClient = createMockWebClient();
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [record as never, "0xid1", "0xid2"],
+          })
+        ).rejects.toThrow("invalid NoteId");
+      });
+
+      expect(allocatedIds[0].free).not.toHaveBeenCalled();
+      expect(allocatedIds[1].free).toHaveBeenCalledTimes(1);
+      expect(noteFree).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees filter and resolved Notes when getInputNotes rejects before WASM", async () => {
+      const filterFree = vi.fn();
+      const filterMock = vi.mocked(NoteFilter);
+      filterMock.mockImplementationOnce((_type: unknown, ids?: unknown) => {
+        for (const id of (ids as Array<{ _live: boolean }>) ?? []) {
+          id._live = false;
+        }
+        return { __wbg_ptr: 1, free: filterFree } as never;
+      });
+
+      const noteFree = vi.fn();
+      const record = {
+        id: () => ({ toString: () => "0xrec" }),
+        toNote: () => ({
+          _live: true,
+          __wbg_ptr: 1,
+          free: noteFree,
+          id: () => ({ toString: () => "0xrec" }),
+        }),
+      };
+
+      const mockClient = createMockWebClient({
+        getInputNotes: vi
+          .fn()
+          .mockRejectedValue(new Error("WebClient terminated")),
+      });
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [record as never, "0xid1"],
+          })
+        ).rejects.toThrow("WebClient terminated");
+      });
+
+      expect(filterFree).toHaveBeenCalledTimes(1);
+      expect(noteFree).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees resolved Notes on missing-record, missing-id, and record.toNote errors without re-freeing moved ids", async () => {
+      const fromHexMock = vi.mocked(NoteId.fromHex);
+      const idFree = vi.fn();
+      fromHexMock.mockImplementationOnce((hex: string) => {
+        const handle = createTrackedNoteId(hex);
+        handle.free = idFree;
+        return handle;
+      });
+
+      const firstRecordNoteFree = vi.fn();
+      const filterFree = vi.fn();
+      vi.mocked(NoteFilter).mockImplementationOnce(
+        (_type: unknown, ids?: unknown) => {
+          for (const id of (ids as Array<{
+            __wbg_ptr: number;
+            _live: boolean;
+          }>) ?? []) {
+            id.__wbg_ptr = 0;
+            id._live = false;
+          }
+          return { __wbg_ptr: 0, free: filterFree } as never;
+        }
+      );
+
+      const mockClient = createMockWebClient({
+        getInputNotes: vi.fn().mockResolvedValue([]),
+      });
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [
+              {
+                id: () => ({ toString: () => "0xrec" }),
+                toNote: () => ({
+                  _live: true,
+                  __wbg_ptr: 1,
+                  free: firstRecordNoteFree,
+                  id: () => ({ toString: () => "0xrec" }),
+                }),
+              } as never,
+              "0xmissing",
+            ],
+          })
+        ).rejects.toThrow("Some notes could not be found for provided IDs");
+      });
+
+      expect(firstRecordNoteFree).toHaveBeenCalledTimes(1);
+      expect(idFree).not.toHaveBeenCalled();
+      expect(filterFree).not.toHaveBeenCalled();
+
+      const secondNoteFree = vi.fn();
+      mockClient.getInputNotes.mockResolvedValueOnce([
+        {
+          id: () => undefined,
+          toNote: vi.fn(),
+        },
+      ]);
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [
+              {
+                id: () => ({ toString: () => "0xrec2" }),
+                toNote: () => ({
+                  _live: true,
+                  __wbg_ptr: 1,
+                  free: secondNoteFree,
+                  id: () => ({ toString: () => "0xrec2" }),
+                }),
+              } as never,
+              "0xnoid",
+            ],
+          })
+        ).rejects.toThrow("getInputNotes returned a record without a note id");
+      });
+      expect(secondNoteFree).toHaveBeenCalledTimes(1);
+
+      const unwrappedFree = vi.fn();
+      mockClient.getInputNotes.mockResolvedValueOnce([
+        {
+          id: () => ({ toString: () => "0xok" }),
+          toNote: () => ({
+            _live: true,
+            __wbg_ptr: 1,
+            free: unwrappedFree,
+            id: () => ({ toString: () => "0xok" }),
+          }),
+        },
+        {
+          id: () => ({ toString: () => "0xbomb" }),
+          toNote: () => {
+            throw new Error("toNote failed");
+          },
+        },
+      ]);
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: ["0xok", "0xbomb"],
+          })
+        ).rejects.toThrow("toNote failed");
+      });
+      expect(unwrappedFree).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees live resolved Notes on pre-WASM newConsumeTransactionRequest rejection and skips already-moved Notes", async () => {
+      const liveNote = createTrackedNote("0xlive");
+      const movedNote = createTrackedNote("0xmoved");
+
+      const mockClient = createMockWebClient({
+        getInputNotes: vi.fn().mockResolvedValue([
+          { id: () => ({ toString: () => "0xlive" }), toNote: () => liveNote },
+          {
+            id: () => ({ toString: () => "0xmoved" }),
+            toNote: () => movedNote,
+          },
+        ]),
+        newConsumeTransactionRequest: vi
+          .fn()
+          .mockImplementationOnce(async () => {
+            movedNote.__wbg_ptr = 0;
+            movedNote._live = false;
+            throw new Error("WebClient terminated");
+          }),
+      });
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: ["0xlive", "0xmoved"],
+          })
+        ).rejects.toThrow("WebClient terminated");
+      });
+
+      expect(liveNote.free).toHaveBeenCalledTimes(1);
+      expect(movedNote.free).not.toHaveBeenCalled();
+    });
+
+    it("does not call free on transferred handles when consume succeeds", async () => {
+      const allocatedId = createTrackedNoteId("0xok");
+      vi.mocked(NoteId.fromHex).mockImplementationOnce(() => allocatedId);
+      const filterFree = vi.fn();
+      vi.mocked(NoteFilter).mockImplementationOnce(
+        (_type: unknown, ids?: unknown) => {
+          for (const id of (ids as Array<{ _live: boolean }>) ?? []) {
+            id._live = false;
+          }
+          return { free: filterFree } as never;
+        }
+      );
+      const resolvedNote = createTrackedNote("0xok");
+      const mockClient = createMockWebClient({
+        getInputNotes: vi.fn().mockResolvedValue([
+          {
+            id: () => ({ toString: () => "0xok" }),
+            toNote: () => resolvedNote,
+          },
+        ]),
+        newConsumeTransactionRequest: vi
+          .fn()
+          .mockResolvedValue(createMockTransactionRequest()),
+        submitNewTransaction: vi
+          .fn()
+          .mockResolvedValue(createMockTransactionId("0xtx")),
+      });
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useConsume());
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: ["0xok"],
+          })
+        ).resolves.toEqual({ transactionId: "0xtx" });
+      });
+
+      expect(allocatedId.free).not.toHaveBeenCalled();
+      expect(filterFree).not.toHaveBeenCalled();
+      expect(resolvedNote.free).not.toHaveBeenCalled();
     });
   });
 
