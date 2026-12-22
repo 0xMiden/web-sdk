@@ -271,8 +271,9 @@ pub struct WebClient {
     /// Source manager cloned when building `CodeBuilder` instances. Stored outside `inner` so
     /// `createCodeBuilder()` does not wait behind sync or proving.
     source_manager: std::sync::RwLock<Option<Arc<dyn SourceManagerSync>>>,
-    /// Fee faucet the caller declared at creation, or the mock chain's own. What `feeFaucetId()`
-    /// reports until the first sync stores the protocol configuration the chain commits to.
+    /// Fee faucet the caller declared at creation, or the mock chain's own. Used as a fallback by
+    /// `feeFaucetId()` when the store lacks the protocol configuration for the block at the sync
+    /// height.
     fee_faucet: std::sync::RwLock<Option<NativeAccountId>>,
     mock_rpc_api: AsyncCell<Option<Arc<MockRpcApi>>>,
     mock_note_transport_api: AsyncCell<Option<Arc<MockNoteTransportApi>>>,
@@ -786,6 +787,11 @@ impl WebClient {
             fee_faucet,
         )
         .await?;
+
+        // Clear any mock handles left over if this WebClient previously held a mock client on
+        // a different db_path.
+        *self.mock_rpc_api.lock().await = None;
+        *self.mock_note_transport_api.lock().await = None;
 
         Ok("Client created successfully".to_string())
     }

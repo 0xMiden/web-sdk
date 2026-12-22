@@ -838,8 +838,9 @@ function ImportAndInspect({ accountIdHex }: { accountIdHex: string }) {
   const { account, assets, getBalance, refetch } = useAccount(accountIdHex);
 
   async function load() {
-    await importAccount({ type: "id", accountId: accountIdHex });
+    // Imports by ID fetch at the client's sync height, so sync first.
     await sync();
+    await importAccount({ type: "id", accountId: accountIdHex });
     await refetch();
   }
   // Render account.id, syncHeight, balances...

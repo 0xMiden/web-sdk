@@ -13,32 +13,27 @@ mockTest.describe("external keystore with getKey only", () => {
   mockTest(
     "rejects missing-insertKey writes and preserves matching-key imports",
     async ({ page }) => {
-      let accountDetailsCalls = 0;
+      let unexpectedRpcCalls = 0;
       // Creating a client fetches the genesis block header with the protocol configuration it
       // commits to, and checks one against the other, so that request goes to the node. Every
       // other request gets "not found".
       const rpcUrl = getRpcUrl();
-      await page.route(
-        `${rpcUrl}/miden.node.v1.NodeService/*`,
-        async (route) => {
-          const url = route.request().url();
-          if (url.endsWith("/GetBlockHeaderByNumber")) {
-            await route.continue();
-            return;
-          }
-          if (url.endsWith("/GetAccountDetails")) {
-            accountDetailsCalls += 1;
-          }
-          await route.fulfill({
-            status: 200,
-            contentType: "application/grpc-web+proto",
-            body: grpcFrame(
-              Buffer.from("grpc-status: 5\r\ngrpc-message: mock not found\r\n"),
-              0x80
-            ),
-          });
+      await page.route(`${rpcUrl}/*`, async (route) => {
+        const url = route.request().url();
+        if (url.endsWith("/GetBlockHeaderByNumber")) {
+          await route.continue();
+          return;
         }
-      );
+        unexpectedRpcCalls += 1;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/grpc-web+proto",
+          body: grpcFrame(
+            Buffer.from("grpc-status: 5\r\ngrpc-message: mock not found\r\n"),
+            0x80
+          ),
+        });
+      });
 
       const result = await page.evaluate(async (rpcUrl) => {
         const w = window;
@@ -256,7 +251,7 @@ mockTest.describe("external keystore with getKey only", () => {
       expect(result.importMissing.indexedDbMappings).toBe(0);
 
       expect(result.seedMissing.error).toMatch(/insertKey/i);
-      expect(accountDetailsCalls).toBe(0);
+      expect(unexpectedRpcCalls).toBe(0);
       expect(result.seedMissing.trackedAccounts).toBe(0);
       expect(result.seedMissing.hasLocalSecret).toBe(false);
       expect(result.seedMissing.localMappings).toBe(0);

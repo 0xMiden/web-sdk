@@ -35,6 +35,8 @@ type AccountFileWithAccount = AccountFileType & {
 
 /**
  * Hook to import existing accounts into the client.
+ * Imports by `type: "id"` or `type: "seed"` fetch at the client's sync height,
+ * so sync after the account is created on-chain and before importing.
  * If its client is replaced, the import stops making SDK calls and publishes no
  * result or error. It returns an Account already obtained, or rejects with
  * "Miden client is not ready" if no Account has been obtained.
