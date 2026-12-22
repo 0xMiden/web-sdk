@@ -601,10 +601,15 @@ const renderSigner = async (props, options = {}) => {
   let unmount;
   const cleanup = () => {
     try {
-      if (options.onUnmount) {
-        options.onUnmount();
+      try {
+        if (unmount) {
+          act(() => {
+            unmount();
+          });
+        }
+      } finally {
+        options.onUnmount?.();
       }
-      unmount?.();
     } finally {
       restore();
     }
@@ -615,6 +620,7 @@ const renderSigner = async (props, options = {}) => {
         throw new Error("render failed");
       }
       signer = React.useContext(mocks.SignerContext);
+      React.useEffect(() => () => options.onEffectCleanup?.(), []);
       return null;
     };
     ({ rerender, unmount } = await renderProvider(ParaSignerProvider, mocks, {
@@ -747,12 +753,16 @@ test("signing calls the latest customSignConfirmStep", async () => {
 test("renderSigner restores Module._load when setup assertion fails", async () => {
   const originalLoad = Module._load;
   let unmounted = false;
+  let childCleanedUp = false;
   try {
     await assert.rejects(
       renderSigner(
         {},
         {
           isLoggedIn: false,
+          onEffectCleanup: () => {
+            childCleanedUp = true;
+          },
           onUnmount: () => {
             unmounted = true;
           },
@@ -760,6 +770,7 @@ test("renderSigner restores Module._load when setup assertion fails", async () =
       ),
       /ERR_ASSERTION|false !== true|Expected values to be strictly equal/
     );
+    assert.strictEqual(childCleanedUp, true);
     assert.strictEqual(unmounted, true);
     assert.strictEqual(Module._load, originalLoad);
   } finally {
@@ -785,9 +796,13 @@ test("renderSigner restores Module._load when renderProvider throws", async () =
 
 test("renderSigner restores Module._load when unmount throws in cleanup", async () => {
   const originalLoad = Module._load;
+  let childCleanedUp = false;
   const { cleanup } = await renderSigner(
     {},
     {
+      onEffectCleanup: () => {
+        childCleanedUp = true;
+      },
       onUnmount: () => {
         throw new Error("unmount failed");
       },
@@ -795,6 +810,7 @@ test("renderSigner restores Module._load when unmount throws in cleanup", async 
   );
   try {
     assert.throws(() => cleanup(), /unmount failed/);
+    assert.strictEqual(childCleanedUp, true);
     assert.strictEqual(Module._load, originalLoad);
   } finally {
     Module._load = originalLoad;
