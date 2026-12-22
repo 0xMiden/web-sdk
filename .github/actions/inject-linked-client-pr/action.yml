@@ -172,13 +172,23 @@ runs:
         # action's docstring already says "merged PR is acceptable, cargo
         # will resolve to the head sha which still exists" — this is what
         # makes that claim actually true.
+        # Inject linked-client-pr heredoc reads untrusted values from env so
+        # characters like `"` in a fork branch name cannot inject Python code.
         url="https://github.com/${HEAD_OWNER}/${HEAD_REPO}.git"
-        python3 <<PY
-        import re
+        LINKED_URL="$url" LINKED_REPO="$REPO" LINKED_NUM="$NUM" \
+          LINKED_HEAD_OWNER="$HEAD_OWNER" LINKED_HEAD_REPO="$HEAD_REPO" \
+          LINKED_HEAD_REF="$HEAD_REF" LINKED_HEAD_SHA="$HEAD_SHA" \
+          LINKED_MERGED="$MERGED" python3 <<'PY'
+        import os, re
         path = "Cargo.toml"
-        url = "${url}"
-        ref = "${HEAD_REF}"
-        sha = "${HEAD_SHA}"
+        url = os.environ["LINKED_URL"]
+        repo = os.environ["LINKED_REPO"]
+        num = os.environ["LINKED_NUM"]
+        head_owner = os.environ["LINKED_HEAD_OWNER"]
+        head_repo = os.environ["LINKED_HEAD_REPO"]
+        ref = os.environ["LINKED_HEAD_REF"]
+        sha = os.environ["LINKED_HEAD_SHA"]
+        merged = os.environ["LINKED_MERGED"]
         mark_begin = "# >>>>>>> linked-client-pr (auto-injected by .github/actions/inject-linked-client-pr) >>>>>>>"
         mark_end   = "# <<<<<<< linked-client-pr <<<<<<<"
 
@@ -188,8 +198,7 @@ runs:
         dep_re = re.compile(r'^(?P<name>miden-client(?:-[a-z0-9-]+)?)\s*=\s*(?P<rhs>.+)$')
 
         def pinned(ln):
-            # A path dep is a workspace member, not a rust-sdk crate. No
-            # backticks here: this heredoc is unquoted and bash would run them.
+            # A path dep is a workspace member, not a rust-sdk crate.
             m = dep_re.match(ln)
             if m and re.search(r'\bpath\s*=', m.group('rhs')):
                 return None
@@ -213,9 +222,9 @@ runs:
         for ln in lines:
             if not inserted and pinned(ln):
                 out.append(mark_begin + "\n")
-                out.append(f"# Source: PR description marker \"Client PR: ${REPO}#${NUM}\".\n")
-                out.append(f"# Pin tip: ${HEAD_SHA} on ${HEAD_OWNER}/${HEAD_REPO}@${HEAD_REF}.\n")
-                out.append(f"# Merged: ${MERGED}. Runner-local override; never committed.\n")
+                out.append(f"# Source: PR description marker \"Client PR: {repo}#{num}\".\n")
+                out.append(f"# Pin tip: {sha} on {head_owner}/{head_repo}@{ref}.\n")
+                out.append(f"# Merged: {merged}. Runner-local override; never committed.\n")
                 out.append("# Original lines (do not edit):\n")
                 for c in captured:
                     out.append("#  " + c + "\n")
