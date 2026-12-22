@@ -274,6 +274,13 @@ function patchSdkPrototypes(rawSdk) {
   for (const [cls, aliases] of [
     [rawSdk.Account, { to_commitment: "toCommitment" }],
     [rawSdk.AccountHeader, { to_commitment: "toCommitment" }],
+    [
+      rawSdk.SlotAndKeys,
+      {
+        storage_map_keys: "storageMapKeys",
+        storage_slot_name: "storageSlotName",
+      },
+    ],
   ]) {
     if (!cls?.prototype) continue;
     for (const [snake, camel] of Object.entries(aliases)) {
