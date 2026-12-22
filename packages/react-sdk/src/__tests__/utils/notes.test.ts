@@ -317,7 +317,7 @@ describe("NoteArray mock fidelity", () => {
     const borrowed = makeHandle();
     const pushed = new NoteArray();
     pushed.push(borrowed as never);
-    const borrowedClone = pushed.get(0) as typeof borrowed;
+    const borrowedClone = pushed.get(0) as unknown as typeof borrowed;
     expect(borrowedClone.free).not.toBe(borrowed.free);
     borrowedClone.free();
     expect(borrowedClone._live).toBe(false);
@@ -328,7 +328,7 @@ describe("NoteArray mock fidelity", () => {
 
     const moved = makeHandle();
     const constructed = new NoteArray([moved as never]);
-    const movedClone = constructed.get(0) as typeof moved;
+    const movedClone = constructed.get(0) as unknown as typeof moved;
     expect(movedClone.free).not.toBe(moved.free);
     movedClone.free();
     expect(movedClone._live).toBe(false);
