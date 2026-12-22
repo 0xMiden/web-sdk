@@ -20,11 +20,7 @@ use miden_client_proto::encode;
 use serde::Serialize;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use super::js_bindings::{
-    idxdb_insert_transaction_logs,
-    idxdb_insert_transaction_script,
-    idxdb_upsert_transaction_record,
-};
+use super::js_bindings::idxdb_insert_proven_transaction_data;
 use super::models::TransactionLogIdxdbObject;
 use crate::bytes::{FromStoreBytes, ToStoreBytes};
 use crate::promise::await_ok;
@@ -113,11 +109,19 @@ pub async fn insert_proven_transaction_data(
         serde_wasm_bindgen::to_value(&serialize_transaction_logs(executed_transaction.logs()))
             .map_err(|err| StoreError::DatabaseError(format!("serialization error: {err}")))?;
 
-    upsert_transaction_record(db_id, &transaction_record).await?;
-
-    let promise =
-        idxdb_insert_transaction_logs(db_id, transaction_record.id.as_word().to_hex(), logs);
-    await_ok(promise, "failed to insert transaction logs").await?;
+    let serialized_data = serialize_transaction_record(&transaction_record);
+    let promise = idxdb_insert_proven_transaction_data(
+        db_id,
+        serialized_data.id,
+        serialized_data.details,
+        serialized_data.block_num,
+        serialized_data.status_variant,
+        serialized_data.status,
+        logs,
+        serialized_data.script_root,
+        serialized_data.tx_script,
+    );
+    await_ok(promise, "failed to insert proven transaction data").await?;
 
     Ok(())
 }
@@ -191,30 +195,4 @@ pub(crate) fn serialize_transaction_record(
         status_variant: transaction_record.status.variant() as u8,
         status: encode(&transaction_record.status),
     }
-}
-
-/// Updates the transaction record in the database, inserting it if it doesn't exist.
-pub(crate) async fn upsert_transaction_record(
-    db_id: &str,
-    transaction: &TransactionRecord,
-) -> Result<(), StoreError> {
-    let serialized_data = serialize_transaction_record(transaction);
-
-    if let Some(root) = serialized_data.script_root.clone() {
-        let promise = idxdb_insert_transaction_script(db_id, root, serialized_data.tx_script);
-        await_ok(promise, "failed to insert script").await?;
-    }
-
-    let promise = idxdb_upsert_transaction_record(
-        db_id,
-        serialized_data.id,
-        serialized_data.details,
-        serialized_data.block_num,
-        serialized_data.status_variant,
-        serialized_data.status,
-        serialized_data.script_root,
-    );
-    await_ok(promise, "failed to insert transaction data").await?;
-
-    Ok(())
 }

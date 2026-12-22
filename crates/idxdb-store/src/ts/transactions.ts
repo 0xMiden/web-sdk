@@ -202,8 +202,7 @@ interface ProcessedTransactionLog {
 export async function insertTransactionLogs(
   dbId: string,
   transactionId: string,
-  logs: JsTransactionLog[],
-  tx?: Transaction
+  logs: JsTransactionLog[]
 ) {
   try {
     const db = getDatabase(dbId);
@@ -215,24 +214,58 @@ export async function insertTransactionLogs(
       content: new Uint8Array(log.content),
     }));
 
-    const writeLogs = async (activeTx: Transaction) => {
-      await activeTx.transactionLogs
+    await db.dexie.transaction("rw", db.transactionLogs, async () => {
+      await db.transactionLogs
         .where("[transactionId+logIndex]")
         .between([transactionId, 0], [transactionId, Infinity], true, true)
         .delete();
       if (rows.length > 0) {
-        await activeTx.transactionLogs.bulkPut(rows);
+        await db.transactionLogs.bulkPut(rows);
       }
-    };
-
-    if (tx) {
-      await writeLogs(tx);
-    } else {
-      await db.dexie.transaction("rw", db.transactionLogs, writeLogs);
-    }
+    });
   } catch (error) {
     logWebStoreError(error, "Failed to insert transaction logs");
-    throw error;
+  }
+}
+
+/**
+ * Inserts a transaction script (when present), transaction record, and logs atomically in a
+ * single IndexedDB transaction.
+ */
+export async function insertProvenTransactionData(
+  dbId: string,
+  transactionId: string,
+  details: Uint8Array,
+  blockNum: number,
+  statusVariant: number,
+  status: Uint8Array,
+  logs: JsTransactionLog[],
+  scriptRoot?: Uint8Array,
+  txScript?: Uint8Array
+) {
+  try {
+    const db = getDatabase(dbId);
+    await db.dexie.transaction(
+      "rw",
+      [db.transactionScripts, db.transactions, db.transactionLogs],
+      async () => {
+        if (scriptRoot && txScript) {
+          await insertTransactionScript(dbId, scriptRoot, txScript);
+        }
+        await upsertTransactionRecord(
+          dbId,
+          transactionId,
+          details,
+          blockNum,
+          statusVariant,
+          status,
+          scriptRoot
+        );
+        await insertTransactionLogs(dbId, transactionId, logs);
+      }
+    );
+  } catch (error) {
+    logWebStoreError(error, "Failed to insert proven transaction data");
   }
 }
 

@@ -4,6 +4,7 @@ import { openDatabase, getDatabase } from "./schema.js";
 import {
   getTransactionLogs,
   getTransactions,
+  insertProvenTransactionData,
   insertTransactionLogs,
   insertTransactionScript,
   upsertTransactionRecord,
@@ -471,6 +472,34 @@ describe("transactions", () => {
 
     await insertTransactionLogs(dbId, "tx-overwrite", []);
     expect(await getTransactionLogs(dbId, "tx-overwrite")).toEqual([]);
+  });
+
+  it("rolls back script and transaction record when insertProvenTransactionData fails writing logs", async () => {
+    const dbId = await openTestDb();
+    const db = getDatabase(dbId);
+    const scriptRoot = new Uint8Array(32).fill(7);
+    const spy = vi
+      .spyOn(db.transactionLogs, "bulkPut")
+      .mockRejectedValueOnce(new Error("log write failed"));
+
+    await expect(
+      insertProvenTransactionData(
+        dbId,
+        "tx-atomic-fail",
+        new Uint8Array([1, 2]),
+        5,
+        0,
+        new Uint8Array([0]),
+        [{ emitter: "0x1", topic: TOPIC_A, content: WORD }],
+        scriptRoot,
+        new Uint8Array([9, 8])
+      )
+    ).rejects.toThrow("log write failed");
+
+    spy.mockRestore();
+    expect(await db.transactions.get("tx-atomic-fail")).toBeUndefined();
+    expect(await db.transactionScripts.count()).toBe(0);
+    expect(await db.transactionLogs.count()).toBe(0);
   });
 
   it("filters transactions by numeric status variant and rejects empty status filters", async () => {
