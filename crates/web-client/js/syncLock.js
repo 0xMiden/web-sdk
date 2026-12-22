@@ -234,14 +234,32 @@ export function coalesceRun(
 /**
  * Run `fn` under the sync lock for (dbId, methodId).
  *
- * Concurrent calls with the same (dbId, methodId) share the same promise
- * (coalescing). Concurrent calls on the same dbId with different methodIds
- * serialize via the Web Lock.
+ * Concurrent calls with the same (dbId, methodId) coalesce through the
+ * module-local `inFlight` map in the current JS realm (separate from
+ * `WebClient._syncRuns`, which is per client and epoch-gated), so calls in
+ * other realms or tabs serialize on the lock rather than coalescing. A joiner
+ * skips its own `fn` and returns the first caller's promise verbatim
+ * (including if it hangs or rejects). A registered run stays joinable for
+ * 5 minutes (`MAX_JOIN_AGE_MS`); later callers start a new run queued behind
+ * the lock.
  *
- * It is the store lock a `WebClient` takes on the store named `dbId`, and it
- * is not reentrant: `fn` must not wait, directly or through any lock or
+ * Concurrent calls on the same `dbId` with different `methodId`s serialize via
+ * Web Locks (`navigator.locks.request`), or degrade to a per-realm,
+ * per-`dbId` in-process promise chain (`fallbackTails`) when Web Locks are
+ * unavailable. Non-coalesced waiters reject after 10 minutes
+ * (`LOCK_WAIT_TIMEOUT_MS`) without running `fn` on both Web Locks and the
+ * per-realm fallback; an already-started holder is never aborted.
+ *
+ * It is the store lock a `WebClient` takes on the store named `dbId` (for
+ * clients that omit `storeName`, use `resolveStoreName(nodeUrl, storeName)`),
+ * and it is not reentrant: `fn` must not wait, directly or through any lock or
  * queue, for anything that waits for a call on a client of that store.
  *
+ * - Re-entering `withSyncLock` with the same `(dbId, methodId)` within
+ *   5 minutes returns the outer pending promise after `runUnderLock` cleared
+ *   its waiter timer, causing a permanent self-deadlock while holding the lock
+ *   indefinitely. Re-entering with a different `methodId` stalls waiting for
+ *   the lock until the 10-minute `LOCK_WAIT_TIMEOUT_MS` rejects.
  * - Any call on such a client, not only its store-locked calls (`syncState`,
  *   `syncChain`, `syncNoteTransport`, `importNoteFile` or `notes.import`,
  *   `fetchPrivateNotes` or `notes.fetchPrivate`, and
@@ -259,7 +277,7 @@ export function coalesceRun(
  *   its init sync, or an application mutex around `_withInnerWebClient`.
  *
  * Every client on the store stalls until the waiting store-locked call's bound
- * runs out and it rejects.
+ * runs out and it rejects (or indefinitely on a same-key self-deadlock).
  *
  * @param {string} dbId - Database ID
  * @param {string} methodId - Method identifier (see MethodName constants)
