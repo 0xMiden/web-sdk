@@ -570,3 +570,338 @@ test("ParaProvider receives stable config objects across re-renders", async () =
     restore();
   }
 });
+
+// Renders the provider around a harness that reads the SignerContext, with a
+// signCb that runs the confirmation options it was built with.
+const renderSigner = async (props, options = {}) => {
+  const state = {
+    isLoggedIn: options.isLoggedIn ?? true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const signatures = [];
+  const sentinelSignature = new Uint8Array(67).fill(7);
+  mocks["@miden-sdk/para"].signCb =
+    (para, wallet, showSigningModal, customSignConfirmStep) =>
+    async (pubKey, signingInputs) => {
+      signatures.push({
+        para,
+        walletId: wallet.id,
+        showSigningModal,
+        pubKey,
+        signingInputs,
+      });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      return sentinelSignature;
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  let signer;
+  let rerender;
+  let unmount;
+  const cleanup = () => {
+    try {
+      try {
+        if (unmount) {
+          act(() => {
+            unmount();
+          });
+        }
+      } finally {
+        options.onUnmount?.();
+      }
+    } finally {
+      restore();
+    }
+  };
+  try {
+    const Harness = () => {
+      if (options.failRender) {
+        throw new Error("render failed");
+      }
+      signer = React.useContext(mocks.SignerContext);
+      React.useEffect(() => () => options.onEffectCleanup?.(), []);
+      return null;
+    };
+    ({ rerender, unmount } = await renderProvider(ParaSignerProvider, mocks, {
+      ...props,
+      children: React.createElement(Harness),
+    }));
+    assert.ok(signer, "SignerContext should be provided");
+    assert.strictEqual(signer.isConnected, true);
+  } catch (error) {
+    try {
+      cleanup();
+    } catch {
+      // Preserve the original setup error; restore() already ran in cleanup's finally.
+    }
+    throw error;
+  }
+
+  return {
+    signatures,
+    mockPara: mocks.mockPara,
+    sentinelSignature,
+    getSigner: () => signer,
+    rerender,
+    cleanup,
+  };
+};
+
+test("signing uses the showSigningModal passed after the wallet connected", async () => {
+  const {
+    signatures,
+    mockPara,
+    sentinelSignature,
+    getSigner,
+    rerender,
+    cleanup,
+  } = await renderSigner({
+    showSigningModal: false,
+  });
+
+  try {
+    const connected = getSigner();
+    const pubKey1 = new Uint8Array([1, 2, 3]);
+    const inputs1 = new Uint8Array([4, 5, 6]);
+    const pubKey2 = new Uint8Array([7, 8, 9]);
+    const inputs2 = new Uint8Array([10, 11, 12]);
+    const sig1 = await connected.signCb(pubKey1, inputs1);
+    await rerender({ showSigningModal: true });
+    const sig2 = await getSigner().signCb(pubKey2, inputs2);
+
+    assert.strictEqual(sig1, sentinelSignature);
+    assert.strictEqual(sig2, sentinelSignature);
+    assert.deepStrictEqual(signatures, [
+      {
+        para: mockPara,
+        walletId: "wallet-1",
+        showSigningModal: false,
+        pubKey: pubKey1,
+        signingInputs: inputs1,
+      },
+      {
+        para: mockPara,
+        walletId: "wallet-1",
+        showSigningModal: true,
+        pubKey: pubKey2,
+        signingInputs: inputs2,
+      },
+    ]);
+    assert.strictEqual(
+      getSigner(),
+      connected,
+      "a new prop value should not rebuild the signer context"
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("signing calls the latest customSignConfirmStep", async () => {
+  const calls = [];
+  const {
+    signatures,
+    mockPara,
+    sentinelSignature,
+    getSigner,
+    rerender,
+    cleanup,
+  } = await renderSigner({});
+
+  try {
+    const connected = getSigner();
+    const pubKey1 = new Uint8Array([21, 22]);
+    const inputs1 = new Uint8Array([31, 32]);
+    const pubKey2 = new Uint8Array([23, 24]);
+    const inputs2 = new Uint8Array([33, 34]);
+    const pubKey3 = new Uint8Array([25, 26]);
+    const inputs3 = new Uint8Array([35, 36]);
+    await rerender({ customSignConfirmStep: async () => calls.push("first") });
+    const sig1 = await getSigner().signCb(pubKey1, inputs1);
+    await rerender({
+      customSignConfirmStep: async () => {
+        throw new Error("over the limit");
+      },
+    });
+    await assert.rejects(
+      getSigner().signCb(pubKey2, inputs2),
+      /over the limit/
+    );
+    await rerender({ customSignConfirmStep: undefined });
+    const sig3 = await getSigner().signCb(pubKey3, inputs3);
+
+    assert.deepStrictEqual(calls, ["first"]);
+    assert.strictEqual(sig1, sentinelSignature);
+    assert.strictEqual(sig3, sentinelSignature);
+    assert.strictEqual(signatures.length, 3);
+    assert.strictEqual(signatures[0].para, mockPara);
+    assert.strictEqual(signatures[0].pubKey, pubKey1);
+    assert.strictEqual(signatures[0].signingInputs, inputs1);
+    assert.strictEqual(signatures[1].para, mockPara);
+    assert.strictEqual(signatures[1].pubKey, pubKey2);
+    assert.strictEqual(signatures[1].signingInputs, inputs2);
+    assert.strictEqual(signatures[2].para, mockPara);
+    assert.strictEqual(signatures[2].pubKey, pubKey3);
+    assert.strictEqual(signatures[2].signingInputs, inputs3);
+    assert.strictEqual(getSigner(), connected);
+  } finally {
+    cleanup();
+  }
+});
+
+test("renderSigner restores Module._load when setup assertion fails", async () => {
+  const originalLoad = Module._load;
+  let unmounted = false;
+  let childCleanedUp = false;
+  try {
+    await assert.rejects(
+      renderSigner(
+        {},
+        {
+          isLoggedIn: false,
+          onEffectCleanup: () => {
+            childCleanedUp = true;
+          },
+          onUnmount: () => {
+            unmounted = true;
+          },
+        }
+      ),
+      /ERR_ASSERTION|false !== true|Expected values to be strictly equal/
+    );
+    assert.strictEqual(childCleanedUp, true);
+    assert.strictEqual(unmounted, true);
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    Module._load = originalLoad;
+  }
+});
+
+test("renderSigner restores Module._load when renderProvider throws", async () => {
+  const originalLoad = Module._load;
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(
+      renderSigner({}, { failRender: true }),
+      /render failed/
+    );
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    console.error = originalConsoleError;
+    Module._load = originalLoad;
+  }
+});
+
+test("renderSigner restores Module._load when unmount throws in cleanup", async () => {
+  const originalLoad = Module._load;
+  let childCleanedUp = false;
+  const { cleanup } = await renderSigner(
+    {},
+    {
+      onEffectCleanup: () => {
+        childCleanedUp = true;
+      },
+      onUnmount: () => {
+        throw new Error("unmount failed");
+      },
+    }
+  );
+  try {
+    assert.throws(() => cleanup(), /unmount failed/);
+    assert.strictEqual(childCleanedUp, true);
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    Module._load = originalLoad;
+  }
+});
+
+test("make test runs the ParaSignerProvider regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/para\/core\/tests\/ParaSignerProvider\.test\.cjs(?:\s|$)/m
+  );
+});
+
+test("same-commit descendant effect sees updated confirmation props", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const signatures = [];
+  mocks["@miden-sdk/para"].signCb =
+    (_para, wallet, showSigningModal, customSignConfirmStep) => async () => {
+      signatures.push({ walletId: wallet.id, showSigningModal });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      return new Uint8Array(67);
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  let signer;
+  let unmount;
+  const Child = ({ trigger }) => {
+    signer = React.useContext(mocks.SignerContext);
+    React.useEffect(() => {
+      if (trigger > 0) {
+        void signer.signCb(new Uint8Array(), new Uint8Array());
+      }
+    }, [trigger]);
+    return null;
+  };
+
+  try {
+    const props = {
+      apiKey: "test-api-key",
+      environment: "DEVELOPMENT",
+      showSigningModal: false,
+      customSignConfirmStep: async () => {
+        signatures.push({ step: "initial" });
+      },
+      children: React.createElement(Child, { trigger: 0 }),
+    };
+
+    let testRenderer;
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(ParaSignerProvider, props)
+      );
+      await flushPromises();
+    });
+    unmount = () => testRenderer.unmount();
+    assert.strictEqual(signer.isConnected, true);
+    const connected = signer;
+
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(ParaSignerProvider, {
+          ...props,
+          showSigningModal: true,
+          customSignConfirmStep: async () => {
+            signatures.push({ step: "updated" });
+          },
+          children: React.createElement(Child, { trigger: 1 }),
+        })
+      );
+      await flushPromises();
+    });
+
+    assert.deepStrictEqual(signatures, [
+      { walletId: "wallet-1", showSigningModal: true },
+      { step: "updated" },
+    ]);
+    assert.strictEqual(signer, connected);
+  } finally {
+    try {
+      unmount?.();
+    } finally {
+      restore();
+    }
+  }
+});

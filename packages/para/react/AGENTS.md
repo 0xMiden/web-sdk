@@ -60,7 +60,8 @@ It renders `QueryClientProvider` and Para's `ParaProvider` internally and
 imports `@getpara/react-sdk-lite/styles.css`, so do not wrap with either of
 those yourself. Pass your own `queryClient` to share one, and
 `paraProviderConfig` to reach the rest of `ParaProvider`'s configuration.
-Other props: `showSigningModal` (default `true`), `customSignConfirmStep`,
+Other props: `showSigningModal` (default `true`) and `customSignConfirmStep`
+(both read at each signature, so a change applies without reconnecting),
 `customComponents` and `importAccountId` (both forwarded into the signer's
 `accountConfig`). `environment` accepts `"BETA"`, `"PROD"`, `"SANDBOX"`,
 `"DEV"`, `"DEVELOPMENT"` or `"PRODUCTION"`.
