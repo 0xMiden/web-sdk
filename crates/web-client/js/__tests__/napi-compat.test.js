@@ -161,6 +161,32 @@ describe("Node Option getters", () => {
   });
 });
 
+// wasm-bindgen keeps the Rust name of a method without js_name, so the
+// browser build and the generated declarations have snake_case names that
+// napi-rs turns into camelCase.
+describe("Node snake_case methods", () => {
+  it("SlotAndKeys reads its slot name and map keys by the declared names", () => {
+    const mapKeys = [{ key: 1 }];
+    class SlotAndKeys {
+      constructor(slotName, mapKeys) {
+        this.slotName = slotName;
+        this.mapKeys = mapKeys;
+      }
+      storageSlotName() {
+        return this.slotName;
+      }
+      storageMapKeys() {
+        return this.mapKeys;
+      }
+    }
+    const sdk = createSdkWrapper({ SlotAndKeys });
+    const slotAndKeys = new sdk.SlotAndKeys("miden::slot", mapKeys);
+
+    expect(slotAndKeys.storage_slot_name()).toBe("miden::slot");
+    expect(slotAndKeys.storage_map_keys()).toBe(mapKeys);
+  });
+});
+
 describe("Node Note statics", () => {
   it("passes Uint8Array bytes to a Vec<u8> static as a plain Array", () => {
     const createXReserveBurnNote = vi.fn();

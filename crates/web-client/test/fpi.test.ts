@@ -144,7 +144,13 @@ test.describe("fpi test", () => {
         await new Promise((r) => setTimeout(r, 1000));
       }
 
+      const expectedMapKeyHex = MAP_KEY.toHex();
       let slotAndKeys = new sdk.SlotAndKeys(MAP_SLOT_NAME, [MAP_KEY]);
+      // Read before fromSlotAndKeysArray takes ownership of the handle in wasm.
+      const slotNameFromAccessor = slotAndKeys.storage_slot_name();
+      const mapKeysFromAccessor = slotAndKeys
+        .storage_map_keys()
+        .map((key) => key.toHex());
       let storageRequirements =
         sdk.AccountStorageRequirements.fromSlotAndKeysArray([slotAndKeys]);
 
@@ -196,6 +202,10 @@ test.describe("fpi test", () => {
 
       return {
         skip: false,
+        expectedSlotName: MAP_SLOT_NAME,
+        expectedMapKeyHex,
+        slotNameFromAccessor,
+        mapKeysFromAccessor,
         foreignAccountIdStr,
         foreignAccountIdFromAccessor,
         hasStorageSlotRequirements,
@@ -215,6 +225,8 @@ test.describe("fpi test", () => {
       return;
     }
     expect(result.referenceBlock).toBeGreaterThan(0);
+    expect(result.slotNameFromAccessor).toBe(result.expectedSlotName);
+    expect(result.mapKeysFromAccessor).toEqual([result.expectedMapKeyHex]);
     expect(result.proofAccountId).toEqual(result.foreignAccountIdStr);
     // Asserts on the value, not just that the call returned: an accessor
     // rewired to the wrong field would still be defined.
