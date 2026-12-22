@@ -293,12 +293,18 @@ function ParaSignerProviderInner({
         // Serialize the commitment Word to Uint8Array for SignerAccountConfig
         const commitmentBytes = commitment.serialize();
 
-        const signCallback = createSignCb(
-          p,
-          signingWallet,
-          showSigningModalRef.current,
-          customSignConfirmStepRef.current
-        );
+        // Built per signature: this context outlives prop changes, so the
+        // confirmation props are read when signing, not when connecting.
+        const signCallback: SignerContextValue["signCb"] = (
+          pubKey,
+          signingInputs
+        ) =>
+          createSignCb(
+            p,
+            signingWallet,
+            showSigningModalRef.current,
+            customSignConfirmStepRef.current
+          )(pubKey, signingInputs);
 
         if (!cancelled) {
           const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");

@@ -570,3 +570,95 @@ test("ParaProvider receives stable config objects across re-renders", async () =
     restore();
   }
 });
+
+// Renders the provider around a harness that reads the SignerContext, with a
+// signCb that runs the confirmation options it was built with.
+const renderSigner = async (props) => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const signatures = [];
+  mocks["@miden-sdk/para"].signCb =
+    (_para, wallet, showSigningModal, customSignConfirmStep) => async () => {
+      signatures.push({ walletId: wallet.id, showSigningModal });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      return new Uint8Array(67);
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+  const { rerender, unmount } = await renderProvider(
+    ParaSignerProvider,
+    mocks,
+    { ...props, children: React.createElement(Harness) }
+  );
+  assert.strictEqual(signer.isConnected, true);
+
+  return {
+    signatures,
+    getSigner: () => signer,
+    rerender,
+    cleanup: () => {
+      unmount();
+      restore();
+    },
+  };
+};
+
+test("signing uses the showSigningModal passed after the wallet connected", async () => {
+  const { signatures, getSigner, rerender, cleanup } = await renderSigner({
+    showSigningModal: false,
+  });
+
+  try {
+    const connected = getSigner();
+    await connected.signCb(new Uint8Array(), new Uint8Array());
+    await rerender({ showSigningModal: true });
+    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+
+    assert.deepStrictEqual(signatures, [
+      { walletId: "wallet-1", showSigningModal: false },
+      { walletId: "wallet-1", showSigningModal: true },
+    ]);
+    assert.strictEqual(
+      getSigner(),
+      connected,
+      "a new prop value should not rebuild the signer context"
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("signing calls the latest customSignConfirmStep", async () => {
+  const calls = [];
+  const { getSigner, rerender, cleanup } = await renderSigner({});
+
+  try {
+    const connected = getSigner();
+    await rerender({ customSignConfirmStep: async () => calls.push("first") });
+    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+    await rerender({
+      customSignConfirmStep: async () => {
+        throw new Error("over the limit");
+      },
+    });
+    await assert.rejects(
+      getSigner().signCb(new Uint8Array(), new Uint8Array()),
+      /over the limit/
+    );
+    await rerender({ customSignConfirmStep: undefined });
+    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+
+    assert.deepStrictEqual(calls, ["first"]);
+    assert.strictEqual(getSigner(), connected);
+  } finally {
+    cleanup();
+  }
+});
