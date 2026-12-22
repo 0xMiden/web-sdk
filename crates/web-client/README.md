@@ -1103,7 +1103,7 @@ if (logs === null) {
 
 The logs are in emission order, and the collection is empty for a transaction that emitted none. They are stored when the transaction is applied, so they are available before the transaction is committed. The store also keeps the logs of a discarded transaction, which the network did not apply.
 
-For a transaction that the client does not track, `RpcClient.getTransactionLogs(accountId, transactionId)` fetches the logs of a committed transaction from the node. It resolves to `undefined` when the node has no such transaction for that account. The node holds the logs of a public account, and only their commitment for a private account, so `info.logs()` is `undefined` there while `info.logsCommitment()` is always set. See [the transactions guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/transactions.md#reading-transaction-logs).
+For a transaction that the client does not track, `RpcClient.getTransactionLogs(accountId, transactionId)` fetches the logs of a committed transaction from the node. It resolves to `undefined` when the node has no such transaction for that account. The node holds the logs of public and private accounts, and `info.logs()` returns them. See [the transactions guide](https://github.com/0xMiden/web-sdk/blob/main/docs/external/src/web-client/library/transactions.md#reading-transaction-logs).
 
 ### Paying Transaction Fees
 

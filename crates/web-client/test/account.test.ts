@@ -1098,6 +1098,7 @@ test.describe("Account.getPublicKeyCommitments", () => {
             movdnw.2
             push.MULTISIG_POST_FEE_CYCLES
             exec.fee::pay_bounded_fee
+            exec.multisig::emit_fee_paid_log
             movdn.4
             exec.multisig::record_and_assert_new_tx
             exec.multisig::apply_approval_expiration
@@ -1243,6 +1244,7 @@ test.describe("Account.getPublicKeyCommitments", () => {
             movdnw.2
             push.MULTISIG_POST_FEE_CYCLES
             exec.fee::pay_bounded_fee
+            exec.multisig::emit_fee_paid_log
             movdn.4
             exec.multisig::record_and_assert_new_tx
             exec.multisig::apply_approval_expiration

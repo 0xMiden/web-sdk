@@ -9,7 +9,6 @@ use crate::js_error_with_context;
 use crate::models::account_id::AccountId;
 use crate::models::transaction_id::TransactionId;
 use crate::models::transaction_logs::TransactionLogs;
-use crate::models::word::Word;
 use crate::platform::{JsErr, from_str_err};
 
 /// A transaction reported as included by `RpcClient.syncTransactions`.
@@ -43,8 +42,7 @@ impl RpcTransactionRecord {
 /// The logs of a committed transaction as the node reports them, with the position of the
 /// transaction in the chain.
 ///
-/// The node holds the logs of a public account. For a private account it holds only the
-/// commitment to the logs.
+/// The node holds the logs of public and private accounts.
 #[js_export]
 pub struct TransactionLogsInfo(NativeTransactionLogsInfo);
 
@@ -74,16 +72,10 @@ impl TransactionLogsInfo {
         self.0.transaction_index
     }
 
-    /// Returns the commitment to the logs. It is available for public and private accounts.
-    #[js_export(js_name = "logsCommitment")]
-    pub fn logs_commitment(&self) -> Word {
-        self.0.logs_commitment().into()
-    }
-
-    /// Returns the logs in emission order, or `undefined` if the node holds only their
-    /// commitment, which is the case for a private account.
-    pub fn logs(&self) -> Option<TransactionLogs> {
-        self.0.logs().cloned().map(Into::into)
+    /// Returns the logs in emission order. The collection is empty for a transaction that emitted
+    /// no logs.
+    pub fn logs(&self) -> TransactionLogs {
+        self.0.logs.clone().into()
     }
 }
 
@@ -102,8 +94,7 @@ impl RpcClient {
     /// @param `account_id` - The account that executed the transaction.
     /// @param `transaction_id` - The transaction that emitted the logs.
     /// @returns A `TransactionLogsInfo`, or `undefined` if the node has no committed transaction
-    ///   with this ID for this account. `logs()` is `undefined` for a private account, and
-    ///   `logsCommitment()` is always available.
+    ///   with this ID for this account.
     #[js_export(js_name = "getTransactionLogs")]
     pub async fn get_transaction_logs(
         &self,

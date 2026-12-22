@@ -304,8 +304,6 @@ function patchSdkPrototypes(rawSdk) {
     [rawSdk.NoteConsumptionStatus, ["consumableAfterBlock"]],
     [rawSdk.P2ideNote, ["reclaimHeight", "timelockHeight"]],
     [rawSdk.SwapNote, ["paybackTarget"]],
-    // The node holds only the commitment to the logs of a private account.
-    [rawSdk.TransactionLogsInfo, ["logs"]],
   ]) {
     if (!cls?.prototype) continue;
     for (const method of methods) {
