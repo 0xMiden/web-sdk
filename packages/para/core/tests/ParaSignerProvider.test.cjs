@@ -741,6 +741,18 @@ test("renderSigner restores Module._load when unmount throws in cleanup", async 
   }
 });
 
+test("make test runs the ParaSignerProvider regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/para\/core\/tests\/ParaSignerProvider\.test\.cjs(?:\s|$)/m
+  );
+});
+
 test("same-commit descendant effect sees updated confirmation props", async () => {
   const state = {
     isLoggedIn: true,
