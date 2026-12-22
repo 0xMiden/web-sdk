@@ -580,11 +580,19 @@ const renderSigner = async (props, options = {}) => {
   };
   const mocks = createMocks(state);
   const signatures = [];
+  const sentinelSignature = new Uint8Array(67).fill(7);
   mocks["@miden-sdk/para"].signCb =
-    (_para, wallet, showSigningModal, customSignConfirmStep) => async () => {
-      signatures.push({ walletId: wallet.id, showSigningModal });
+    (para, wallet, showSigningModal, customSignConfirmStep) =>
+    async (pubKey, signingInputs) => {
+      signatures.push({
+        para,
+        walletId: wallet.id,
+        showSigningModal,
+        pubKey,
+        signingInputs,
+      });
       await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
-      return new Uint8Array(67);
+      return sentinelSignature;
     };
   const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
 
@@ -626,6 +634,8 @@ const renderSigner = async (props, options = {}) => {
 
   return {
     signatures,
+    mockPara: mocks.mockPara,
+    sentinelSignature,
     getSigner: () => signer,
     rerender,
     cleanup,
@@ -633,19 +643,44 @@ const renderSigner = async (props, options = {}) => {
 };
 
 test("signing uses the showSigningModal passed after the wallet connected", async () => {
-  const { signatures, getSigner, rerender, cleanup } = await renderSigner({
+  const {
+    signatures,
+    mockPara,
+    sentinelSignature,
+    getSigner,
+    rerender,
+    cleanup,
+  } = await renderSigner({
     showSigningModal: false,
   });
 
   try {
     const connected = getSigner();
-    await connected.signCb(new Uint8Array(), new Uint8Array());
+    const pubKey1 = new Uint8Array([1, 2, 3]);
+    const inputs1 = new Uint8Array([4, 5, 6]);
+    const pubKey2 = new Uint8Array([7, 8, 9]);
+    const inputs2 = new Uint8Array([10, 11, 12]);
+    const sig1 = await connected.signCb(pubKey1, inputs1);
     await rerender({ showSigningModal: true });
-    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+    const sig2 = await getSigner().signCb(pubKey2, inputs2);
 
+    assert.strictEqual(sig1, sentinelSignature);
+    assert.strictEqual(sig2, sentinelSignature);
     assert.deepStrictEqual(signatures, [
-      { walletId: "wallet-1", showSigningModal: false },
-      { walletId: "wallet-1", showSigningModal: true },
+      {
+        para: mockPara,
+        walletId: "wallet-1",
+        showSigningModal: false,
+        pubKey: pubKey1,
+        signingInputs: inputs1,
+      },
+      {
+        para: mockPara,
+        walletId: "wallet-1",
+        showSigningModal: true,
+        pubKey: pubKey2,
+        signingInputs: inputs2,
+      },
     ]);
     assert.strictEqual(
       getSigner(),
@@ -659,25 +694,50 @@ test("signing uses the showSigningModal passed after the wallet connected", asyn
 
 test("signing calls the latest customSignConfirmStep", async () => {
   const calls = [];
-  const { getSigner, rerender, cleanup } = await renderSigner({});
+  const {
+    signatures,
+    mockPara,
+    sentinelSignature,
+    getSigner,
+    rerender,
+    cleanup,
+  } = await renderSigner({});
 
   try {
     const connected = getSigner();
+    const pubKey1 = new Uint8Array([21, 22]);
+    const inputs1 = new Uint8Array([31, 32]);
+    const pubKey2 = new Uint8Array([23, 24]);
+    const inputs2 = new Uint8Array([33, 34]);
+    const pubKey3 = new Uint8Array([25, 26]);
+    const inputs3 = new Uint8Array([35, 36]);
     await rerender({ customSignConfirmStep: async () => calls.push("first") });
-    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+    const sig1 = await getSigner().signCb(pubKey1, inputs1);
     await rerender({
       customSignConfirmStep: async () => {
         throw new Error("over the limit");
       },
     });
     await assert.rejects(
-      getSigner().signCb(new Uint8Array(), new Uint8Array()),
+      getSigner().signCb(pubKey2, inputs2),
       /over the limit/
     );
     await rerender({ customSignConfirmStep: undefined });
-    await getSigner().signCb(new Uint8Array(), new Uint8Array());
+    const sig3 = await getSigner().signCb(pubKey3, inputs3);
 
     assert.deepStrictEqual(calls, ["first"]);
+    assert.strictEqual(sig1, sentinelSignature);
+    assert.strictEqual(sig3, sentinelSignature);
+    assert.strictEqual(signatures.length, 3);
+    assert.strictEqual(signatures[0].para, mockPara);
+    assert.strictEqual(signatures[0].pubKey, pubKey1);
+    assert.strictEqual(signatures[0].signingInputs, inputs1);
+    assert.strictEqual(signatures[1].para, mockPara);
+    assert.strictEqual(signatures[1].pubKey, pubKey2);
+    assert.strictEqual(signatures[1].signingInputs, inputs2);
+    assert.strictEqual(signatures[2].para, mockPara);
+    assert.strictEqual(signatures[2].pubKey, pubKey3);
+    assert.strictEqual(signatures[2].signingInputs, inputs3);
     assert.strictEqual(getSigner(), connected);
   } finally {
     cleanup();
