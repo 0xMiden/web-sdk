@@ -51,10 +51,10 @@ js-export-macro = { path = "crates/js-export-macro", version = "0.18.2" }
 # protocol types, which `miden-client-proto` resolves. A requirement that drifts from
 # `miden-client`'s would resolve a second copy of the protocol types, so bump them together.
 miden-agglayer            = { default-features = false, version = "=1.0.0-rc.1" }
-miden-client              = { default-features = false, git = "https://github.com/0xMiden/rust-sdk", rev = "8119bceade081332f1d4426ea45a33c9ac851662" }
-miden-client-core         = { default-features = false, git = "https://github.com/0xMiden/rust-sdk", rev = "8119bceade081332f1d4426ea45a33c9ac851662" }
-miden-client-proto        = { default-features = false, git = "https://github.com/0xMiden/rust-sdk", rev = "8119bceade081332f1d4426ea45a33c9ac851662" }
-miden-client-sqlite-store = { default-features = false, git = "https://github.com/0xMiden/rust-sdk", rev = "8119bceade081332f1d4426ea45a33c9ac851662" }
+miden-client              = { default-features = false, version = "=1.0.0-rc.1" }
+miden-client-core         = { default-features = false, version = "=1.0.0-rc.1" }
+miden-client-proto        = { default-features = false, version = "=1.0.0-rc.1" }
+miden-client-sqlite-store = { default-features = false, version = "=1.0.0-rc.1" }
 miden-objects             = { default-features = false, version = "=1.0.0-rc.1" }
 miden-protocol            = { default-features = false, version = "=1.0.0-rc.1" }
 miden-standards           = { default-features = false, version = "=1.0.0-rc.1" }
