@@ -286,5 +286,6 @@ the call site. Preview again on the new client.
   after it is lowered. Check the state you care about directly.
 - **`usePreview` runs on the main thread.** It executes a full transaction in
   the VM and is not offloaded to the worker, so a preview blocks the UI and
-  queues other client calls behind it. Only `useTransaction().execute` is
-  worker-backed.
+  queues other client calls behind it. When `useWorker` is enabled, transaction
+  execution and submission hooks such as `useTransaction().execute`, `useSend`,
+  and `useBatch` are worker-backed instead.

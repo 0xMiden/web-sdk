@@ -1671,8 +1671,9 @@ unrelated nonce bump, arriving assets, or a change to a multisig's signer set
 or threshold leaves the commitment identical and passes verification. Check the
 state you care about directly.
 
-Note that `usePreview` runs its VM execution on the main thread — only
-`useTransaction().execute` is worker-backed.
+Note that `usePreview` runs its VM execution on the main thread; when
+`useWorker` is enabled, transaction execution and submission hooks such as
+`useTransaction().execute`, `useSend`, and `useBatch` are worker-backed.
 
 #### `useCompile()`
 
