@@ -8,6 +8,11 @@
 * [FIX][docs] The repository README Quick Start now runs as written. Both examples named the node with `endpoint`, which neither `MidenClient.create` nor `MidenProvider` reads, so the client connected to testnet whatever URL was given (the one shown, `rpc.testnet.miden.xyz`, does not resolve); they now pass `rpcUrl`. `account.id().toBech32()` without arguments threw `expected instance of NetworkId`: the JavaScript example now passes the network and interface, and the React example calls `account.bech32id()`. The JavaScript example also called `client.syncState()`, which `MidenClient` does not have (it is `sync()`), and the React example logged `result.transactionId`, which `useSend` does not return (it is `txId`); the `useSend` JSDoc example had the same field ([web-sdk#722](https://github.com/0xMiden/web-sdk/pull/722)).
 * [FIX][react] `useWaitForNotes().waitForConsumableNotes` no longer frees an `AccountId` you pass as `accountId`. It handed that object to `getConsumableNotes`, which takes it by value, so in the browser the second poll read a freed handle and the wait rejected with a null pointer error instead of waiting for the notes, and the `AccountId` was unusable afterwards. Each poll now passes a copy ([web-sdk#716](https://github.com/0xMiden/web-sdk/pull/716)).
 * [FIX][web] `AccountId.toBech32(networkId, accountInterface)`, `Address.toBech32(networkId)` and `WebClient.sendPrivateOutputNote(noteId, address)` no longer free the `NetworkId` or `Address` you pass. They took it by value, so in the browser encoding a second account with the same `NetworkId`, as when rendering a list of accounts, failed with a null pointer error, and the documented retry of `sendPrivateOutputNote` with the same `Address` never settled. They now borrow it ([web-sdk#721](https://github.com/0xMiden/web-sdk/pull/721)).
+* [FIX][web] `withSyncLock(dbId, methodId, fn)` is now declared in the
+  package types. It was exported at runtime and documented in the shipped
+  `frontend-pitfalls` skill, but no `.d.ts` declared it, so TypeScript
+  rejected the import and consumers needed `@ts-expect-error` to call it
+  ([web-sdk#743](https://github.com/0xMiden/web-sdk/issues/743)).
 
 ## 0.19.2 (2026-12-16)
 
