@@ -64,25 +64,10 @@ impl IdxdbStore {
         &self,
         update: &CodeRegistryUpdate,
     ) -> Result<(Vec<JsCodeForest>, Option<PendingCodeTreeUpdate>), StoreError> {
-        let mut procedure_roots = Vec::new();
-        let forests = update
+        let procedure_roots: Vec<ProcedureRoot> = update
             .code()
             .iter()
-            .filter_map(|mast| {
-                let mut hex_roots = Vec::new();
-                for root in mast.local_procedure_digests() {
-                    procedure_roots.push(ProcedureRoot::from_raw(root));
-                    hex_roots.push(root.to_hex());
-                }
-                if hex_roots.is_empty() {
-                    return None;
-                }
-                Some(JsCodeForest {
-                    commitment: mast.commitment().to_hex(),
-                    mast: mast.to_bytes(),
-                    procedure_roots: hex_roots,
-                })
-            })
+            .flat_map(|mast| mast.local_procedure_digests().map(ProcedureRoot::from_raw))
             .collect();
 
         let (base, epoch) = self.get_code_tree_with_epoch().await?;
@@ -99,6 +84,23 @@ impl IdxdbStore {
             check_code_tree_root(update.code_tree_root(), updated.root())?;
             Some(PendingCodeTreeUpdate { base, updated: Arc::new(updated), epoch })
         };
+
+        let forests = update
+            .code()
+            .iter()
+            .filter_map(|mast| {
+                let procedure_roots: Vec<String> =
+                    mast.local_procedure_digests().map(|root| root.to_hex()).collect();
+                if procedure_roots.is_empty() {
+                    return None;
+                }
+                Some(JsCodeForest {
+                    commitment: mast.commitment().to_hex(),
+                    mast: mast.to_bytes(),
+                    procedure_roots,
+                })
+            })
+            .collect();
 
         Ok((forests, pending))
     }

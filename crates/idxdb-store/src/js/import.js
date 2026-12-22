@@ -109,10 +109,13 @@ export async function forceImportStore(dbId, jsonStr) {
                 await db.persistClientVersion(db.clientVersion);
             }
             // Rotate the code registry epoch so live stores rebuild cached code trees even when the
-            // replacement dump has the same procedure count.
+            // replacement dump has the same procedure count. Use getRandomValues rather than
+            // crypto.randomUUID(), which browsers restrict to secure contexts.
+            const epochBytes = new Uint8Array(16);
+            globalThis.crypto.getRandomValues(epochBytes);
             await db.clientConfig.put({
                 key: CODE_REGISTRY_EPOCH_KEY,
-                value: new TextEncoder().encode(globalThis.crypto.randomUUID()),
+                value: new TextEncoder().encode(Array.from(epochBytes, (b) => b.toString(16).padStart(2, "0")).join("")),
             });
         });
         console.log("Store imported successfully.");

@@ -200,18 +200,33 @@ describe("forceImportStore", () => {
       state: stateBytes,
     });
 
+    // Pre-populate distinct codeRegistryEpoch values in both dump and target.
+    const sourceEpoch = "source-epoch-0123";
+    const targetEpoch = "target-epoch-4567";
+    await dbA.clientConfig.put({
+      key: CODE_REGISTRY_EPOCH_KEY,
+      value: new TextEncoder().encode(sourceEpoch),
+    });
+
     // Export DB-A
     const jsonStr = await exportStore(dbIdA);
 
     // Open DB-B and import
     const dbIdB = await openTestDb();
+    const dbB = getDatabase(dbIdB);
+    await dbB.clientConfig.put({
+      key: CODE_REGISTRY_EPOCH_KEY,
+      value: new TextEncoder().encode(targetEpoch),
+    });
     await forceImportStore(dbIdB, jsonStr);
 
     // Verify DB-B has the same inputNotes row and rotated codeRegistryEpoch
-    const dbB = getDatabase(dbIdB);
     const epochRow = await dbB.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
     expect(epochRow).toBeDefined();
-    expect(new TextDecoder().decode(epochRow!.value).length).toBeGreaterThan(0);
+    const rotatedEpoch = new TextDecoder().decode(epochRow!.value);
+    expect(rotatedEpoch.length).toBeGreaterThan(0);
+    expect(rotatedEpoch).not.toBe(sourceEpoch);
+    expect(rotatedEpoch).not.toBe(targetEpoch);
     const notesB = await dbB.inputNotes.toArray();
     const imported = notesB.find((n) => n.noteId === "round-trip-note");
     expect(imported).toBeDefined();
