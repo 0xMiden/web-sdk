@@ -575,6 +575,7 @@ impl WebClient {
             rng,
             note_transport_client,
             fee_faucet,
+            None,
         )
         .await?;
 
@@ -657,6 +658,7 @@ impl WebClient {
             rng,
             note_transport_client,
             fee_faucet,
+            None,
         )
         .await?;
 
@@ -673,6 +675,7 @@ impl WebClient {
         rng: StdRng,
         note_transport_client: Option<Arc<dyn NoteTransportClient>>,
         fee_faucet: Option<NativeAccountId>,
+        mock_handles: Option<(Arc<MockRpcApi>, Arc<MockNoteTransportApi>)>,
     ) -> Result<(), JsValue> {
         let keystore = Arc::new(keystore);
         let mut client = build_client(
@@ -701,14 +704,20 @@ impl WebClient {
         );
         let source_manager = client.code_builder().source_manager().clone();
 
+        let (mock_rpc_api, mock_note_transport_api) = match mock_handles {
+            Some((rpc, transport)) => (Some(rpc), Some(transport)),
+            None => (None, None),
+        };
         // Published together with `inner`, so a creation that fails leaves none of them set: the
-        // accessors report the faucet and endpoint of a client that exists, or nothing.
+        // accessors report the faucet, endpoint, and mock handles of the client that exists.
         *self.fee_faucet.write().unwrap_or_else(std::sync::PoisonError::into_inner) = fee_faucet;
         *self.endpoint.write().unwrap_or_else(std::sync::PoisonError::into_inner) = endpoint;
         *self.source_manager.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(source_manager);
         *self.read_client.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(read_client);
+        *self.mock_rpc_api.lock().await = mock_rpc_api;
+        *self.mock_note_transport_api.lock().await = mock_note_transport_api;
         *self.inner.lock().await = Some(client);
 
         Ok(())
@@ -785,13 +794,9 @@ impl WebClient {
             rng,
             note_transport_client,
             fee_faucet,
+            None,
         )
         .await?;
-
-        // Clear any mock handles left over if this WebClient previously held a mock client on
-        // a different db_path.
-        *self.mock_rpc_api.lock().await = None;
-        *self.mock_note_transport_api.lock().await = None;
 
         Ok("Client created successfully".to_string())
     }
@@ -844,6 +849,7 @@ impl WebClient {
         rng: StdRng,
         note_transport_client: Option<Arc<dyn NoteTransportClient>>,
         fee_faucet: Option<NativeAccountId>,
+        mock_handles: Option<(Arc<MockRpcApi>, Arc<MockNoteTransportApi>)>,
     ) -> Result<(), JsErr> {
         let (client, read_client) = maybe_wrap_send(async move {
             let keystore = Arc::new(keystore);
@@ -877,6 +883,10 @@ impl WebClient {
         .await?;
 
         let source_manager = client.code_builder().source_manager().clone();
+        let (mock_rpc_api, mock_note_transport_api) = match mock_handles {
+            Some((rpc, transport)) => (Some(rpc), Some(transport)),
+            None => (None, None),
+        };
 
         *self.fee_faucet.write().unwrap_or_else(std::sync::PoisonError::into_inner) = fee_faucet;
         *self.endpoint.write().unwrap_or_else(std::sync::PoisonError::into_inner) = endpoint;
@@ -884,6 +894,8 @@ impl WebClient {
             Some(source_manager);
         *self.read_client.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some(read_client);
+        *self.mock_rpc_api.lock().await = mock_rpc_api;
+        *self.mock_note_transport_api.lock().await = mock_note_transport_api;
         *self.inner.lock().await = Some(client);
 
         Ok(())

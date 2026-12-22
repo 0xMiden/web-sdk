@@ -82,14 +82,12 @@ impl WebClient {
             rng,
             Some(mock_note_transport_api.clone()),
             Some(protocol_config.fee_asset_id().faucet_id()),
+            Some((mock_rpc_api, mock_note_transport_api)),
         )
         .await?;
 
         self.seed_mock_protocol_config(protocol_config).await?;
         self.seed_mock_transaction_encryption_key().await?;
-
-        *self.mock_rpc_api.lock().await = Some(mock_rpc_api);
-        *self.mock_note_transport_api.lock().await = Some(mock_note_transport_api);
 
         Ok("Client created successfully".to_string())
     }
@@ -149,14 +147,12 @@ impl WebClient {
             rng,
             Some(mock_note_transport_api.clone()),
             Some(protocol_config.fee_asset_id().faucet_id()),
+            Some((mock_rpc_api, mock_note_transport_api)),
         )
         .await?;
 
         self.seed_mock_protocol_config(protocol_config).await?;
         self.seed_mock_transaction_encryption_key().await?;
-
-        *self.mock_rpc_api.lock().await = Some(mock_rpc_api);
-        *self.mock_note_transport_api.lock().await = Some(mock_note_transport_api);
 
         Ok("Mock client created successfully".to_string())
     }
