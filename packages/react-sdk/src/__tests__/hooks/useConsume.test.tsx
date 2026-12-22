@@ -321,6 +321,7 @@ describe("useConsume", () => {
     });
   });
 
+  /* eslint-disable camelcase */
   describe("error-path handle cleanup", () => {
     const createTrackedNote = (hex: string) => {
       const free = vi.fn(function (this: {
@@ -719,6 +720,7 @@ describe("useConsume", () => {
       expect(resolvedNote.free).not.toHaveBeenCalled();
     });
   });
+  /* eslint-enable camelcase */
 
   describe("stage transitions", () => {
     it("should transition through stages during execution", async () => {
