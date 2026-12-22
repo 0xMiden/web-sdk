@@ -1,12 +1,13 @@
 use js_export_macro::js_export;
+use miden_client::Client;
 use miden_client::asset::{Asset as NativeAsset, FungibleAsset as NativeFungibleAsset};
-use miden_client::note::SwapNote;
+use miden_client::note::{BlockNumber, SwapNote};
 
 use crate::models::account_id::AccountId;
 use crate::models::sync_summary::SyncSummary;
 use crate::models::{NoteTag, NoteType};
 use crate::platform::{JsErr, from_str_err, js_u64_to_u64, maybe_wrap_send};
-use crate::{WebClient, js_error_with_context};
+use crate::{ClientAuth, WebClient, js_error_with_context};
 
 #[js_export]
 impl WebClient {
@@ -58,6 +59,7 @@ impl WebClient {
         let sync_summary = maybe_wrap_send(client.sync_state())
             .await
             .map_err(|err| js_error_with_context(err, "failed to sync state"))?;
+        prune_past_chain_anchors(client, sync_summary.block_num).await?;
 
         Ok(sync_summary.into())
     }
@@ -71,6 +73,7 @@ impl WebClient {
         let sync_summary = maybe_wrap_send(client.sync_chain())
             .await
             .map_err(|err| js_error_with_context(err, "failed to sync chain"))?;
+        prune_past_chain_anchors(client, sync_summary.block_num).await?;
 
         Ok(sync_summary.into())
     }
@@ -98,4 +101,20 @@ impl WebClient {
 
         Ok(sync_height.as_u32())
     }
+}
+
+/// Removes the chain MMR peaks that the store keeps for the sync heights before `sync_height`.
+///
+/// The store adds the peaks of each sync height that the client reaches and removes none on its
+/// own. The client reads only the peaks of the current sync height, so without this a store
+/// grows by one entry on every sync that advances. The store keeps the genesis peaks and the
+/// peaks of the current sync height.
+async fn prune_past_chain_anchors(
+    client: &Client<ClientAuth>,
+    sync_height: BlockNumber,
+) -> Result<(), JsErr> {
+    maybe_wrap_send(client.prune_chain_anchors(sync_height))
+        .await
+        .map_err(|err| js_error_with_context(err, "failed to prune chain anchors"))?;
+    Ok(())
 }

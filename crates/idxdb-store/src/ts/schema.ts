@@ -1117,12 +1117,12 @@ export class MidenDatabase {
       ),
     });
 
-    // v13 (first miden-client after 0.18): split `settings`, as SQLite migration 5 does. The user
+    // v13 (first miden-client after 0.18): split `settings`, as the SQLite store does. The user
     // rows move to `userSettings`. Of the client rows, only the client version moves to
     // `clientConfig`. The client fetches or rebuilds the other client rows again: it fetches the
     // protocol configuration of the genesis block when the store does not have it, and a sync
-    // delivers a later one when the configuration changes. The PSWAP rows are dropped, as SQLite
-    // migration 4 drops them. PSWAP lineages get a store of their own.
+    // delivers a later one when the configuration changes. The PSWAP rows are dropped, and PSWAP
+    // lineages get a store of their own.
     this.dexie
       .version(13)
       .stores({
