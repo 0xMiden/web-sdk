@@ -214,7 +214,9 @@ export class TransactionsResource {
         ? opts.target
         : new wasm.NetworkAccountTarget(
             resolveAccountRef(opts.target, wasm),
-            opts.executionHint
+            // The constructor takes the hint by value; pass a copy so the
+            // caller's hint stays usable for the next note.
+            opts.executionHint?.clone()
           );
 
     const noteAssets = opts.assets

@@ -24,6 +24,10 @@ impl NetworkAccountTarget {
     /// Creates a target for the given network account. `executionHint` defaults
     /// to `NoteExecutionHint.always()`.
     ///
+    /// In the browser `executionHint` is consumed: the hint you pass is freed, and passing it
+    /// again reaches this constructor as an omitted hint, so the target gets the `always`
+    /// default. Pass `executionHint.clone()` to reuse a hint.
+    ///
     /// # Errors
     /// Errors if `account_id` is not a public account.
     #[js_export(constructor)]

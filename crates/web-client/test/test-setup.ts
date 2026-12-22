@@ -168,6 +168,10 @@ function createNodeSdkWrapper(): any {
     standalone._setWasm(sdk);
     return standalone.createFeeSponsorshipNote(opts);
   };
+  sdk.buildNetworkNote = (opts: any) => {
+    standalone._setWasm(sdk);
+    return standalone.buildNetworkNote(opts);
+  };
   return sdk;
 }
 

@@ -797,7 +797,10 @@ export interface NetworkNoteOptions extends TransactionOptions {
    * attachment — this is what makes `isNetworkNote()` true.
    */
   target: AccountRef | NetworkAccountTarget;
-  /** Execution hint when `target` is an account reference. Defaults to `always`. */
+  /**
+   * Execution hint when `target` is an account reference. Defaults to `always`.
+   * The call uses a copy, so the same hint can be passed for the next note.
+   */
   executionHint?: NoteExecutionHint;
   /**
    * Recipient carrying the note's custom consumption script. Build with

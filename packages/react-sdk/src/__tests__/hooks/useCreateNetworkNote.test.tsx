@@ -4,8 +4,12 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { useCreateNetworkNote } from "../../hooks/useCreateNetworkNote";
 import { useMiden } from "../../context/MidenProvider";
 import { createMockWebClient } from "../mocks/miden-sdk";
-import { FeltArray } from "@miden-sdk/miden-sdk";
-import type { NoteScript, NoteRecipient } from "@miden-sdk/miden-sdk";
+import { FeltArray, NetworkAccountTarget } from "@miden-sdk/miden-sdk";
+import type {
+  NoteExecutionHint,
+  NoteScript,
+  NoteRecipient,
+} from "@miden-sdk/miden-sdk";
 
 vi.mock("../../context/MidenProvider", () => ({ useMiden: vi.fn() }));
 const mockUseMiden = useMiden as ReturnType<typeof vi.fn>;
@@ -133,6 +137,41 @@ describe("useCreateNetworkNote", () => {
     expect(builder.withForeignAccounts).toHaveBeenCalledTimes(1);
     const [declared] = builder.withForeignAccounts.mock.calls[0];
     expect((declared as { pushed: unknown[] }).pushed).toHaveLength(1);
+  });
+
+  // The constructor takes the hint by value: given the caller's own hint, the
+  // browser frees it, and the next note created with it silently gets `always`.
+  it("passes a fresh copy of executionHint for each note, never the caller's hint", async () => {
+    const mockClient = createMockWebClient({
+      submitNewTransaction: vi.fn().mockResolvedValue({ toHex: () => "0xtx" }),
+    });
+    mockUseMiden.mockReturnValue({
+      client: mockClient,
+      isReady: true,
+      sync: vi.fn().mockResolvedValue(undefined),
+    });
+    const copies = [{ copy: 1 }, { copy: 2 }];
+    const clone = vi.fn(() => copies[clone.mock.calls.length - 1]);
+    const executionHint = { clone } as unknown as NoteExecutionHint;
+
+    const { result } = renderHook(() => useCreateNetworkNote());
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        await result.current.createNetworkNote({
+          accountId: "0xsender",
+          target: "0xnetwork",
+          executionHint,
+          script: mockScript,
+        });
+      });
+    }
+
+    expect(clone).toHaveBeenCalledTimes(2);
+    const passed = vi
+      .mocked(NetworkAccountTarget)
+      .mock.calls.map((call) => call[1]);
+    expect(passed).toEqual(copies);
+    expect(passed).not.toContain(executionHint);
   });
 
   it("builds a note from a provided recipient (no script)", async () => {

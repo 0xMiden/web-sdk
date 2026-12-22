@@ -81,9 +81,11 @@ export function useCreateNetworkNote(): UseCreateNetworkNoteResult {
         const built = await runExclusiveSafe(async () => {
           const senderId = parseAccountId(options.accountId);
           const targetId = parseAccountId(options.target);
+          // The constructor takes the hint by value; pass a copy so the
+          // caller's hint stays usable for the next note.
           const target = new NetworkAccountTarget(
             targetId,
-            options.executionHint
+            options.executionHint?.clone()
           );
 
           const noteAssets =

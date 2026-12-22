@@ -40,6 +40,15 @@ impl NoteExecutionHint {
         Ok(NoteExecutionHint(hint))
     }
 
+    /// Returns a new hint equal to this one.
+    ///
+    /// `new NetworkAccountTarget(accountId, executionHint)` takes the hint by value, so in the
+    /// browser the hint passed to it is freed. Pass a copy to keep using the original.
+    #[js_export(js_name = "clone")]
+    pub fn clone_hint(&self) -> NoteExecutionHint {
+        *self
+    }
+
     /// Returns whether the note can be consumed at the provided block height.
     #[js_export(js_name = "canBeConsumed")]
     pub fn can_be_consumed(&self, block_num: u32) -> Result<bool, JsErr> {
