@@ -573,9 +573,9 @@ test("ParaProvider receives stable config objects across re-renders", async () =
 
 // Renders the provider around a harness that reads the SignerContext, with a
 // signCb that runs the confirmation options it was built with.
-const renderSigner = async (props) => {
+const renderSigner = async (props, options = {}) => {
   const state = {
-    isLoggedIn: true,
+    isLoggedIn: options.isLoggedIn ?? true,
     wallets: [{ id: "wallet-1", type: "EVM" }],
   };
   const mocks = createMocks(state);
@@ -589,25 +589,46 @@ const renderSigner = async (props) => {
   const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
 
   let signer;
-  const Harness = () => {
-    signer = React.useContext(mocks.SignerContext);
-    return null;
+  let rerender;
+  let unmount;
+  const cleanup = () => {
+    try {
+      if (options.onUnmount) {
+        options.onUnmount();
+      }
+      unmount?.();
+    } finally {
+      restore();
+    }
   };
-  const { rerender, unmount } = await renderProvider(
-    ParaSignerProvider,
-    mocks,
-    { ...props, children: React.createElement(Harness) }
-  );
-  assert.strictEqual(signer.isConnected, true);
+  try {
+    const Harness = () => {
+      if (options.failRender) {
+        throw new Error("render failed");
+      }
+      signer = React.useContext(mocks.SignerContext);
+      return null;
+    };
+    ({ rerender, unmount } = await renderProvider(ParaSignerProvider, mocks, {
+      ...props,
+      children: React.createElement(Harness),
+    }));
+    assert.ok(signer, "SignerContext should be provided");
+    assert.strictEqual(signer.isConnected, true);
+  } catch (error) {
+    try {
+      cleanup();
+    } catch {
+      // Preserve the original setup error; restore() already ran in cleanup's finally.
+    }
+    throw error;
+  }
 
   return {
     signatures,
     getSigner: () => signer,
     rerender,
-    cleanup: () => {
-      unmount();
-      restore();
-    },
+    cleanup,
   };
 };
 
@@ -660,6 +681,63 @@ test("signing calls the latest customSignConfirmStep", async () => {
     assert.strictEqual(getSigner(), connected);
   } finally {
     cleanup();
+  }
+});
+
+test("renderSigner restores Module._load when setup assertion fails", async () => {
+  const originalLoad = Module._load;
+  let unmounted = false;
+  try {
+    await assert.rejects(
+      renderSigner(
+        {},
+        {
+          isLoggedIn: false,
+          onUnmount: () => {
+            unmounted = true;
+          },
+        }
+      ),
+      /ERR_ASSERTION|false !== true|Expected values to be strictly equal/
+    );
+    assert.strictEqual(unmounted, true);
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    Module._load = originalLoad;
+  }
+});
+
+test("renderSigner restores Module._load when renderProvider throws", async () => {
+  const originalLoad = Module._load;
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(
+      renderSigner({}, { failRender: true }),
+      /render failed/
+    );
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    console.error = originalConsoleError;
+    Module._load = originalLoad;
+  }
+});
+
+test("renderSigner restores Module._load when unmount throws in cleanup", async () => {
+  const originalLoad = Module._load;
+  const { cleanup } = await renderSigner(
+    {},
+    {
+      onUnmount: () => {
+        throw new Error("unmount failed");
+      },
+    }
+  );
+  try {
+    assert.throws(() => cleanup(), /unmount failed/);
+    assert.strictEqual(Module._load, originalLoad);
+  } finally {
+    Module._load = originalLoad;
   }
 });
 
