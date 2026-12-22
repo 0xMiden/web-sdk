@@ -56,8 +56,8 @@ export function lockWaitError(dbId, waitTimeoutMs) {
   );
 }
 
-// Coalesce map keyed by `${dbId}:${methodId}` -> in-flight promise, used by
-// `withSyncLock`. A WebClient passes `coalesceRun` a map of its own instead.
+// Coalesce map keyed by JSON.stringify([dbId, methodId]) -> in-flight promise,
+// used by `withSyncLock`. A WebClient passes `coalesceRun` a map of its own instead.
 const inFlight = new Map();
 
 // The `epoch()` each run registered with one was started in; see `coalesceRun`.
@@ -79,7 +79,7 @@ const fallbackTails = new Map();
  * @returns {string}
  */
 function coalesceKey(dbId, methodId) {
-  return `${dbId}:${methodId}`;
+  return JSON.stringify([dbId, methodId]);
 }
 
 /**
