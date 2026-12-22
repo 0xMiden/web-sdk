@@ -1,3 +1,4 @@
+import { NoteArray } from "@miden-sdk/miden-sdk";
 import type {
   ConsumableNoteRecord,
   InputNoteRecord,
@@ -7,7 +8,22 @@ import type {
 } from "@miden-sdk/miden-sdk";
 import type { AssetMetadata, NoteAsset, NoteSummary } from "../types";
 import { toBech32AccountId } from "./accountBech32";
+import { freeLive } from "./accountParsing";
 import { formatAssetAmount } from "./amounts";
+
+/**
+ * Copy a `Note`, for a binding that takes its notes by value and frees them.
+ * `push` borrows the note, and `get` returns a clone of it.
+ */
+export const copyNote = (note: Note): Note => {
+  const copies = new NoteArray();
+  try {
+    copies.push(note);
+    return copies.get(0);
+  } finally {
+    freeLive(copies);
+  }
+};
 
 /**
  * Resolve a `NoteInput` (hex string | NoteId | InputNoteRecord | Note) to a

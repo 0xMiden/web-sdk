@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   MidenProvider,
+  useConsume,
   useImportAccount,
   useTransaction,
   useMiden,
@@ -12,7 +13,11 @@ import {
   AccountStorageMode,
   AuthScheme,
   NoteType,
+  TransactionFilter,
 } from "@miden-sdk/miden-sdk";
+
+// Any well-formed id no test creates.
+const UNTRACKED_ACCOUNT_ID = "0x69817bcc6fb9f99127c2245f6979c5";
 
 window.testAppError = null;
 window.sdkLoaded = false;
@@ -81,6 +86,7 @@ const TestHarness = () => {
     isImporting,
     error: importError,
   } = useImportAccount();
+  const { consume } = useConsume();
 
   useEffect(() => {
     window.reactSdkReady = !!isReady;
@@ -153,8 +159,65 @@ const TestHarness = () => {
         });
         return { accountId: imported.id().toString() };
       },
+      // Consumes a minted note passed as a `Note` or a `NoteId`, first with an
+      // account the client does not track so the call fails, then again with
+      // the same object, and reads that object at the end.
+      consumeAfterFailure: async (kind) => {
+        const readyClient = waitForClient(isReady, client);
+        const wallet = await readyClient.newWallet(
+          AccountStorageMode.private(),
+          AuthScheme.Falcon
+        );
+        const faucet = await readyClient.newFaucet(
+          AccountStorageMode.private(),
+          false,
+          "TEST",
+          "TEST",
+          8,
+          BigInt(1000000),
+          AuthScheme.Falcon
+        );
+        const mintTxId = await readyClient.submitNewTransaction(
+          faucet.id(),
+          await readyClient.newMintTransactionRequest(
+            wallet.id(),
+            faucet.id(),
+            NoteType.Public,
+            BigInt(1000)
+          )
+        );
+        await readyClient.proveBlock();
+        await readyClient.syncState();
+        const [mintTx] = await readyClient.getTransactions(
+          TransactionFilter.ids([mintTxId])
+        );
+        const noteId = mintTx.outputNotes().notes()[0].id();
+        const noteIdHex = noteId.toString();
+        const input =
+          kind === "NoteId"
+            ? noteId
+            : (await readyClient.getInputNote(noteIdHex)).toNote();
+
+        let firstError = null;
+        try {
+          await consume({ accountId: UNTRACKED_ACCOUNT_ID, notes: [input] });
+        } catch (err) {
+          firstError = err.message;
+        }
+
+        await consume({ accountId: wallet.id().toString(), notes: [input] });
+        await readyClient.proveBlock();
+        await readyClient.syncState();
+        const updated = await readyClient.getAccount(wallet.id());
+        return {
+          firstError,
+          balance: updated.vault().getBalance(faucet.id()).toString(),
+          noteIdHex,
+          inputIdHex: (kind === "NoteId" ? input : input.id()).toString(),
+        };
+      },
     };
-  }, [client, execute, importAccount, isReady]);
+  }, [client, consume, execute, importAccount, isReady]);
 
   return null;
 };
