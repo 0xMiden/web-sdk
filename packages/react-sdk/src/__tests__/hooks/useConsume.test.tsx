@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
-import { NoteFilter, NoteId } from "@miden-sdk/miden-sdk";
+import { NoteArray, NoteFilter, NoteId } from "@miden-sdk/miden-sdk";
 import type { Note } from "@miden-sdk/miden-sdk";
 import { useConsume } from "../../hooks/useConsume";
 import { useMiden } from "../../context/MidenProvider";
@@ -323,6 +323,18 @@ describe("useConsume", () => {
 
   /* eslint-disable camelcase */
   describe("error-path handle cleanup", () => {
+    const defaultFromHex = vi.mocked(NoteId.fromHex).getMockImplementation();
+    const defaultNoteFilter = vi.mocked(NoteFilter).getMockImplementation();
+
+    afterEach(() => {
+      const fromHexMock = vi.mocked(NoteId.fromHex);
+      fromHexMock.mockReset();
+      if (defaultFromHex) fromHexMock.mockImplementation(defaultFromHex);
+      const filterMock = vi.mocked(NoteFilter);
+      filterMock.mockReset();
+      if (defaultNoteFilter) filterMock.mockImplementation(defaultNoteFilter);
+    });
+
     const createTrackedNote = (hex: string) => {
       const free = vi.fn(function (this: {
         __wbg_ptr: number;
@@ -371,17 +383,24 @@ describe("useConsume", () => {
     };
 
     it("frees copied Note and NoteId handles when the resolution loop throws", async () => {
+      const callerNote = createTrackedNote("0xcaller-note");
+      const callerNoteId = createTrackedNoteId("0xcaller-id");
       const allocatedIds: Array<ReturnType<typeof createTrackedNoteId>> = [];
-      const origFromHex = NoteId.fromHex;
-      const fromHexMock = vi.mocked(origFromHex);
-      fromHexMock.mockImplementationOnce((hex: string) => {
-        const handle = createTrackedNoteId(hex);
-        allocatedIds.push(handle);
-        return handle;
-      });
-      fromHexMock.mockImplementationOnce(() => {
-        throw new Error("bad hex");
-      });
+      const fromHexMock = vi.mocked(NoteId.fromHex);
+      fromHexMock
+        .mockImplementationOnce((hex: string) => {
+          const handle = createTrackedNoteId(hex);
+          allocatedIds.push(handle);
+          return handle;
+        })
+        .mockImplementationOnce((hex: string) => {
+          const handle = createTrackedNoteId(hex);
+          allocatedIds.push(handle);
+          return handle;
+        })
+        .mockImplementationOnce(() => {
+          throw new Error("bad hex");
+        });
 
       const noteFree = vi.fn();
       const record = {
@@ -401,18 +420,48 @@ describe("useConsume", () => {
         sync: vi.fn().mockResolvedValue(undefined),
       });
 
-      const { result } = renderHook(() => useConsume());
-      await act(async () => {
-        await expect(
-          result.current.consume({
-            accountId: "0xaccount",
-            notes: [record as never, "0xfirst", "not-hex"],
-          })
-        ).rejects.toThrow("bad hex");
-      });
+      const getSpy = vi.spyOn(NoteArray.prototype, "get");
+      try {
+        const { result } = renderHook(() => useConsume());
+        await act(async () => {
+          await expect(
+            result.current.consume({
+              accountId: "0xaccount",
+              notes: [
+                record as never,
+                callerNote,
+                callerNoteId,
+                "0xfirst",
+                "not-hex",
+              ],
+            })
+          ).rejects.toThrow("bad hex");
+        });
 
-      expect(noteFree).toHaveBeenCalledTimes(1);
-      expect(allocatedIds[0].free).toHaveBeenCalledTimes(1);
+        expect(noteFree).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+        const clonedNote = getSpy.mock.results[0].value as ReturnType<
+          typeof createTrackedNote
+        >;
+        expect(clonedNote).not.toBe(callerNote);
+        expect(clonedNote._live).toBe(false);
+        expect(clonedNote.__wbg_ptr).toBe(0);
+        expect(callerNote.free).not.toHaveBeenCalled();
+        expect(callerNote._live).toBe(true);
+        expect(callerNote.__wbg_ptr).toBe(1);
+        expect(allocatedIds).toHaveLength(2);
+        expect(allocatedIds[0].free).toHaveBeenCalledTimes(1);
+        expect(allocatedIds[0]._live).toBe(false);
+        expect(allocatedIds[0].__wbg_ptr).toBe(0);
+        expect(allocatedIds[1].free).toHaveBeenCalledTimes(1);
+        expect(allocatedIds[1]._live).toBe(false);
+        expect(allocatedIds[1].__wbg_ptr).toBe(0);
+        expect(callerNoteId.free).not.toHaveBeenCalled();
+        expect(callerNoteId._live).toBe(true);
+        expect(callerNoteId.__wbg_ptr).toBe(1);
+      } finally {
+        getSpy.mockRestore();
+      }
     });
 
     it("frees only unmoved NoteIds and resolved Notes when NoteFilter throws", async () => {
