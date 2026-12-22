@@ -123,9 +123,9 @@ Check the bound block is real by comparing `summary.blockCommitment()` with the 
 a trusted node returns for `summary.blockNum()`:
 
 ```js
-import { RpcClient } from "@miden-sdk/miden-sdk";
+import { Endpoint, RpcClient } from "@miden-sdk/miden-sdk";
 
-const rpc = new RpcClient(endpoint);
+const rpc = new RpcClient(new Endpoint(rpcUrl));
 const real = await rpc.getBlockHeaderByNumber(summary.blockNum());
 if (real.commitment().toHex() !== summary.blockCommitment().toHex()) {
   throw new Error("the proposal does not bind a block on this chain");
@@ -415,10 +415,19 @@ useTransaction() // execute({ accountId, request, skipSync? })
 import { TransactionRequest } from "@miden-sdk/miden-sdk";
 
 // Proposer: the fee-aware builder binds the sync height and adds it to the block numbers.
-const request = (await client.feeAwareTransactionRequestBuilder(account))
+const draft = (await client.feeAwareTransactionRequestBuilder(account))
   .withCustomScript(script)
   .build();
-const summary = await client.transactions.preview({ operation: "custom", account, request });
+const estimated = await client.transactions.preview({
+  operation: "custom",
+  account,
+  request: draft,
+});
+const { request, summary } = await client.withEstimatedMaxFee(
+  draft,
+  estimated,
+  { feeMarginPercent: 150 }
+);
 ship(request.serialize(), summary.serialize());
 
 // Co-signer: sync to the tip (at or past the bound block), then re-derive from the proposer's bytes.
@@ -444,9 +453,13 @@ function ProposeButton({ accountId, buildRequest }: Props) {
 
   const propose = async () => {
     // Resolve the factory here, once, and ship these bytes (R2).
-    const request = await buildRequest(client);
-    const summary = await preview({ accountId, request });
-    await shipToCosigners(request.serialize(), summary.serialize());
+    const draft = await buildRequest(client);
+    const estimate = await preview({ accountId, request: draft });
+    const estimated = draft.withEstimatedMaxFee(estimate, 150);
+    await shipToCosigners(
+      estimated.request().serialize(),
+      estimated.summary().serialize()
+    );
   };
 
   return <button onClick={propose} disabled={isPreviewing}>Propose</button>;

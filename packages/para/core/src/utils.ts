@@ -77,7 +77,9 @@ export const accountSeedFromStr = (str?: string) => {
  * the x coordinate then the y coordinate, each as eight 32-bit limbs in
  * little-endian limb order. 0.15 hashed a different preimage — nine felts
  * packed from the 33-byte compressed SEC1 encoding — so a commitment computed
- * by an older release will not match one computed here.
+ * by an older release will not match one computed here. Releases 0.16 through
+ * 0.18 hashed those 16 felts with Poseidon2 rather than Eidos, so their
+ * commitments will not match either.
  */
 export const evmPkToCommitment = async (uncompressedPublicKey: string) => {
   const { Felt, Eidos, FeltArray } = await import("@miden-sdk/miden-sdk");

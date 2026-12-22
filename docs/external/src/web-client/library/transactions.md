@@ -520,11 +520,14 @@ import { TransactionRequest, TransactionSummary } from "@miden-sdk/miden-sdk";
 // The fee-aware builder binds the current sync height and adds it to the
 // request's block numbers.
 const builder = await client.feeAwareTransactionRequestBuilder(multisig);
-const request = builder.withCustomScript(script).build();
-const summary = await client.transactions.preview({
+const draft = builder.withCustomScript(script).build();
+const estimate = await client.transactions.preview({
   operation: "custom",
   account: multisig,
-  request,
+  request: draft,
+});
+const { request, summary } = await client.withEstimatedMaxFee(draft, estimate, {
+  feeMarginPercent: 150,
 });
 await shipToCosigners({
   request: request.serialize(),

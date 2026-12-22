@@ -97,13 +97,14 @@ function ProposeMultisig({ multisig, script }) {
   const propose = async () => {
     // Build once and ship these bytes: a rebuild draws a new salt and would
     // bind a different summary.
-    const request = (await client.feeAwareTransactionRequestBuilder(multisig))
+    const draft = (await client.feeAwareTransactionRequestBuilder(multisig))
       .withCustomScript(script)
       .build();
-    const summary = await preview({ accountId: multisig, request });
+    const estimate = await preview({ accountId: multisig, request: draft });
+    const estimated = draft.withEstimatedMaxFee(estimate, 150);
     await shipToCosigners({
-      request: request.serialize(),
-      summary: summary.serialize(),
+      request: estimated.request().serialize(),
+      summary: estimated.summary().serialize(),
     });
   };
 
