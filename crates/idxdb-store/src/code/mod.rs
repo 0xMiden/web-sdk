@@ -60,11 +60,17 @@ impl IdxdbStore {
         let forests = update
             .code()
             .iter()
-            .filter(|mast| mast.local_procedure_digests().next().is_some())
-            .map(|mast| JsCodeForest {
-                commitment: mast.commitment().to_hex(),
-                mast: mast.to_bytes(),
-                procedure_roots: mast.local_procedure_digests().map(|root| root.to_hex()).collect(),
+            .filter_map(|mast| {
+                let procedure_roots: Vec<String> =
+                    mast.local_procedure_digests().map(|root| root.to_hex()).collect();
+                if procedure_roots.is_empty() {
+                    return None;
+                }
+                Some(JsCodeForest {
+                    commitment: mast.commitment().to_hex(),
+                    mast: mast.to_bytes(),
+                    procedure_roots,
+                })
             })
             .collect();
         Ok((forests, procedure_roots))
@@ -120,15 +126,17 @@ impl IdxdbStore {
     /// Callers use the tree and drop it before their next `await`. A sync that runs while a
     /// caller still holds the tree copies it before changing it.
     async fn get_code_tree(&self) -> Result<Arc<CodeTree>, StoreError> {
-        let promise = idxdb_get_procedure_count(self.db_id());
-        let stored_procedures_count: usize =
-            await_js(promise, "failed to count code registry procedures").await?;
-        // The store might have been updated by a different writer (e.g. the Web Worker),
-        // so we make sure the cache is up to date before returning it.
-        if let Some(code_tree) = self.code_tree.read().as_ref()
-            && code_tree.num_procedures() == stored_procedures_count
-        {
-            return Ok(Arc::clone(code_tree));
+        if self.code_tree.read().is_some() {
+            let promise = idxdb_get_procedure_count(self.db_id());
+            let stored_procedures_count: usize =
+                await_js(promise, "failed to count code registry procedures").await?;
+            // The store might have been updated by a different writer (e.g. the Web Worker),
+            // so we make sure the cache is up to date before returning it.
+            if let Some(code_tree) = self.code_tree.read().as_ref()
+                && code_tree.num_procedures() == stored_procedures_count
+            {
+                return Ok(Arc::clone(code_tree));
+            }
         }
 
         let code_tree = Arc::new(self.build_code_tree().await?);
@@ -139,6 +147,9 @@ impl IdxdbStore {
     /// Adds procedure roots that were just stored to the cached code tree, if there is one. If the
     /// tree rejects a procedure root, the cache is dropped, and the next read rebuilds it.
     pub(crate) fn add_to_cached_code_tree(&self, procedure_roots: Vec<ProcedureRoot>) {
+        if procedure_roots.is_empty() {
+            return;
+        }
         let mut cached = self.code_tree.write();
         let Some(code_tree) = cached.as_mut() else {
             return;

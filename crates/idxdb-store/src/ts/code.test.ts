@@ -82,6 +82,19 @@ describe("code registry", () => {
     );
   });
 
+  it("skips writing a new forest when all of its roots are already registered", async () => {
+    const dbId = await openTestDb();
+    await insertProcedures(dbId, [forest("0xf1", ["0xa", "0xb"], 1)]);
+    await insertProcedures(dbId, [forest("0xf2", ["0xa", "0xb"], 2)]);
+
+    const db = getDatabase(dbId);
+    expect(await db.codeMastForests.count()).toBe(1);
+    expect(await db.codeMastForests.get("0xf2")).toBeUndefined();
+    expect((await getProcedure(dbId, "0xa"))?.mast).toBe(
+      uint8ArrayToBase64(new Uint8Array([1]))
+    );
+  });
+
   it("changes nothing when the same forests are added twice", async () => {
     const dbId = await openTestDb();
     const db = getDatabase(dbId);

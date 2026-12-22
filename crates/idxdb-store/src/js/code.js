@@ -31,6 +31,10 @@ export async function insertProcedures(dbId, forests) {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", db.codeMastForests, db.codeProcedures, async () => {
             for (const forest of forests) {
+                const missingRoots = await findUnregisteredRoots(db, forest);
+                if (missingRoots.length === 0) {
+                    continue;
+                }
                 const stored = await db.codeMastForests.get(forest.commitment);
                 if (stored === undefined) {
                     await db.codeMastForests.add({
@@ -38,7 +42,10 @@ export async function insertProcedures(dbId, forests) {
                         mast: forest.mast,
                     });
                 }
-                await registerProcedureRoots(db, forest);
+                await db.codeProcedures.bulkAdd(missingRoots.map((procedureRoot) => ({
+                    procedureRoot,
+                    commitment: forest.commitment,
+                })));
             }
         });
     }
@@ -47,19 +54,14 @@ export async function insertProcedures(dbId, forests) {
     }
 }
 /**
- * Registers the procedure roots of the forest that are not registered yet, inside the caller's
- * transaction.
+ * Returns the deduplicated procedure roots of the forest that are not registered yet, inside the
+ * caller's transaction.
  */
-async function registerProcedureRoots(db, forest) {
+async function findUnregisteredRoots(db, forest) {
     // A forest can list the same procedure root more than once.
     const procedureRoots = [...new Set(forest.procedureRoots)];
     const registered = await db.codeProcedures.bulkGet(procedureRoots);
-    await db.codeProcedures.bulkAdd(procedureRoots
-        .filter((_, i) => registered[i] === undefined)
-        .map((procedureRoot) => ({
-        procedureRoot,
-        commitment: forest.commitment,
-    })));
+    return procedureRoots.filter((_, i) => registered[i] === undefined);
 }
 /**
  * Returns the forest that holds the procedure, or `null` if the procedure is not registered.

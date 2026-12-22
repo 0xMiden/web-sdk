@@ -109,12 +109,12 @@ pub async fn insert_proven_transaction_data(
     submission_height: BlockNumber,
 ) -> Result<(), StoreError> {
     let transaction_record = build_transaction_record(executed_transaction, submission_height);
-
-    upsert_transaction_record(db_id, &transaction_record).await?;
-
     let logs =
         serde_wasm_bindgen::to_value(&serialize_transaction_logs(executed_transaction.logs()))
             .map_err(|err| StoreError::DatabaseError(format!("serialization error: {err}")))?;
+
+    upsert_transaction_record(db_id, &transaction_record).await?;
+
     let promise =
         idxdb_insert_transaction_logs(db_id, transaction_record.id.as_word().to_hex(), logs);
     await_ok(promise, "failed to insert transaction logs").await?;

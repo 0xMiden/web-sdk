@@ -449,6 +449,66 @@ describe("transactions", () => {
     ]);
   });
 
+  it("replaces stale trailing rows when logs are overwritten with fewer entries", async () => {
+    const dbId = await openTestDb();
+    await insertPendingTransaction(dbId, "tx-overwrite");
+    await insertTransactionLogs(dbId, "tx-overwrite", [
+      { emitter: "0x1", topic: TOPIC_A, content: WORD },
+      { emitter: "0x2", topic: TOPIC_B, content: WORD },
+      { emitter: "0x3", topic: TOPIC_A, content: TWO_WORDS },
+    ]);
+    await insertTransactionLogs(dbId, "tx-overwrite", [
+      { emitter: "0x9", topic: TOPIC_B, content: WORD },
+    ]);
+
+    expect(await getTransactionLogs(dbId, "tx-overwrite")).toEqual([
+      {
+        emitter: "0x9",
+        topic: toBase64(TOPIC_B),
+        content: toBase64(WORD),
+      },
+    ]);
+
+    await insertTransactionLogs(dbId, "tx-overwrite", []);
+    expect(await getTransactionLogs(dbId, "tx-overwrite")).toEqual([]);
+  });
+
+  it("filters transactions by numeric status variant and rejects empty status filters", async () => {
+    const dbId = await openTestDb();
+    await upsertTransactionRecord(
+      dbId,
+      "tx-p",
+      new Uint8Array([1]),
+      1,
+      0,
+      new Uint8Array([0])
+    );
+    await upsertTransactionRecord(
+      dbId,
+      "tx-c",
+      new Uint8Array([2]),
+      2,
+      1,
+      new Uint8Array([1])
+    );
+    await upsertTransactionRecord(
+      dbId,
+      "tx-d",
+      new Uint8Array([3]),
+      3,
+      2,
+      new Uint8Array([2])
+    );
+
+    expect((await getTransactions(dbId, "Status:1"))?.map((t) => t.id)).toEqual(
+      ["tx-c"]
+    );
+    expect((await getTransactions(dbId, "Status:2"))?.map((t) => t.id)).toEqual(
+      ["tx-d"]
+    );
+    expect(await getTransactions(dbId, "Status:")).toEqual([]);
+  });
+
   it("returns undefined for a transaction that the store does not hold", async () => {
     const dbId = await openTestDb();
     await insertPendingTransaction(dbId, "tx-known");

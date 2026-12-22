@@ -15,7 +15,6 @@ use miden_client::transaction::{
     TransactionRecord,
     TransactionScript,
     TransactionStatus,
-    TransactionStatusVariant,
     TransactionStoreUpdate,
 };
 use miden_client_core::store::NoteUpdates;
@@ -171,12 +170,11 @@ impl IdxdbStore {
                     ids.iter().map(ToString::to_string).collect::<Vec<String>>().join(",");
                 format!("Ids:{ids_str}")
             },
-            // The status is the only criterion of a query that the JS side can select by, and it
-            // has an index for the pending transactions alone. `apply_transaction_query` applies
-            // the whole query to the decoded records.
+            // The status is the only criterion of a query that the JS side can select by.
+            // `apply_transaction_query` applies the whole query to the decoded records.
             TransactionFilter::Query(query) => match query.status {
-                Some(TransactionStatusVariant::Pending) => "Uncommitted",
-                _ => "All",
+                Some(status) => &format!("Status:{}", status as u8),
+                None => "All",
             },
             _ => {
                 return Err(StoreError::DatabaseError(format!(

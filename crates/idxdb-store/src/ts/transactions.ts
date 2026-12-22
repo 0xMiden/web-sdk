@@ -23,6 +23,7 @@ interface ProcessedTransaction {
 }
 
 const IDS_FILTER_PREFIX = "Ids:";
+const STATUS_FILTER_PREFIX = "Status:";
 
 const STATUS_PENDING_VARIANT = 0;
 
@@ -40,6 +41,16 @@ export async function getTransactions(dbId: string, filter: string) {
             .where("statusVariant")
             .equals(STATUS_PENDING_VARIANT)
             .toArray();
+        } else if (filter.startsWith(STATUS_FILTER_PREFIX)) {
+          const rawVariant = filter.substring(STATUS_FILTER_PREFIX.length);
+          const variant = Number(rawVariant);
+          transactionRecords =
+            rawVariant.length > 0 && Number.isInteger(variant)
+              ? await db.transactions
+                  .where("statusVariant")
+                  .equals(variant)
+                  .toArray()
+              : [];
         } else if (filter.startsWith(IDS_FILTER_PREFIX)) {
           const idsString = filter.substring(IDS_FILTER_PREFIX.length);
           const ids = idsString.split(",");
@@ -204,7 +215,21 @@ export async function insertTransactionLogs(
       content: new Uint8Array(log.content),
     }));
 
-    await (tx || db).transactionLogs.bulkPut(rows);
+    const writeLogs = async (activeTx: Transaction) => {
+      await activeTx.transactionLogs
+        .where("[transactionId+logIndex]")
+        .between([transactionId, 0], [transactionId, Infinity], true, true)
+        .delete();
+      if (rows.length > 0) {
+        await activeTx.transactionLogs.bulkPut(rows);
+      }
+    };
+
+    if (tx) {
+      await writeLogs(tx);
+    } else {
+      await db.dexie.transaction("rw", db.transactionLogs, writeLogs);
+    }
   } catch (error) {
     logWebStoreError(error, "Failed to insert transaction logs");
     throw error;
