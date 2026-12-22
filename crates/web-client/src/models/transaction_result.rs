@@ -50,6 +50,9 @@ impl TransactionResult {
     }
 
     /// Deserializes a transaction result from bytes.
+    ///
+    /// The transaction inputs are not authenticated against a trusted chain. Decode only bytes
+    /// from a trusted source, such as the worker of this client.
     pub fn deserialize(bytes: JsBytes) -> Result<TransactionResult, JsErr> {
         decode_proto::<NativeTransactionResult>(&bytes).map(TransactionResult::from)
     }

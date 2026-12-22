@@ -58,6 +58,9 @@ impl TransactionStoreUpdate {
     }
 
     /// Deserializes an update from bytes.
+    ///
+    /// The transaction inputs are not authenticated against a trusted chain. Decode only bytes
+    /// from a trusted source, such as the worker of this client.
     pub fn deserialize(bytes: JsBytes) -> Result<TransactionStoreUpdate, JsErr> {
         decode_proto::<NativeTransactionStoreUpdate>(&bytes).map(TransactionStoreUpdate)
     }
