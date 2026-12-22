@@ -460,22 +460,90 @@ vi.mock("@miden-sdk/miden-sdk", () => {
       });
     })(),
     NoteArray: class NoteArray {
+      _live = true;
       notes: unknown[];
+      private static assertLive(item: unknown) {
+        if (item && typeof item === "object") {
+          const target = item as { _live?: boolean; __wbg_ptr?: number };
+          if (
+            target._live === false ||
+            ("__wbg_ptr" in target && target.__wbg_ptr === 0)
+          ) {
+            throw new Error("null pointer passed to rust");
+          }
+        }
+      }
+      private static cloneItem(item: unknown) {
+        if (!item || typeof item !== "object") return item;
+        const descriptors = Object.getOwnPropertyDescriptors(item);
+        if ("_live" in item) {
+          descriptors._live = {
+            value: true,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(descriptors, "free") &&
+          "value" in descriptors.free &&
+          typeof descriptors.free.value === "function"
+        ) {
+          descriptors.free = {
+            ...descriptors.free,
+            /* eslint-disable camelcase */
+            value: function (this: { _live?: boolean; __wbg_ptr?: number }) {
+              if ("_live" in this) this._live = false;
+              if ("__wbg_ptr" in this) this.__wbg_ptr = 0;
+            },
+            /* eslint-enable camelcase */
+          };
+        }
+        return Object.create(Object.getPrototypeOf(item), descriptors);
+      }
       constructor(notes?: unknown[]) {
         // Mirror the wasm-bindgen Vec<Note> ABI: the constructor MOVES each
         // element out of its JS handle, leaving it unusable. push(&note)
         // borrows and keeps the handle valid.
-        this.notes = notes ?? [];
-        if (notes) {
-          for (const n of notes) {
-            if (n && typeof n === "object") {
-              (n as { _live?: boolean })._live = false;
+        const items = notes ? [...notes] : [];
+        const seen = new Set<object>();
+        for (const n of items) {
+          NoteArray.assertLive(n);
+          if (n && typeof n === "object") {
+            if (seen.has(n)) {
+              throw new Error("null pointer passed to rust");
             }
+            seen.add(n);
+          }
+        }
+        this.notes = items.map(NoteArray.cloneItem);
+        for (const n of items) {
+          if (n && typeof n === "object") {
+            (n as { _live?: boolean })._live = false;
           }
         }
       }
       push(note: unknown) {
-        this.notes.push(note);
+        NoteArray.assertLive(this);
+        NoteArray.assertLive(note);
+        this.notes.push(NoteArray.cloneItem(note));
+      }
+      // Returns a clone with a handle of its own, as the binding does.
+      get(index: number) {
+        NoteArray.assertLive(this);
+        if (
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= this.notes.length
+        ) {
+          throw new RangeError(
+            `out of bounds access -- tried to access at index: ${index} with length ${this.notes.length}`
+          );
+        }
+        return NoteArray.cloneItem(this.notes[index]);
+      }
+      free() {
+        this._live = false;
       }
     },
     NoteAndArgs: class NoteAndArgs {

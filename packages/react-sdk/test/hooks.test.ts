@@ -150,4 +150,25 @@ test.describe("React SDK Hooks (Playwright)", () => {
     expect(state.importError).toBeNull();
     expect(state.importedAccountId).toBeTruthy();
   });
+
+  // The bindings useConsume calls take notes and note ids by value and free
+  // them, which only the real WASM shows.
+  for (const kind of ["Note", "NoteId"]) {
+    test(`useConsume leaves the caller's ${kind} usable for a retry`, async ({
+      page,
+    }) => {
+      await waitForReactSdk(page);
+
+      const result = await page.evaluate(
+        (inputKind) =>
+          (window as any).__reactSdk.consumeAfterFailure(inputKind),
+        kind
+      );
+
+      expect(result.firstError).toBeTruthy();
+      expect(result.firstError).not.toContain("null pointer");
+      expect(result.balance).toBe("1000");
+      expect(result.inputIdHex).toBe(result.noteIdHex);
+    });
+  }
 });
