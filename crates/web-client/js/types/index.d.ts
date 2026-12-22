@@ -79,6 +79,23 @@ export type LogLevel =
  */
 export declare function setupLogging(logLevel: LogLevel): void;
 
+/**
+ * Run `fn` under the sync lock for (`dbId`, `methodId`), the same per-store
+ * lock a `WebClient` takes on the store named `dbId`. Concurrent calls with
+ * the same (`dbId`, `methodId`) share one promise; concurrent calls on the
+ * same `dbId` with different `methodId`s serialize.
+ *
+ * The lock is not reentrant: `fn` must not wait, directly or through any
+ * lock or queue, for anything that waits for a call on a client of that
+ * store, or every client on the store stalls until the waiting call's
+ * bound runs out. Browser only; the Node.js entry does not export it.
+ */
+export declare function withSyncLock<T>(
+  dbId: string,
+  methodId: string,
+  fn: () => Promise<T>
+): Promise<T>;
+
 // ════════════════════════════════════════════════════════════════
 // StorageView — wraps WASM AccountStorage with smart getItem()
 // ════════════════════════════════════════════════════════════════
