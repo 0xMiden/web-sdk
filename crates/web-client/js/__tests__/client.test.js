@@ -222,7 +222,7 @@ describe("MidenClient.feeAwareTransactionRequestBuilder", () => {
 
   // The Node.js binding aborts on a value that does not fit in 64 bits, so the
   // wrapper refuses it before the call.
-  it.each([-1, -1n, 1.5, 2n ** 64n, 2 ** 53, Number.NaN, "5000", {}])(
+  it.each([-1, -1n, 1.5, 2n ** 64n, 2 ** 53, Number.NaN, null, "5000", {}])(
     "rejects a max fee of %s before it reaches the binding",
     async (maxFee) => {
       await expect(
@@ -231,6 +231,14 @@ describe("MidenClient.feeAwareTransactionRequestBuilder", () => {
       expect(inner.feeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
     }
   );
+
+  it("throws once terminated", async () => {
+    client.terminate();
+    await expect(
+      client.feeAwareTransactionRequestBuilder("0xabc")
+    ).rejects.toThrow("Client terminated");
+    expect(inner.feeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
+  });
 });
 
 describe("MidenClient.endpoint", () => {

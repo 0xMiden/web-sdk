@@ -26,6 +26,24 @@ describe("Node optional RPC results", () => {
     nativeMethod.mockRejectedValueOnce(error);
     await expect(rpc[method](...args)).rejects.toBe(error);
   });
+
+  it("WebClient.getTransactionLogs matches the browser absence contract", async () => {
+    class WebClient {
+      result = null;
+    }
+    const nativeMethod = vi.fn(function () {
+      return Promise.resolve(this.result);
+    });
+    WebClient.prototype.getTransactionLogs = nativeMethod;
+    const sdk = createSdkWrapper({ WebClient });
+    const client = new sdk.WebClient();
+
+    await expect(client.getTransactionLogs("0xtx")).resolves.toBeUndefined();
+    expect(nativeMethod).toHaveBeenLastCalledWith("0xtx");
+    const logs = { count: () => 0 };
+    client.result = logs;
+    await expect(client.getTransactionLogs("0xtx")).resolves.toBe(logs);
+  });
 });
 
 // napi-rs puts a getter on the prototype as an enumerable, configurable
@@ -66,15 +84,57 @@ describe("Node Option getters", () => {
   });
 
   it("NetworkNoteStatusInfo.lastError reads undefined when there is none", () => {
-    const NetworkNoteStatusInfo = napiClass(["lastError"]);
+    const NetworkNoteStatusInfo = napiClass([
+      "lastAttemptBlockNum",
+      "lastError",
+    ]);
     createSdkWrapper({ NetworkNoteStatusInfo });
 
-    expect(
-      new NetworkNoteStatusInfo({ lastError: null }).lastError
-    ).toBeUndefined();
+    const absent = new NetworkNoteStatusInfo({
+      lastAttemptBlockNum: null,
+      lastError: null,
+    });
+    expect(absent.lastAttemptBlockNum).toBeUndefined();
+    expect(absent.lastError).toBeUndefined();
     expect(new NetworkNoteStatusInfo({ lastError: "boom" }).lastError).toBe(
       "boom"
     );
+  });
+
+  it("TransactionLogsInfo.logs and NetworkNoteSponsorship getters normalize null to undefined", () => {
+    class TransactionLogsInfo {
+      constructor(value) {
+        this.value = value;
+      }
+      logs() {
+        return this.value;
+      }
+    }
+    const NetworkNoteSponsorship = napiClass([
+      "committedBlockNum",
+      "lastAttemptBlockNum",
+      "lastError",
+      "reclaimHeight",
+    ]);
+    createSdkWrapper({ TransactionLogsInfo, NetworkNoteSponsorship });
+
+    expect(new TransactionLogsInfo(null).logs()).toBeUndefined();
+    const present = { count: () => 1 };
+    expect(new TransactionLogsInfo(present).logs()).toBe(present);
+
+    const sponsorship = new NetworkNoteSponsorship({
+      committedBlockNum: null,
+      lastAttemptBlockNum: null,
+      lastError: null,
+      reclaimHeight: null,
+    });
+    expect(sponsorship.committedBlockNum).toBeUndefined();
+    expect(sponsorship.lastAttemptBlockNum).toBeUndefined();
+    expect(sponsorship.lastError).toBeUndefined();
+    expect(sponsorship.reclaimHeight).toBeUndefined();
+    expect(
+      new NetworkNoteSponsorship({ committedBlockNum: 7 }).committedBlockNum
+    ).toBe(7);
   });
 
   it("leaves a non-configurable accessor as it is", () => {

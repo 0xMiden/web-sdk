@@ -764,6 +764,7 @@ impl WebClient {
         });
 
         let rng = create_rng(seed)?;
+        let fee_faucet = fee_faucet_id.map(|id| parse_fee_faucet_id(&id)).transpose()?;
 
         self.release_store_at(&db_path).await;
         let store: Arc<dyn Store> = Arc::new(
@@ -774,8 +775,6 @@ impl WebClient {
 
         let keystore = FilesystemKeyStore::new(keystore_path.into())
             .map_err(|e| from_str_err(&format!("Failed to initialize keystore: {e}")))?;
-
-        let fee_faucet = fee_faucet_id.map(|id| parse_fee_faucet_id(&id)).transpose()?;
 
         self.setup_client(
             rpc_client,
@@ -811,21 +810,22 @@ impl WebClient {
                     (Ok(open), Ok(requested)) if open == requested
                 )
         };
-        let holds_store = self
-            .read_client
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|client| same_file(client.store_identifier()));
+        let mut inner = self.inner.lock().await;
+        let holds_store = inner.as_ref().is_some_and(|client| same_file(client.store_identifier()));
         if !holds_store {
             return;
         }
 
-        self.read_client
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        self.inner.lock().await.take();
+        // Clear every handle that refers to the dropped client so a failed reopen leaves no
+        // partial client state.
+        *self.read_client.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.source_manager.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.fee_faucet.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.endpoint.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        inner.take();
+        drop(inner);
+        *self.mock_rpc_api.lock().await = None;
+        *self.mock_note_transport_api.lock().await = None;
     }
 
     #[allow(clippy::too_many_arguments)]

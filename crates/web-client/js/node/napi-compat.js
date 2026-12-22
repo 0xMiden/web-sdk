@@ -319,20 +319,25 @@ function patchSdkPrototypes(rawSdk) {
     }
   }
 
-  // RPC Option<T> results must be normalized after their Promise resolves.
-  for (const method of [
-    "getNullifierCommitHeight",
-    "getNoteScriptByRoot",
-    "getTransactionLogs",
+  // Option<T> async results must be normalized after their Promise resolves.
+  for (const [cls, methods] of [
+    [
+      rawSdk.RpcClient,
+      ["getNullifierCommitHeight", "getNoteScriptByRoot", "getTransactionLogs"],
+    ],
+    [rawSdk.WebClient, ["getTransactionLogs"]],
   ]) {
-    const prototype = rawSdk.RpcClient?.prototype;
-    const original = prototype?.[method];
-    if (typeof original === "function") {
-      prototype[method] = function (...args) {
-        return original
-          .apply(this, args)
-          .then((result) => (result === null ? undefined : result));
-      };
+    const prototype = cls?.prototype;
+    if (!prototype) continue;
+    for (const method of methods) {
+      const original = prototype[method];
+      if (typeof original === "function") {
+        prototype[method] = function (...args) {
+          return original
+            .apply(this, args)
+            .then((result) => (result === null ? undefined : result));
+        };
+      }
     }
   }
 

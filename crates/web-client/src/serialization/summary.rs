@@ -13,7 +13,7 @@ use miden_objects::{DecodeMessage, DecodeMessageExt, proto};
 use prost::Message;
 
 use crate::js_error_with_context;
-use crate::platform::{JsBytes, JsErr, bytes_to_js, from_str_err, js_to_bytes};
+use crate::platform::{JsBytes, JsErr, from_str_err, js_to_bytes};
 
 // MESSAGES
 // ================================================================================================
@@ -100,11 +100,6 @@ fn decode_felts(felts: Vec<proto::primitives::Felt>, context: &str) -> Result<Ve
 
 // BYTES
 // ================================================================================================
-
-/// Encodes a transaction summary as its `miden-objects` message.
-pub fn encode_transaction_summary(summary: &TransactionSummary) -> JsBytes {
-    bytes_to_js(&proto::transaction::TransactionSummary::from(summary).encode_to_vec())
-}
 
 /// Decodes the message of a transaction summary from an untrusted party. Rejects bytes that the
 /// message does not use, so a summary and the same summary with extra bytes do not both decode.
