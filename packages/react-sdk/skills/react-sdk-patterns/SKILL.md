@@ -789,10 +789,10 @@ const { runExclusive } = useMiden();
 
 await runExclusive(async () => {
   const id = AccountId.fromBech32(addressBech32);
+  await client.syncState();
   if (!(await client.getAccount(id))) {
     await client.importAccountById(id);
   }
-  await client.syncState();
   const account = await client.getAccount(id);
   if (!account) return;
   // StorageView (see below):
