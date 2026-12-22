@@ -662,3 +662,80 @@ test("signing calls the latest customSignConfirmStep", async () => {
     cleanup();
   }
 });
+
+test("same-commit descendant effect sees updated confirmation props", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const signatures = [];
+  mocks["@miden-sdk/para"].signCb =
+    (_para, wallet, showSigningModal, customSignConfirmStep) => async () => {
+      signatures.push({ walletId: wallet.id, showSigningModal });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      return new Uint8Array(67);
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  let signer;
+  let unmount;
+  const Child = ({ trigger }) => {
+    signer = React.useContext(mocks.SignerContext);
+    React.useEffect(() => {
+      if (trigger > 0) {
+        void signer.signCb(new Uint8Array(), new Uint8Array());
+      }
+    }, [trigger]);
+    return null;
+  };
+
+  try {
+    const props = {
+      apiKey: "test-api-key",
+      environment: "DEVELOPMENT",
+      showSigningModal: false,
+      customSignConfirmStep: async () => {
+        signatures.push({ step: "initial" });
+      },
+      children: React.createElement(Child, { trigger: 0 }),
+    };
+
+    let testRenderer;
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(ParaSignerProvider, props)
+      );
+      await flushPromises();
+    });
+    unmount = () => testRenderer.unmount();
+    assert.strictEqual(signer.isConnected, true);
+    const connected = signer;
+
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(ParaSignerProvider, {
+          ...props,
+          showSigningModal: true,
+          customSignConfirmStep: async () => {
+            signatures.push({ step: "updated" });
+          },
+          children: React.createElement(Child, { trigger: 1 }),
+        })
+      );
+      await flushPromises();
+    });
+
+    assert.deepStrictEqual(signatures, [
+      { walletId: "wallet-1", showSigningModal: true },
+      { step: "updated" },
+    ]);
+    assert.strictEqual(signer, connected);
+  } finally {
+    try {
+      unmount?.();
+    } finally {
+      restore();
+    }
+  }
+});

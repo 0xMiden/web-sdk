@@ -2,6 +2,7 @@ import "@getpara/react-sdk-lite/styles.css";
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -210,12 +211,15 @@ function ParaSignerProviderInner({
   }, [para]);
 
   // Keep props in refs so buildContext doesn't re-run when parent re-renders with new closures.
+  // Sync in useLayoutEffect so descendant useEffect calls and flushSync callers on the same
+  // commit observe the new props without leaking uncommitted concurrent renders. A synchronous
+  // call from a descendant useLayoutEffect still runs before this parent useLayoutEffect.
   const showSigningModalRef = useRef(showSigningModal);
   const customSignConfirmStepRef = useRef(customSignConfirmStep);
-  useEffect(() => {
+  useLayoutEffect(() => {
     showSigningModalRef.current = showSigningModal;
   }, [showSigningModal]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     customSignConfirmStepRef.current = customSignConfirmStep;
   }, [customSignConfirmStep]);
 
