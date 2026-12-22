@@ -166,19 +166,24 @@ describe("Node Option getters", () => {
 // napi-rs turns into camelCase.
 describe("Node snake_case methods", () => {
   it("SlotAndKeys reads its slot name and map keys by the declared names", () => {
+    const mapKeys = [{ key: 1 }];
     class SlotAndKeys {
+      constructor(slotName, mapKeys) {
+        this.slotName = slotName;
+        this.mapKeys = mapKeys;
+      }
       storageSlotName() {
-        return "miden::slot";
+        return this.slotName;
       }
       storageMapKeys() {
-        return [{ key: 1 }];
+        return this.mapKeys;
       }
     }
-    createSdkWrapper({ SlotAndKeys });
-    const slotAndKeys = new SlotAndKeys();
+    const sdk = createSdkWrapper({ SlotAndKeys });
+    const slotAndKeys = new sdk.SlotAndKeys("miden::slot", mapKeys);
 
     expect(slotAndKeys.storage_slot_name()).toBe("miden::slot");
-    expect(slotAndKeys.storage_map_keys()).toEqual([{ key: 1 }]);
+    expect(slotAndKeys.storage_map_keys()).toBe(mapKeys);
   });
 });
 
