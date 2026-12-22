@@ -825,6 +825,39 @@ export class MidenClient {
     );
   }
 
+  /**
+   * Builds a `TransactionRequest` that registers note scripts with the node,
+   * emitting one public note per script, with no assets and no storage.
+   *
+   * Submitting a request never registers the scripts it declares through
+   * `withExpectedNtxScripts`, so submit this one from `account` first, with
+   * `transactions.submit(account, request)`, before the network transaction
+   * that needs the scripts. The node resolves standard scripts itself.
+   *
+   * @param {AccountRef} account - The sender, which executes the request.
+   * @param {NoteScript[] | NoteScriptArray} scripts - The scripts to register.
+   *   They are copied, so the scripts and the array stay usable.
+   * @returns {Promise<TransactionRequest>} The registration request.
+   */
+  async newRegisterNoteScriptsTransactionRequest(account, scripts) {
+    this.assertNotTerminated();
+    const wasm = await this.#getWasm();
+    const sender = resolveAccountRef(account, wasm);
+    // The binding takes the array by value; hand it a fresh one. `push`
+    // stores a copy of each script, so the caller's scripts stay usable.
+    const items = Array.isArray(scripts)
+      ? scripts
+      : Array.from({ length: scripts.length() }, (_, i) => scripts.get(i));
+    const array = new wasm.NoteScriptArray();
+    for (const script of items) {
+      array.push(script);
+    }
+    return await this.#inner.newRegisterNoteScriptsTransactionRequest(
+      sender,
+      array
+    );
+  }
+
   // ── Mock-only methods ──
 
   /** Advances the mock chain by one block. Only available on mock clients. */

@@ -1084,15 +1084,14 @@ const request = new TransactionRequestBuilder()
   .build();
 ```
 
-`withExpectedNtxScripts(scripts)` declares the note scripts the network will run for the request, and `request.expectedNtxScripts()` reads the declared list back, standard scripts included. The web client submits exactly the request it is given and registers nothing, so register each custom script the node does not know yet first. `client.newRegisterNoteScriptsTransactionRequest(sender, scripts)` builds a request that emits one public note per script, with no assets and no storage; submit it from `sender` before the network transaction that needs the scripts. The node resolves standard scripts itself.
+`withExpectedNtxScripts(scripts)` declares the note scripts the network will run for the request, and `request.expectedNtxScripts()` reads the declared list back, standard scripts included. The web client submits exactly the request it is given and registers nothing, so register each custom script the node does not know yet first. `client.newRegisterNoteScriptsTransactionRequest(sender, scripts)` builds a request that emits one public note per script, with no assets and no storage; submit it from `sender` with `client.transactions.submit` before the network transaction that needs the scripts. The node resolves standard scripts itself.
 
 ```typescript
-const scripts = new NoteScriptArray([customScript]);
 const register = await client.newRegisterNoteScriptsTransactionRequest(
   sender,
-  scripts
+  [customScript]
 );
-await client.submitNewTransaction(sender, register);
+await client.transactions.submit(sender, register);
 ```
 
 `buildAccountCodeUpgrade(code)` finalizes a request that upgrades the executing account to `code`. The account needs the `UpgradeManager` component with `AuthControlled` authority, and `code` must keep the storage layout. It replaces any custom script and script argument, and fails when own output notes or an expiration delta are set. `withAccountCodeUpgrade(code)` only places the code in the advice map, and `request.accountCodeUpgrade()` returns it.
@@ -1398,7 +1397,7 @@ await client.transactions.withdrawUsdcx({
 
 `destinationDomain` must be an integer from 0 to 4294967295, inclusive.
 
-The lower-level builders are `Note.createXReserveBurnNote(...)` and `client.newXReserveBurnTransactionRequest(...)`, which take the recipient as a 32-byte `Uint8Array`.
+The lower-level builder is `Note.createXReserveBurnNote(...)`, which takes the recipient as a 32-byte `Uint8Array`.
 
 ### Network Notes
 

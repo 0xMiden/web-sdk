@@ -160,6 +160,36 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
     expect(result.isPublic).toBe(true);
   });
 
+  mockTest(
+    "newRegisterNoteScriptsTransactionRequest builds a request transactions.submit sends",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        const client = await window.MidenClient.createMock();
+        const wallet = await client.accounts.create();
+        const script = window.NoteScript.p2id();
+
+        const request = await client.newRegisterNoteScriptsTransactionRequest(
+          wallet,
+          [script]
+        );
+        const roots = request
+          .expectedOutputOwnNotes()
+          .map((n) => n.recipient().script().root().toHex());
+        const { txId } = await client.transactions.submit(wallet, request);
+
+        return {
+          roots,
+          // The script is copied, so it stays usable after the call.
+          expected: script.root().toHex(),
+          txId: txId.toHex(),
+        };
+      });
+
+      expect(result.roots).toEqual([result.expected]);
+      expect(result.txId).toMatch(/^0x[0-9a-f]{64}$/);
+    }
+  );
+
   mockTest("accounts.insert stores a pre-built account", async ({ page }) => {
     const result = await page.evaluate(async () => {
       const client = await window.MidenClient.createMock();
