@@ -294,6 +294,20 @@ mod tests {
     }
 
     #[test]
+    fn decodes_multisig_auth_args_with_fee_conversion_info() {
+        let faucet_id = NativeAccountId::try_from(ACCOUNT_ID_SENDER).unwrap();
+        let conversion = FeeConversionInfo::new(faucet_id, 2, 3).unwrap();
+        let args = multisig_args().with_conversion_info(conversion);
+        let request = TransactionRequestBuilder::new().build().unwrap().with_auth_args(&args);
+        let summary = summary_for(42, 47, 100, args.salt());
+
+        let result = EstimatedMaxFee::new(&request, &summary, 125).unwrap();
+        assert_eq!(result.max_fee, 125);
+        let updated_summary: NativeTransactionSummary = result.summary.into();
+        assert_eq!(updated_summary.user_params().as_elements()[1], NativeFelt::from(125_u32));
+    }
+
+    #[test]
     fn rejects_non_multisig_and_mismatched_auth_arg_commitment() {
         let no_auth = TransactionRequestBuilder::new().build().unwrap();
         let args = multisig_args();
