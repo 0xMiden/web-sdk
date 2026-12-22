@@ -170,7 +170,7 @@ Ship `request.serialize()` alongside the summary, and rebuild with
 that one object to `preview` and to `execute`:
 
 ```tsx
-// CORRECT - one resolved object reaches both calls
+// CORRECT (multisig R0; for a single-signature R1 summary pass skipSync: true)
 const request = await buildRequest(client);
 const summary = await preview({ accountId, request });
 // ... collect signatures ...
@@ -292,10 +292,11 @@ tolerates both shapes.
 
 - **`expirationDelta()` returning 0 means no expiration was set.** It does not mean the
   transaction has expired. Do not write a check that treats 0 as expired.
-- **A matching summary proves agreement, not intent.** The commitment is built from
-  exactly seven things: the account delta, the input-note commitment, the output-note
-  commitment, the reference block commitment (the bound block, for a multisig), the
-  logs commitment, the expiration delta and the user params. The transaction script root, the advice map, note arguments and
+- **A matching summary proves agreement, not intent.** The commitment covers
+  the layout version, the metadata (block number and expiration delta), the user
+  params, the account delta, the input-note commitment, the output-note
+  commitment, the code-patch commitment, the reference block commitment (the
+  bound block, for a multisig), and the logs commitment. The transaction script root, the advice map, note arguments and
   foreign-account inputs are **not** among them. Two different requests that produce
   the same delta and the same note sets therefore produce the same commitment, and one
   set of signatures authorizes both. Do not rely on "a different request would be

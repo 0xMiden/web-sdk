@@ -255,10 +255,11 @@ the call site. Preview again on the new client.
   you meant to approve.
   `expirationDelta()` returns `0` when no expiration was set, meaning the
   authorization never expires — not that it already has.
-- **The summary does not cover the transaction script.** Its commitment is
-  built from the account delta, the input and output note commitments, the
-  reference block (the bound block, for a multisig), the logs commitment, the
-  expiration delta and the user params — not the script root, advice map, note
+- **The summary does not cover the transaction script.** Its commitment covers
+  the layout version, the metadata (block number and expiration delta), the user
+  params, the account delta, the input and output note commitments, the
+  code-patch commitment, the reference block (the bound block, for a multisig),
+  and the logs commitment — not the script root, advice map, note
   arguments or foreign-account inputs. Two requests with the same effects share one
   commitment, so the same signatures authorize both.
 - **A multisig summary has no fee note.** A multisig pays the fee after it

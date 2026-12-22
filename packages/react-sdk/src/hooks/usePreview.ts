@@ -56,9 +56,10 @@ export interface UsePreviewResult {
  * queues other client calls behind it.
  *
  * A returned summary proves the request and summary agree; it does not prove
- * intent. Its commitment covers the account delta, the note commitments,
- * the reference block (the bound block, for a multisig), the expiration delta
- * and the user params - not the transaction script or advice inputs. Note that
+ * intent. Its commitment covers the layout version, metadata (block number and
+ * expiration delta), user params, account delta, note commitments, code-patch
+ * commitment, reference block (the bound block, for a multisig), and logs
+ * commitment - not the transaction script or advice inputs. Note that
  * `expirationDelta()` returns 0 to mean no expiration was set, not that it has
  * already expired.
  *

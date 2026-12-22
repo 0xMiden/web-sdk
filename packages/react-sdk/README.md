@@ -1657,11 +1657,11 @@ succeeded. Those rejections never reach `error` state, so handle them at the
 call site.
 
 A match proves the request and the summary agree with each other. It does not
-prove intent, and it does not cover the transaction script: the commitment is
-built from the account delta, the note commitments, the reference block (the
-bound block, for a multisig), the expiration delta and the user params, so two
-requests with identical effects share one commitment. Inspect the effects
-before signing.
+prove intent, and it does not cover the transaction script: the commitment
+covers the layout version, metadata (block number and expiration delta), user
+params, account delta, note commitments, code-patch commitment, reference block
+(the bound block, for a multisig), and logs commitment, so two requests with
+identical effects share one commitment. Inspect the effects before signing.
 
 Account records and authenticated input notes come from each participant's
 local store. If the account moved in a way that changes the transaction's
