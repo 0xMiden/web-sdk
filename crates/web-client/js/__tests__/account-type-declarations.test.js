@@ -478,3 +478,30 @@ it("types compile options as source or package, never both and never neither", (
     )
   ).toEqual([]);
 });
+
+it("type-checks withSyncLock through the public declarations", () => {
+  expect(
+    diagnostics(
+      ``,
+      `
+      import { withSyncLock } from "./index";
+      const result: Promise<number> = withSyncLock("db", "syncState", async () => 42);
+      const obj: Promise<{ ok: true }> = withSyncLock("db", "custom", async () => ({ ok: true }));
+      void [result, obj];
+      // @ts-expect-error Return type is inferred from the callback result.
+      const wrong: Promise<string> = withSyncLock("db", "syncState", async () => 42);
+      // @ts-expect-error dbId must be a string.
+      void withSyncLock(123, "syncState", async () => 42);
+      // @ts-expect-error methodId must be a string.
+      void withSyncLock("db", 123, async () => 42);
+      // @ts-expect-error fn callback is required.
+      void withSyncLock("db", "syncState");
+      // @ts-expect-error fn must return a Promise.
+      void withSyncLock("db", "syncState", () => 42);
+      // @ts-expect-error fn must take no arguments.
+      void withSyncLock("db", "syncState", (id: string) => Promise.resolve(id));
+      void wrong;
+    `
+    )
+  ).toEqual([]);
+});
