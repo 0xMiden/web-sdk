@@ -2394,7 +2394,8 @@ dependencies = [
 [[package]]
 name = "miden-client"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/rust-sdk?rev=8119bceade081332f1d4426ea45a33c9ac851662#8119bceade081332f1d4426ea45a33c9ac851662"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fc8b75b04c5be190dd299ceb74da4aaaabb66a23d490b925b81926f569af74f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2427,7 +2428,8 @@ dependencies = [
 [[package]]
 name = "miden-client-core"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/rust-sdk?rev=8119bceade081332f1d4426ea45a33c9ac851662#8119bceade081332f1d4426ea45a33c9ac851662"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0884e42517bf0c9680465eb0c363694e8231a9de5df8b41bbdd049b43a64cbaf"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2442,7 +2444,8 @@ dependencies = [
 [[package]]
 name = "miden-client-grpc"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/rust-sdk?rev=8119bceade081332f1d4426ea45a33c9ac851662#8119bceade081332f1d4426ea45a33c9ac851662"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42fa3dd9f114608074957bb8d6f5230253b2ff46c211abbe72d28fcce99e98ae"
 dependencies = [
  "async-trait",
  "futures",
@@ -2467,7 +2470,8 @@ dependencies = [
 [[package]]
 name = "miden-client-proto"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/rust-sdk?rev=8119bceade081332f1d4426ea45a33c9ac851662#8119bceade081332f1d4426ea45a33c9ac851662"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a47972c767f605cde7772db6b84f72c36e6a0a4c2bc9cdba55e90df2b86c781"
 dependencies = [
  "miden-client-core",
  "miden-objects",
@@ -2481,7 +2485,8 @@ dependencies = [
 [[package]]
 name = "miden-client-sqlite-store"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/rust-sdk?rev=8119bceade081332f1d4426ea45a33c9ac851662#8119bceade081332f1d4426ea45a33c9ac851662"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3492df5ce26ef86faba20f0378517078dde1eb4c274350ff2b033d072d2ea7f6"
 dependencies = [
  "anyhow",
  "async-trait",
