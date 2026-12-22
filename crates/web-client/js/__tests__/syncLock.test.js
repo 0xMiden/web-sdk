@@ -269,6 +269,28 @@ describe("withSyncLock — in-process fallback (no Web Locks)", () => {
     expect([a, b, c]).toEqual(["settled", "settled", "settled"]);
     expect(fn).toHaveBeenCalledTimes(1);
   });
+
+  it("does not collide when colons shift between dbId and methodId", async () => {
+    const prefix = uniqueDb();
+    const dbA = `${prefix}:b`;
+    const dbB = prefix;
+    let releaseFirst;
+    const gate = new Promise((r) => (releaseFirst = r));
+    const fn1 = vi.fn(async () => {
+      await gate;
+      return "first";
+    });
+    const fn2 = vi.fn(async () => "second");
+
+    const p1 = withSyncLock(dbA, "c", fn1);
+    const p2 = withSyncLock(dbB, "b:c", fn2);
+    releaseFirst();
+
+    const [a, b] = await Promise.all([p1, p2]);
+    expect([a, b]).toEqual(["first", "second"]);
+    expect(fn1).toHaveBeenCalledTimes(1);
+    expect(fn2).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ── withSyncLock — Web-Locks path ─────────────────────────────────────────────
@@ -344,6 +366,34 @@ describe("withSyncLock — Web-Locks path", () => {
     expect(fn).toHaveBeenCalledTimes(1);
     // Coalesced: only one underlying lock request.
     expect(requested).toHaveBeenCalledTimes(1);
+  });
+
+  it("requests separate locks when colons shift between dbId and methodId", async () => {
+    const prefix = uniqueDb();
+    const dbA = `${prefix}:b`;
+    const dbB = prefix;
+    const lockNames = [];
+    installLocksMock(async (name, _opts, fn) => {
+      lockNames.push(name);
+      return fn();
+    });
+    let releaseFirst;
+    const gate = new Promise((r) => (releaseFirst = r));
+    const fn1 = vi.fn(async () => {
+      await gate;
+      return "first";
+    });
+    const fn2 = vi.fn(async () => "second");
+
+    const p1 = withSyncLock(dbA, "c", fn1);
+    const p2 = withSyncLock(dbB, "b:c", fn2);
+    releaseFirst();
+
+    const [a, b] = await Promise.all([p1, p2]);
+    expect([a, b]).toEqual(["first", "second"]);
+    expect(fn1).toHaveBeenCalledTimes(1);
+    expect(fn2).toHaveBeenCalledTimes(1);
+    expect(lockNames).toEqual([`miden-sync-${dbA}`, `miden-sync-${dbB}`]);
   });
 });
 

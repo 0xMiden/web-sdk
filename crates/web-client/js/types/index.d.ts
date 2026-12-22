@@ -79,6 +79,50 @@ export type LogLevel =
  */
 export declare function setupLogging(logLevel: LogLevel): void;
 
+/**
+ * Run `fn` under the sync lock for (`dbId`, `methodId`), the same per-store
+ * lock a `WebClient` takes on the store named `dbId`. For clients that omit
+ * `storeName`, pass `resolveStoreName(nodeUrl, storeName)` so both use the
+ * same lock ID.
+ *
+ * Concurrent calls with the same (`dbId`, `methodId`) coalesce through the
+ * module-local `inFlight` map in the current JS realm (separate from
+ * `WebClient._syncRuns`, which is per client and epoch-gated), so calls in
+ * other realms or tabs serialize on the lock rather than coalescing. A joiner
+ * skips its own `fn` and returns the first caller's promise verbatim
+ * (including if it hangs or rejects). A registered run stays joinable for
+ * 5 minutes (`MAX_JOIN_AGE_MS`); later callers start a new run queued behind
+ * the lock.
+ *
+ * Calls on the same `dbId` with different `methodId`s serialize via Web Locks
+ * (`navigator.locks.request`), or degrade to a per-realm, per-`dbId`
+ * in-process promise chain (`fallbackTails`) when Web Locks are unavailable.
+ * Non-coalesced waiters reject after 10 minutes (`LOCK_WAIT_TIMEOUT_MS`)
+ * without running `fn` on both Web Locks and the per-realm fallback; an
+ * already-started holder is never aborted.
+ *
+ * The lock is not reentrant: `fn` must not wait, directly or through any
+ * lock or queue, for anything that waits for a call on a client of that
+ * store, or every client on the store stalls until the waiting call's
+ * bound runs out. Re-entering `withSyncLock` with the same (`dbId`,
+ * `methodId`) within 5 minutes returns the outer pending promise after its
+ * waiter timer has already been cleared, causing a permanent self-deadlock
+ * while holding the lock indefinitely; re-entering with a different
+ * `methodId` stalls waiting for the lock until the 10-minute
+ * `LOCK_WAIT_TIMEOUT_MS` rejects. Browser only; the Node.js entry does not
+ * export it.
+ *
+ * @param dbId - Store lock ID (use `resolveStoreName(nodeUrl, storeName)`
+ *   when a client omits `storeName`).
+ * @param methodId - Method identifier for same-method coalescing.
+ * @param fn - Work to run under the lock.
+ */
+export declare function withSyncLock<T>(
+  dbId: string,
+  methodId: string,
+  fn: () => Promise<T>
+): Promise<T>;
+
 // ════════════════════════════════════════════════════════════════
 // StorageView — wraps WASM AccountStorage with smart getItem()
 // ════════════════════════════════════════════════════════════════
