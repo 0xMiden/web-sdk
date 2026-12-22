@@ -111,6 +111,9 @@ impl WebClient {
 /// peaks of the current sync height.
 async fn prune_past_chain_anchors(client: &Client<ClientAuth>, sync_height: BlockNumber) {
     if let Err(err) = maybe_wrap_send(client.prune_chain_anchors(sync_height)).await {
+        #[cfg(feature = "browser")]
         tracing::warn!(%err, %sync_height, "failed to prune past chain anchors after sync");
+        #[cfg(feature = "nodejs")]
+        eprintln!("failed to prune past chain anchors after sync at {sync_height}: {err}");
     }
 }
