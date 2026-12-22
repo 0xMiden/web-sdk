@@ -249,22 +249,93 @@ describe("NoteArray mock fidelity", () => {
     expect(cloned.id().toString()).toBe("0xclass");
   });
 
-  it("frees temporary NoteArray in copyNote even when push throws and rejects use after free", () => {
+  it("frees temporary NoteArray in copyNote on both throw and success and rejects use after free", () => {
     const freeSpy = vi.spyOn(NoteArray.prototype, "free");
-    const deadNote = new ClassNote("0xdead");
-    deadNote._live = false;
+    try {
+      const deadNote = new ClassNote("0xdead");
+      deadNote._live = false;
 
-    expect(() => copyNote(deadNote as never)).toThrow(
-      "null pointer passed to rust"
-    );
-    expect(freeSpy).toHaveBeenCalledTimes(1);
+      expect(() => copyNote(deadNote as never)).toThrow(
+        "null pointer passed to rust"
+      );
+      expect(freeSpy).toHaveBeenCalledTimes(1);
 
-    const arr = new NoteArray();
-    arr.free();
-    expect(() => arr.push(new ClassNote("0xlive") as never)).toThrow(
-      "null pointer passed to rust"
-    );
-    expect(() => arr.get(0)).toThrow("null pointer passed to rust");
-    freeSpy.mockRestore();
+      const liveNote = new ClassNote("0xlive");
+      const copied = copyNote(liveNote as never) as unknown as ClassNote;
+      expect(copied).not.toBe(liveNote);
+      expect(copied).toBeInstanceOf(ClassNote);
+      expect(copied._live).toBe(true);
+      expect(liveNote._live).toBe(true);
+      expect(freeSpy).toHaveBeenCalledTimes(2);
+
+      const arr = new NoteArray();
+      arr.free();
+      expect(() => arr.push(new ClassNote("0xlive") as never)).toThrow(
+        "null pointer passed to rust"
+      );
+      expect(() => arr.get(0)).toThrow("null pointer passed to rust");
+    } finally {
+      freeSpy.mockRestore();
+    }
   });
+
+  it("rejects duplicate handles in constructor without freeing the handle", () => {
+    const note = new ClassNote("0xdup");
+    expect(() => new NoteArray([note as never, note as never])).toThrow(
+      "null pointer passed to rust"
+    );
+    expect(note._live).toBe(true);
+  });
+
+  /* eslint-disable camelcase */
+  it("rejects handles with __wbg_ptr === 0", () => {
+    const zeroPtr = { _live: true, __wbg_ptr: 0 };
+    expect(() => new NoteArray([zeroPtr as never])).toThrow(
+      "null pointer passed to rust"
+    );
+    const arr = new NoteArray();
+    expect(() => arr.push(zeroPtr as never)).toThrow(
+      "null pointer passed to rust"
+    );
+    expect(() => copyNote(zeroPtr as never)).toThrow(
+      "null pointer passed to rust"
+    );
+  });
+
+  it("does not alias an own free spy onto cloned handles", () => {
+    const makeHandle = () => {
+      const free = vi.fn(function (this: {
+        _live: boolean;
+        __wbg_ptr: number;
+      }) {
+        this._live = false;
+        this.__wbg_ptr = 0;
+      });
+      return { _live: true, __wbg_ptr: 1, free };
+    };
+
+    const borrowed = makeHandle();
+    const pushed = new NoteArray();
+    pushed.push(borrowed as never);
+    const borrowedClone = pushed.get(0) as typeof borrowed;
+    expect(borrowedClone.free).not.toBe(borrowed.free);
+    borrowedClone.free();
+    expect(borrowedClone._live).toBe(false);
+    expect(borrowedClone.__wbg_ptr).toBe(0);
+    expect(borrowed.free).not.toHaveBeenCalled();
+    expect(borrowed._live).toBe(true);
+    expect(borrowed.__wbg_ptr).toBe(1);
+
+    const moved = makeHandle();
+    const constructed = new NoteArray([moved as never]);
+    const movedClone = constructed.get(0) as typeof moved;
+    expect(movedClone.free).not.toBe(moved.free);
+    movedClone.free();
+    expect(movedClone._live).toBe(false);
+    expect(movedClone.__wbg_ptr).toBe(0);
+    expect(moved.free).not.toHaveBeenCalled();
+    expect(moved._live).toBe(false);
+    expect(moved.__wbg_ptr).toBe(1);
+  });
+  /* eslint-enable camelcase */
 });
