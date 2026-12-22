@@ -790,6 +790,35 @@ jobs:
           VITE_VERSION: ${{ matrix.vite }}
         run: bash packages/vite-plugin/test/consumer/compatibility.sh "$VITE_VERSION"
 
+  test-next-turbopack:
+    name: SDK consumer (Next.js, Turbopack)
+    runs-on: ubuntu-24.04
+    needs: [changes, build-web-client-dist-folder]
+    timeout-minutes: 15
+    steps:
+      - *update-ca-certificates
+      - uses: actions/checkout@v6
+      - name: Fetch web client dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-client-artifacts
+          path: crates/web-client/dist
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm --filter @miden-sdk/miden-sdk install --frozen-lockfile
+      - name: Install browsers
+        run: pnpm --filter @miden-sdk/miden-sdk exec playwright install --with-deps chromium webkit
+      - name: Check the packed SDK in an isolated app
+        run: bash crates/web-client/test/consumer/turbopack.sh 16.5.3
+
   test-linked-client-scripts:
     name: linked client script unit tests
     if: ${{ !inputs.release }}
@@ -1630,6 +1659,7 @@ jobs:
       - test-web-client-nodejs
       - test-react-sdk-integration
       - test-vite-plugin-compatibility
+      - test-next-turbopack
     runs-on: ubuntu-24.04
     steps:
       - name: Reject skipped or failed release jobs
