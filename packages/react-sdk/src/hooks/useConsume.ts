@@ -9,6 +9,7 @@ import type {
   TransactionResult,
 } from "../types";
 import { parseAccountId } from "../utils/accountParsing";
+import { copyNote } from "../utils/notes";
 import { runExclusiveDirect } from "../utils/runExclusive";
 
 export interface UseConsumeResult {
@@ -92,9 +93,13 @@ export function useConsume(): UseConsumeResult {
         const txResult = await runExclusiveSafe(async () => {
           // Resolve each input to a Note object, preserving original order:
           // - InputNoteRecord (has .toNote()) → unwrap via .toNote()
-          // - Note (has .id() but not .toNote()) → use directly
+          // - Note (has .id() but not .toNote()) → copy
           // - string → look up from store by hex ID
-          // - NoteId → look up from store
+          // - NoteId → copy, then look up from store
+          //
+          // NoteFilter and newConsumeTransactionRequest take their NoteIds and
+          // Notes by value and free them, so a Note or NoteId the caller
+          // passed is copied to stay usable, for example to retry.
           const resolved: Note[] = new Array(options.notes.length);
           const lookupIndices: number[] = [];
           const lookupIds: NoteId[] = [];
@@ -115,10 +120,10 @@ export function useConsume(): UseConsumeResult {
               typeof item === "object" &&
               typeof (item as Note).id === "function"
             ) {
-              resolved[i] = item as Note;
+              resolved[i] = copyNote(item as Note);
             } else {
               lookupIndices.push(i);
-              lookupIds.push(item as NoteId);
+              lookupIds.push(NoteId.fromHex((item as NoteId).toString()));
             }
           }
 

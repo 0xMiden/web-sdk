@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mutationStateCases } from "./mutationStateCases";
 import { renderHook, act, waitFor } from "@testing-library/react";
+import { NoteId } from "@miden-sdk/miden-sdk";
+import type { Note } from "@miden-sdk/miden-sdk";
 import { useConsume } from "../../hooks/useConsume";
 import { useMiden } from "../../context/MidenProvider";
 import { useMidenStore } from "../../store/MidenStore";
@@ -204,6 +206,118 @@ describe("useConsume", () => {
       const passedNotes = mockClient.newConsumeTransactionRequest.mock
         .calls[0][0] as NoteLike[] | undefined;
       expect(extractNoteIds(passedNotes ?? [])).toEqual(inputIds);
+    });
+  });
+
+  // The browser bindings take these handles by value and free them: any later
+  // read of a freed handle throws.
+  describe("caller-owned handles", () => {
+    type Handle = { _live: boolean };
+
+    const createNoteId = (hex: string) =>
+      NoteId.fromHex(hex) as unknown as NoteId & Handle;
+
+    const createNote = (hex: string) =>
+      ({
+        _live: true,
+        id(this: Handle) {
+          if (!this._live) throw new Error("null pointer passed to rust");
+          return { toString: () => hex };
+        },
+      }) as unknown as Note & Handle;
+
+    const setupClient = () => {
+      const passedNoteIds: string[][] = [];
+      const newConsumeTransactionRequest = vi.fn(async (notes: Note[]) => {
+        passedNoteIds.push(notes.map((note) => note.id().toString()));
+        for (const note of notes) (note as unknown as Handle)._live = false;
+        return createMockTransactionRequest();
+      });
+      const mockClient = createMockWebClient({
+        getInputNotes: vi.fn().mockResolvedValue([
+          {
+            id: () => ({ toString: () => "0xstored" }),
+            toNote: () => createNote("0xstored"),
+          },
+        ]),
+        newConsumeTransactionRequest,
+        submitNewTransaction: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("Network error"))
+          .mockResolvedValue(createMockTransactionId("0xretry")),
+      });
+      mockUseMiden.mockReturnValue({
+        client: mockClient,
+        isReady: true,
+        sync: vi.fn().mockResolvedValue(undefined),
+      });
+      return { newConsumeTransactionRequest, passedNoteIds };
+    };
+
+    it("should retry with the same Note after a failure", async () => {
+      const { newConsumeTransactionRequest, passedNoteIds } = setupClient();
+      const note = createNote("0xnote");
+      const { result } = renderHook(() => useConsume());
+      const options = { accountId: "0xaccount", notes: [note] };
+
+      await act(async () => {
+        await expect(result.current.consume(options)).rejects.toThrow(
+          "Network error"
+        );
+      });
+      await act(async () => {
+        await expect(result.current.consume(options)).resolves.toEqual({
+          transactionId: "0xretry",
+        });
+      });
+
+      expect(passedNoteIds).toEqual([["0xnote"], ["0xnote"]]);
+      for (const [notes] of newConsumeTransactionRequest.mock.calls) {
+        expect(notes[0]).not.toBe(note);
+      }
+      expect(note._live).toBe(true);
+    });
+
+    it("should retry with the same NoteId after a failure", async () => {
+      const { passedNoteIds } = setupClient();
+      const noteId = createNoteId("0xstored");
+      const { result } = renderHook(() => useConsume());
+      const options = { accountId: "0xaccount", notes: [noteId] };
+
+      await act(async () => {
+        await expect(result.current.consume(options)).rejects.toThrow(
+          "Network error"
+        );
+      });
+      await act(async () => {
+        await expect(result.current.consume(options)).resolves.toEqual({
+          transactionId: "0xretry",
+        });
+      });
+
+      expect(passedNoteIds).toEqual([["0xstored"], ["0xstored"]]);
+      expect(noteId._live).toBe(true);
+      expect(noteId.toString()).toBe("0xstored");
+    });
+
+    it("should keep the order of mixed inputs", async () => {
+      const { passedNoteIds } = setupClient();
+      const { result } = renderHook(() => useConsume());
+
+      await act(async () => {
+        await expect(
+          result.current.consume({
+            accountId: "0xaccount",
+            notes: [
+              createNote("0xfirst"),
+              createNoteId("0xstored"),
+              createNote("0xlast"),
+            ],
+          })
+        ).rejects.toThrow("Network error");
+      });
+
+      expect(passedNoteIds).toEqual([["0xfirst", "0xstored", "0xlast"]]);
     });
   });
 

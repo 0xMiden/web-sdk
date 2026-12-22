@@ -477,6 +477,10 @@ vi.mock("@miden-sdk/miden-sdk", () => {
       push(note: unknown) {
         this.notes.push(note);
       }
+      // Returns a clone with a handle of its own, as the binding does.
+      get(index: number) {
+        return { ...(this.notes[index] as object), _live: true };
+      }
     },
     NoteAndArgs: class NoteAndArgs {
       note: unknown;
