@@ -460,7 +460,9 @@ fn parse_blockchain_peaks(
 /// Encodes a [`NoteTagSource`] into the three optional hex-string columns the
 /// `tags` `IndexedDB` store uses. Exactly one column is `Some` per non-`User`
 /// variant — `get_note_tags` round-trips the variant back via that shape.
-fn encode_tag_source(source: &NoteTagSource) -> (Option<String>, Option<String>, Option<String>) {
+pub(crate) fn encode_tag_source(
+    source: &NoteTagSource,
+) -> (Option<String>, Option<String>, Option<String>) {
     match source {
         NoteTagSource::Note(commitment) => (Some(commitment.to_hex()), None, None),
         NoteTagSource::Account(account_id) => (None, Some(account_id.to_hex()), None),

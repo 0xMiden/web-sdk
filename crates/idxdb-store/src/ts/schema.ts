@@ -297,7 +297,7 @@ async function openAndRegister(
   });
 }
 
-enum Table {
+export enum Table {
   AccountCode = "accountCode",
   LatestAccountStorage = "latestAccountStorage",
   HistoricalAccountStorage = "historicalAccountStorage",

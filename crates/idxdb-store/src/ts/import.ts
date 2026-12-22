@@ -8,6 +8,7 @@ import {
   getDatabase,
   MIGRATION_BASELINE,
   PROTOCOL_V1_STAMP_KEY,
+  Table,
 } from "./schema.js";
 import { logWebStoreError } from "./utils.js";
 type ImportableInput =
@@ -67,8 +68,6 @@ export async function transformForImport(obj: any): Promise<any> {
   });
 }
 
-const CLIENT_CONFIG_TABLE = "clientConfig";
-
 // An import writes rows without the upgrade() callbacks an open runs, so it takes only a dump this
 // store could have kept: one carrying the protocol 1.0 stamp, stamped by a client at or after
 // MIGRATION_BASELINE and not newer than the client running in this realm (the version the store
@@ -80,8 +79,8 @@ async function refuseUnkeptDump(dbJson: any, runningVersion: string | null) {
       `Refusing to import this store dump: ${reason}. The store was not changed.`
     );
   };
-  const rows: any[] = Array.isArray(dbJson[CLIENT_CONFIG_TABLE])
-    ? dbJson[CLIENT_CONFIG_TABLE]
+  const rows: any[] = Array.isArray(dbJson[Table.ClientConfig])
+    ? dbJson[Table.ClientConfig]
     : [];
   // The version 17 upgrade clears every store from before protocol 1.0, so a dump without its
   // stamp has nothing to keep.

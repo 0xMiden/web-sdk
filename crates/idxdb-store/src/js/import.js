@@ -3,7 +3,7 @@
 // should be enough + the TS compiler.
 /* eslint-disable */
 import * as semver from "semver";
-import { CLIENT_VERSION_SETTING_KEY, getDatabase, MIGRATION_BASELINE, PROTOCOL_V1_STAMP_KEY, } from "./schema.js";
+import { CLIENT_VERSION_SETTING_KEY, getDatabase, MIGRATION_BASELINE, PROTOCOL_V1_STAMP_KEY, Table, } from "./schema.js";
 import { logWebStoreError } from "./utils.js";
 async function recursivelyTransformForImport(obj) {
     switch (obj.type) {
@@ -44,7 +44,6 @@ export async function transformForImport(obj) {
         value: obj,
     });
 }
-const CLIENT_CONFIG_TABLE = "clientConfig";
 // An import writes rows without the upgrade() callbacks an open runs, so it takes only a dump this
 // store could have kept: one carrying the protocol 1.0 stamp, stamped by a client at or after
 // MIGRATION_BASELINE and not newer than the client running in this realm (the version the store
@@ -54,8 +53,8 @@ async function refuseUnkeptDump(dbJson, runningVersion) {
     const refuse = (reason) => {
         throw new Error(`Refusing to import this store dump: ${reason}. The store was not changed.`);
     };
-    const rows = Array.isArray(dbJson[CLIENT_CONFIG_TABLE])
-        ? dbJson[CLIENT_CONFIG_TABLE]
+    const rows = Array.isArray(dbJson[Table.ClientConfig])
+        ? dbJson[Table.ClientConfig]
         : [];
     // The version 17 upgrade clears every store from before protocol 1.0, so a dump without its
     // stamp has nothing to keep.

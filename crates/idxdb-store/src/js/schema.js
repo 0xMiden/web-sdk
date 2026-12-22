@@ -221,7 +221,7 @@ async function openAndRegister(network, clientVersion, pending) {
         holders: (replaced?.holders ?? 0) + pending.holders,
     });
 }
-var Table;
+export var Table;
 (function (Table) {
     Table["AccountCode"] = "accountCode";
     Table["LatestAccountStorage"] = "latestAccountStorage";

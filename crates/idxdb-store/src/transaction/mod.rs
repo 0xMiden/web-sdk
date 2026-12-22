@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use miden_client::Word;
 use miden_client::note::BlockNumber;
 use miden_client::store::{StoreError, TransactionFilter, TransactionFilterQuery};
-use miden_client::sync::{NoteTagRecord, NoteTagSource};
+use miden_client::sync::NoteTagRecord;
 use miden_client::transaction::{
     BatchStoreUpdate,
     ExecutedTransaction,
@@ -402,12 +402,8 @@ impl IdxdbStore {
 }
 
 fn batch_note_tag(tag_record: &NoteTagRecord) -> BatchNoteTag {
-    let (source_note_id, source_account_id, source_subscription_key) = match &tag_record.source {
-        NoteTagSource::Note(note_id) => (Some(note_id.to_hex()), None, None),
-        NoteTagSource::Account(acc_id) => (None, Some(acc_id.to_hex()), None),
-        NoteTagSource::Subscription(key) => (None, None, Some(key.to_hex())),
-        NoteTagSource::User => (None, None, None),
-    };
+    let (source_note_id, source_account_id, source_subscription_key) =
+        crate::sync::encode_tag_source(&tag_record.source);
     BatchNoteTag {
         tag: tag_record.tag.to_store_bytes(),
         source_note_id,

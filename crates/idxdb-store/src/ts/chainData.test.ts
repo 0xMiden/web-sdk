@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   insertBlockHeader,
@@ -466,6 +466,33 @@ describe("pruneIrrelevantBlocks", () => {
       { blockNum: 5, peaks: peaksAt5 },
       { blockNum: 10, peaks: peaksAt10 },
     ]);
+  });
+
+  it("reads syncHeight from chainAnchors inside the readwrite transaction", async () => {
+    const dbId = await openTestDb();
+    const db = getDatabase(dbId);
+    await db.chainAnchors.put({ blockNum: 10, peaks: new Uint8Array() });
+    await insertBlockHeader(dbId, 0, HEADER_V1, false, [], []);
+    await insertBlockHeader(dbId, 10, HEADER_V1, false, [], []);
+
+    const origTransaction = db.dexie.transaction.bind(db.dexie);
+    let capturedTables: string[] = [];
+    const txSpy = vi
+      .spyOn(db.dexie, "transaction")
+      .mockImplementation((mode, tables, callback) => {
+        if (Array.isArray(tables)) {
+          capturedTables = tables.map((t: any) => t.name);
+        }
+        return origTransaction(mode, tables, callback);
+      });
+
+    try {
+      await pruneIrrelevantBlocks(dbId, [], []);
+    } finally {
+      txSpy.mockRestore();
+    }
+
+    expect(capturedTables).toContain("chainAnchors");
   });
 
   it("rejects when the chainAnchors table is empty", async () => {
