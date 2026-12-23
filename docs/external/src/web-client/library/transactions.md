@@ -197,7 +197,7 @@ await submitted.apply();
 Notes on the staged form:
 
 - **`executeRequest` does not persist anything.** Until `apply` runs, the local store doesn't know the transaction exists. If you stop after `submit()`, the network has the transaction but your local state won't reflect it until the next sync.
-- **`prove` accepts an optional `{ prover }`** and otherwise falls back to the client's default prover (or the built-in local prover). `MidenClient` does not consume your `TransactionProver` — one prover can be reused across `prove()`, `send()`, and other transaction calls. By contrast, the low-level browser `WebClient.proveTransaction()` binding consumes its prover by value (reusing it silently falls back to local proving); pass `prover.clone()` there to keep using it.
+- **`prove` accepts an optional `{ prover }`** and otherwise falls back to the client's default prover (or the built-in local prover). `MidenClient` does not consume your `TransactionProver` — one prover can be reused across `prove()`, `send()`, and other transaction calls. Only the non-worker browser `WebClient.proveTransaction()` path (`useWorker: false`, no `Worker`, or the raw wasm-bindgen binding) consumes its prover by value (reusing it silently falls back to local proving); pass `prover.clone()` there to keep using it, and pass the prover directly when the default worker is enabled (it only calls `serialize()`).
 - **The stages are not atomic as a group.** Awaiting other mutating calls on the same account between them can interleave state — drive the chain as an uninterrupted sequence per account.
 - **`apply` fires transaction observers** (e.g. PSWAP lineage tracking), the same as the one-shot `submit` path. `submitted.waitForConfirmation()` blocks until the transaction commits on-chain.
 - **`submit` is equivalent** to running the stages back to back — prefer it unless you need the seams.
@@ -621,7 +621,7 @@ Notes on anchors:
   const expiresAt = delta === 0 ? null : anchor.blockNum() + delta;
   ```
 - **Foreign account proofs are fetched at the anchor's block**, so requests with foreign accounts additionally need the node to serve account state at that height.
-- **The anchor handle is reusable.** It is borrowed rather than consumed, so one anchor can drive the preview and the execution. (`MidenClient` likewise leaves a `TransactionProver` reusable; only the low-level browser `WebClient.proveTransaction()` binding consumes one by value.)
+- **The anchor handle is reusable.** It is borrowed rather than consumed, so one anchor can drive the preview and the execution. (`MidenClient` likewise leaves a `TransactionProver` reusable; only the non-worker browser `WebClient.proveTransaction()` path consumes one by value.)
 
 ## MASM failures
 
