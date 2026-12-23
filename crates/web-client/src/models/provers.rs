@@ -144,6 +144,18 @@ impl TransactionProver {
     pub fn endpoint(&self) -> Option<String> {
         self.endpoint.clone()
     }
+
+    /// Returns a new prover that proves with the same backend as this one.
+    ///
+    /// Without the Web Worker shim (`useWorker: false` or no `Worker`), or when calling the raw
+    /// wasm-bindgen `WebClient.proveTransaction` directly, the prover passed to it is freed. Pass
+    /// a copy to keep using the original (with the default worker enabled, `proveTransaction` only
+    /// calls `serialize()`, so pass the prover directly rather than leaking a clone). Unlike
+    /// `deserialize(serialize())`, a copy of a callback prover calls the same callback.
+    #[js_export(js_name = "clone")]
+    pub fn clone_prover(&self) -> TransactionProver {
+        self.clone()
+    }
 }
 
 impl TransactionProver {

@@ -877,6 +877,11 @@ impl WebClient {
     /// `createClient()`. "Prover-only" hosts rely on this — e.g. a `chrome.offscreen` document
     /// that proves on its own rayon thread pool. Only the default-prover fallback requires an
     /// initialized client.
+    ///
+    /// Without the Web Worker shim (`useWorker: false` or no `Worker`), or on the raw
+    /// wasm-bindgen binding, the browser consumes the prover: pass `prover.clone()` to keep using
+    /// it. With the default worker enabled, `proveTransaction` only calls `serialize()`, so pass
+    /// the prover directly.
     #[js_export(js_name = "proveTransaction")]
     pub async fn prove_transaction(
         &self,

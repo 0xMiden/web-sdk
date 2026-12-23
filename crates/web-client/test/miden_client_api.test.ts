@@ -595,6 +595,55 @@ mockTest.describe("MidenClient API - Mock Chain", () => {
   );
 
   mockTest(
+    "manual lifecycle: prove() keeps using a per-call prover the caller reuses",
+    async ({ page }) => {
+      const result = await page.evaluate(async () => {
+        // Without a Worker the client calls the WASM binding on this thread,
+        // as with `useWorker: false`, which a callback prover requires.
+        const SavedWorker = window.Worker;
+        window.Worker = undefined;
+        let client;
+        try {
+          client = await window.MidenClient.createMock();
+        } finally {
+          window.Worker = SavedWorker;
+        }
+        const wallet = await client.accounts.create();
+
+        let calls = 0;
+        const prover = window.TransactionProver.newCallbackProver(async () => {
+          calls += 1;
+          throw new Error("callback prover reached");
+        });
+
+        const outcomes = [];
+        for (let i = 0; i < 2; i++) {
+          const executed = await client.transactions.executeRequest(
+            wallet,
+            new window.TransactionRequestBuilder().build()
+          );
+          try {
+            await executed.prove({ prover });
+            outcomes.push("resolved");
+          } catch (error) {
+            outcomes.push(String(error?.message ?? error));
+          }
+        }
+
+        return { calls, outcomes, serialized: prover.serialize() };
+      });
+
+      // Each prove() reaches the callback; none falls back to another prover.
+      expect(result.calls).toBe(2);
+      for (const outcome of result.outcomes) {
+        expect(outcome).toContain("callback prover reached");
+      }
+      // The caller's prover is still a live handle.
+      expect(result.serialized).toBe("local");
+    }
+  );
+
+  mockTest(
     "chain anchor: captureAnchor pins executeRequest to the anchor block",
     async ({ page }) => {
       const result = await page.evaluate(async () => {
