@@ -1365,10 +1365,12 @@ await submitted.apply();
 same account between them can interleave state - drive the chain as an
 uninterrupted sequence per account.
 
-**A prover is consumed by `prove()`.** Build or clone a fresh
-`TransactionProver` for each call. Passing an already-used one does not throw -
-it silently falls back to the built-in local prover, so the symptom is a second
-proof that runs locally (and slowly) when you configured a remote one.
+**`MidenClient` does not consume your `TransactionProver`.** You can reuse the
+same prover across `prove()`, `send()`, and other `MidenClient` transaction
+methods. Only the low-level browser `WebClient.proveTransaction()` binding
+consumes its prover by value - passing an already-used handle there does not
+throw and silently falls back to the built-in local prover, so pass
+`prover.clone()` when calling `WebClient.proveTransaction()` directly.
 
 ### Batching
 
@@ -1946,9 +1948,12 @@ meets `minCount` still resolves.
 16. **Assuming `TransactionProver.newLocalProver()` is cheap.** It now produces
     Poseidon2 proofs, matching the client's default prover, and is roughly
     1.6-2.6x slower than the old Blake3 default.
-17. **Reusing a `TransactionProver` across `prove()` calls.** It is consumed by
-    the first call; the second silently falls back to the built-in local prover
-    instead of erroring. Build or clone a fresh one per call.
+17. **Reusing a `TransactionProver` with low-level browser
+    `WebClient.proveTransaction()`.** That binding consumes the prover by value
+    on the first call; reusing it silently falls back to the built-in local
+    prover instead of erroring. Pass `prover.clone()` there to keep using it
+    (`MidenClient` transaction methods such as `prove()` and `send()` do not
+    consume the prover).
 18. **Mixing account roles in one `batch()`.** V1 rewrites every operation's
     account to the batch-level one, so a `mint` alongside a wallet `send` builds
     the wrong request rather than failing. Split it into two calls.
