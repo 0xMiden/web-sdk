@@ -106,7 +106,9 @@ you already have a client and only need the account bootstrap.
 
 `useTurnkeySigner()` returns `{ client, account, setAccount, isConnected }` and
 throws outside the provider. `setAccount` is for apps that run their own
-Turnkey auth flow and hand the resulting `WalletAccount` over.
+Turnkey auth flow and hand the resulting `WalletAccount` over. Signing then
+uses the same IndexedDB client as `connect()`, which reuses the session key that
+login stored in Turnkey's IndexedDB stamper.
 
 Context construction failures are caught, reported with `console.error`, and
 published as a disconnected context whose `signCb` throws "Turnkey wallet not

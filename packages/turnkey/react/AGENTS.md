@@ -66,7 +66,9 @@ state.
 **`useTurnkeySigner()` throws outside the provider.** It returns
 `{ client, account, setAccount, isConnected }`; `setAccount` exists for apps
 running their own auth flow, and the built-in `connect()` takes the first wallet
-and its first Ethereum-format account.
+and its first Ethereum-format account. After `setAccount`, signing uses the same
+IndexedDB client as `connect()`, so that login must leave its session key in
+Turnkey's IndexedDB stamper.
 
 **`useTurnkeyMiden` takes the storage mode as a string.** `"public"` or
 `"private"` here, but an `AccountStorageMode` instance in
