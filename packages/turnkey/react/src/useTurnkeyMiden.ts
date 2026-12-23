@@ -65,8 +65,8 @@ export function useTurnkeyMiden(
     // A Miden account commits to a secp256k1 key. A wallet can hold accounts
     // on other curves, such as Solana's Ed25519, so take the first that fits.
     const account = embeddedWallets
-      .flatMap((wallet) => wallet.accounts)
-      .find(({ curve }) => curve === "CURVE_SECP256K1");
+      .flatMap((wallet) => wallet.accounts ?? [])
+      .find((entry) => entry?.curve === "CURVE_SECP256K1");
     if (!account) {
       console.warn("No embedded wallet account with a secp256k1 key found");
       return;

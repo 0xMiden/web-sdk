@@ -270,3 +270,83 @@ test("useTurnkeyMiden warns and builds no client without a secp256k1 account", a
     restore();
   }
 });
+
+test("useTurnkeyMiden skips wallets with missing accounts and nullish entries", async () => {
+  const cases = [
+    [
+      "missing accounts before embedded evmAccount",
+      [{ source: "embedded" }, { source: "embedded", accounts: [evmAccount] }],
+      evmAccount,
+    ],
+    [
+      "nullish account entries before evmAccount",
+      [{ source: "embedded", accounts: [null, undefined, evmAccount] }],
+      evmAccount,
+    ],
+  ];
+
+  for (const [name, wallets, expected] of cases) {
+    const { state, calls, clients, mocks } = setup();
+    state.wallets = wallets;
+    const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+
+    try {
+      const { getLatest, unmount } = await renderHook(useTurnkeyMiden, [
+        "https://rpc.testnet.miden.io",
+      ]);
+      assert.strictEqual(calls.length, 1, name);
+      assert.strictEqual(calls[0].config.account, expected, name);
+      assert.strictEqual(getLatest().client, clients[0], name);
+      await unmount();
+    } finally {
+      restore();
+    }
+  }
+
+  const { state, calls, mocks } = setup();
+  state.wallets = [{ source: "embedded" }];
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+  const warn = test.mock.method(console, "warn", () => {});
+
+  try {
+    const { getLatest, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(getLatest().client, null);
+    assert.strictEqual(getLatest().accountId, null);
+    assert.match(warn.mock.calls[0].arguments[0], /secp256k1/);
+    await unmount();
+  } finally {
+    warn.mock.restore();
+    restore();
+  }
+});
+
+test("useTurnkeyMiden terminates client and resets state when secp256k1 account disappears", async () => {
+  const { state, calls, clients, mocks } = setup();
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+  const warn = test.mock.method(console, "warn", () => {});
+
+  try {
+    const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(getLatest().client, clients[0]);
+    assert.strictEqual(getLatest().accountId, "acc-1");
+
+    state.wallets = [{ source: "embedded", accounts: [solanaAccount] }];
+    await rerender();
+
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(clients[0].terminate.mock.callCount(), 1);
+    assert.strictEqual(getLatest().client, null);
+    assert.strictEqual(getLatest().accountId, null);
+    assert.match(warn.mock.calls[0].arguments[0], /secp256k1/);
+    await unmount();
+  } finally {
+    warn.mock.restore();
+    restore();
+  }
+});
