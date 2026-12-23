@@ -301,9 +301,8 @@ mod tests {
     use miden_protocol::testing::dummy_execution_proof;
     use miden_protocol::transaction::{
         OutputNote,
-        PublicTransactionLogs,
         TransactionCodePatch,
-        TransactionLogDetails,
+        TransactionLogs,
         TxAccountUpdate,
     };
     use miden_protocol::{Felt, Word as NativeWord};
@@ -409,7 +408,7 @@ mod tests {
                         inputs.0.block_header().commitment(),
                         inputs.0.ref_block() + 10,
                         dummy_execution_proof(),
-                        TransactionLogDetails::Private(NativeWord::empty()),
+                        TransactionLogs::default(),
                         TransactionCodePatch::default(),
                     )
                     .unwrap(),
@@ -433,7 +432,7 @@ mod tests {
             proposal.output_notes().to_vec(),
             proposal.batch_expiration_block_num(),
             proposal.transaction_headers(),
-            PublicTransactionLogs::from_batch(&proposal).unwrap(),
+            proposal.transaction_logs().clone(),
             proposal.code_patch().clone(),
             dummy_execution_proof(),
         )
