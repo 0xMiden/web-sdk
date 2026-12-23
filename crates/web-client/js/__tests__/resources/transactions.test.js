@@ -329,6 +329,13 @@ class FakeProver {
     return this.descriptor;
   }
 
+  clone() {
+    if (this.freed) throw new Error("null pointer passed to rust");
+    const copy = new FakeProver(this.descriptor);
+    copy.source = this;
+    return copy;
+  }
+
   free() {
     this.freed = true;
   }
@@ -453,9 +460,70 @@ describe("TransactionsResource", () => {
     });
 
     it("uses per-call prover over client.defaultProver", async () => {
-      const defaultProver = { prove: vi.fn() };
-      const callProver = { prove: vi.fn() };
+      const defaultProver = new FakeProver("local");
+      const callProver = new FakeProver("remote|https://custom.example");
       const { resource, inner } = makeResource({}, { defaultProver });
+      await resource.send({
+        account: "0xsender",
+        to: "0xrecipient",
+        token: "0xfaucet",
+        type: "public",
+        amount: 100,
+        prover: callProver,
+      });
+      const passed = inner.proveTransaction.mock.calls[0][1];
+      expect(passed.source).toBe(callProver);
+      expect(passed).not.toBe(callProver);
+    });
+
+    it("keeps proving with a per-call prover the caller reuses", async () => {
+      const callProver = new FakeProver("remote|https://custom.example");
+      const { resource, inner } = makeResource({
+        proveTransaction: consumingProveTransaction(),
+      });
+      const send = () =>
+        resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+          prover: callProver,
+        });
+      await send();
+      await send();
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      for (const call of inner.proveTransaction.mock.calls) {
+        expect(call[1].source).toBe(callProver);
+      }
+      expect(callProver.freed).toBe(false);
+    });
+
+    it("copies a per-call prover with clone(), so a callback prover keeps its callback", async () => {
+      // A callback prover serializes as "local", so the descriptor round-trip
+      // would turn it into the built-in local prover.
+      const callProver = new FakeProver("local");
+      const deserializeSpy = vi.spyOn(FakeProver, "deserialize");
+      try {
+        const { resource, inner } = makeResource();
+        await resource.send({
+          account: "0xsender",
+          to: "0xrecipient",
+          token: "0xfaucet",
+          type: "public",
+          amount: 100,
+          prover: callProver,
+        });
+        expect(deserializeSpy).not.toHaveBeenCalled();
+        expect(inner.proveTransaction.mock.calls[0][1].source).toBe(callProver);
+      } finally {
+        deserializeSpy.mockRestore();
+      }
+    });
+
+    it("passes a per-call prover directly in worker mode", async () => {
+      const callProver = new FakeProver("remote|https://custom.example");
+      const { resource, inner } = makeResource({ worker: {} });
       await resource.send({
         account: "0xsender",
         to: "0xrecipient",
@@ -468,6 +536,7 @@ describe("TransactionsResource", () => {
         expect.anything(),
         callProver
       );
+      expect(callProver.freed).toBe(false);
     });
 
     it("copies defaultProver when passed explicitly as opts.prover", async () => {
@@ -2351,14 +2420,23 @@ describe("TransactionsResource", () => {
 
   describe("submit — with prover", () => {
     it("uses provided prover in opts", async () => {
-      const prover = { prove: vi.fn() };
+      const prover = new FakeProver("remote|https://custom.example");
       const { resource, inner } = makeResource();
       const request = { type: "request" };
       await resource.submit("0xaccHex", request, { prover });
-      expect(inner.proveTransaction).toHaveBeenCalledWith(
-        expect.anything(),
-        prover
-      );
+      expect(inner.proveTransaction.mock.calls[0][1].source).toBe(prover);
+    });
+
+    it("leaves the provided prover usable for the next submit", async () => {
+      const prover = new FakeProver("remote|https://custom.example");
+      const { resource, inner } = makeResource({
+        proveTransaction: consumingProveTransaction(),
+      });
+      const request = { type: "request" };
+      await resource.submit("0xaccHex", request, { prover });
+      await resource.submit("0xaccHex", request, { prover });
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      expect(prover.freed).toBe(false);
     });
   });
 
@@ -2389,15 +2467,44 @@ describe("TransactionsResource", () => {
     });
 
     it("prove uses the per-call prover over client.defaultProver", async () => {
-      const defaultProver = { prove: vi.fn() };
-      const callProver = { prove: vi.fn() };
+      const defaultProver = new FakeProver("local");
+      const callProver = new FakeProver("remote|https://custom.example");
       const { resource, inner } = makeResource({}, { defaultProver });
       const executed = await resource.executeRequest("0xaccHex", {});
       await executed.prove({ prover: callProver });
       expect(inner.proveTransaction).toHaveBeenCalledWith(
         inner._txResult,
-        callProver
+        expect.objectContaining({ source: callProver })
       );
+    });
+
+    it("prove can use the same per-call prover again", async () => {
+      const callProver = new FakeProver("remote|https://custom.example");
+      const { resource, inner } = makeResource({
+        proveTransaction: consumingProveTransaction(),
+      });
+      const first = await resource.executeRequest("0xaccHex", {});
+      await first.prove({ prover: callProver });
+      const second = await resource.executeRequest("0xaccHex", {});
+      await expect(second.prove({ prover: callProver })).resolves.toBeDefined();
+      expect(inner.proveTransaction).toHaveBeenCalledTimes(2);
+      expect(inner.proveTransaction.mock.calls[1][1].source).toBe(callProver);
+      expect(callProver.freed).toBe(false);
+    });
+
+    it("prove frees the per-call copy when proving rejects before consuming it", async () => {
+      const callProver = new FakeProver("remote|https://custom.example");
+      const { resource, inner } = makeResource({
+        proveTransaction: vi.fn().mockRejectedValue(new Error("prover down")),
+      });
+      const executed = await resource.executeRequest("0xaccHex", {});
+      await expect(executed.prove({ prover: callProver })).rejects.toThrow(
+        "prover down"
+      );
+      const copy = inner.proveTransaction.mock.calls[0][1];
+      expect(copy.source).toBe(callProver);
+      expect(copy.freed).toBe(true);
+      expect(callProver.freed).toBe(false);
     });
 
     it("prove falls back to client.defaultProver when set", async () => {

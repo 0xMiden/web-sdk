@@ -144,6 +144,16 @@ impl TransactionProver {
     pub fn endpoint(&self) -> Option<String> {
         self.endpoint.clone()
     }
+
+    /// Returns a new prover that proves with the same backend as this one.
+    ///
+    /// `WebClient.proveTransaction` takes its prover by value, so in the browser the prover
+    /// passed to it is freed. Pass a copy to keep using the original. Unlike
+    /// `deserialize(serialize())`, a copy of a callback prover calls the same callback.
+    #[js_export(js_name = "clone")]
+    pub fn clone_prover(&self) -> TransactionProver {
+        self.clone()
+    }
 }
 
 impl TransactionProver {

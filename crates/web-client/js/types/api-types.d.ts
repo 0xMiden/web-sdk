@@ -744,7 +744,7 @@ export interface TransactionOptions {
    * `reclaimAfter` and `timelockUntil` on SendOptions.
    */
   timeout?: number;
-  /** Override default prover. */
+  /** Override default prover. Not consumed: pass the same one to later calls. */
   prover?: TransactionProver;
 }
 
@@ -996,9 +996,7 @@ export interface ProveOptions {
    * Per-call prover override. Falls back to the client's default prover, or
    * the built-in local prover if none is configured.
    *
-   * A prover is consumed by the call — build (or clone) a fresh one per
-   * `prove()`. Reusing an already-passed prover silently falls back to the
-   * built-in local prover.
+   * The prover is not consumed: pass the same one to later calls.
    */
   prover?: TransactionProver;
 }

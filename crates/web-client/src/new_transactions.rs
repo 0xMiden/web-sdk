@@ -877,6 +877,8 @@ impl WebClient {
     /// `createClient()`. "Prover-only" hosts rely on this — e.g. a `chrome.offscreen` document
     /// that proves on its own rayon thread pool. Only the default-prover fallback requires an
     /// initialized client.
+    ///
+    /// In the browser the prover is consumed: pass `prover.clone()` to keep using it.
     #[js_export(js_name = "proveTransaction")]
     pub async fn prove_transaction(
         &self,
