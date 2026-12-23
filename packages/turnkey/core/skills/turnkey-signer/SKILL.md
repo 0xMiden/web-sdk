@@ -124,9 +124,11 @@ const { client, accountId } = useTurnkeyMiden("testnet", "public", {
 - Requires `TurnkeyProvider` from `@turnkey/react-wallet-kit` above it.
 - `storageMode` is the string `"public"` or `"private"` here, unlike the core
   function which takes an `AccountStorageMode` instance.
-- Uses the first embedded wallet (`wallet.source === "embedded"`) and its first
-  account. The organization ID comes from `opts.organizationId`, else from the
-  Turnkey session.
+- Uses the first secp256k1 account (`curve === "CURVE_SECP256K1"`) of the
+  embedded wallets (`wallet.source === "embedded"`), in order. Accounts on other
+  curves, such as Solana's, are skipped; with no match it logs a warning and
+  `client` stays `null`. The organization ID comes from `opts.organizationId`,
+  else from the Turnkey session.
 - `opts.endpoint` overrides the `nodeUrl` argument when both are present.
 - `opts.callbackTimeoutMs` bounds each external keystore callback in milliseconds;
   positive values set the limit, `0` removes it, and omitted leaves signing
@@ -158,8 +160,7 @@ constant exported from `@miden-sdk/miden-sdk` is a different thing, the string
 pair `{ Falcon, ECDSA }`. SDK versions that include web-sdk#365's fix also
 accept `AuthScheme.ECDSA` here; older ones reject it, so `1` is the value that
 works with every version.) The Turnkey
-key must be secp256k1 and the wallet account Ethereum-format; a key on any other
-curve cannot back this account.
+key must be secp256k1; a key on any other curve cannot back this account.
 
 Use `fromTurnkeySig`. Handing Turnkey's `{ r, s, v }` to the SDK in any other
 layout produces a signature the account rejects, with no hint about why.

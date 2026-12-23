@@ -64,7 +64,7 @@ hashed nine field elements packed from the compressed key. The same Turnkey key
 derives a different account than it used to, and nothing migrates the old one.
 The skill spells out the consequences.
 
-**The Turnkey key must be secp256k1 and the account Ethereum-format.** The auth
+**The Turnkey key must be secp256k1.** The auth
 component is built for the ECDSA k256/keccak scheme. `account.publicKey` must
 be the 33-byte compressed key; anything else throws inside
 `evmPkToCommitment`.
