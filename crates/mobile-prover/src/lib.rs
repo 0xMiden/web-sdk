@@ -25,11 +25,11 @@ use miden_client::transaction::{LocalTransactionProver, ProvenTransaction, Trans
 use miden_objects::prost::Message;
 use miden_objects::{DecodeMessageExt, proto};
 
-/// The witness comes from the SDK in the same process, so its parts are not verified again.
+/// Decodes the witness and checks that its execution claim matches its effects.
 fn decode_witness(input: &[u8]) -> Option<TransactionWitness> {
     proto::transaction::TransactionWitness::decode(input)
         .ok()?
-        .decode_and_build_unchecked()
+        .decode_and_verify()
         .ok()
 }
 
