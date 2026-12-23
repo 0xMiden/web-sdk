@@ -160,8 +160,7 @@ constant exported from `@miden-sdk/miden-sdk` is a different thing, the string
 pair `{ Falcon, ECDSA }`. SDK versions that include web-sdk#365's fix also
 accept `AuthScheme.ECDSA` here; older ones reject it, so `1` is the value that
 works with every version.) The Turnkey
-key must be secp256k1 and the wallet account Ethereum-format; a key on any other
-curve cannot back this account.
+key must be secp256k1; a key on any other curve cannot back this account.
 
 Use `fromTurnkeySig`. Handing Turnkey's `{ r, s, v }` to the SDK in any other
 layout produces a signature the account rejects, with no hint about why.
