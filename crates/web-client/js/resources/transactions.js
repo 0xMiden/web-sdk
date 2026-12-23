@@ -1,4 +1,5 @@
 import {
+  freeLive,
   isConsumableNow,
   isQueryLimit,
   isStandardPaymentNote,
@@ -62,34 +63,6 @@ function rejectUnexpectedAnchor(opts, method, alternative) {
 }
 
 /**
- * Builds an independent `TransactionProver` that proves with the same backend.
- * Uses `clone()` rather than the serialized descriptor, which encodes a
- * callback prover as `"local"`.
- *
- * @param {*} prover - A `TransactionProver` that is not consumed by this call.
- * @returns {*} A new `TransactionProver`.
- */
-function copyProver(prover) {
-  return prover.clone();
-}
-
-/**
- * Frees an internally copied `TransactionProver` if it was not already consumed
- * by wasm-bindgen (which zeroes `__wbg_ptr` when taking ownership by value).
- *
- * @param {*} prover - The copied prover handle to release if still live.
- */
-function freeUnconsumedProver(prover) {
-  if (typeof prover?.free !== "function") return;
-  if ("__wbg_ptr" in prover && prover.__wbg_ptr === 0) return;
-  try {
-    prover.free();
-  } catch {
-    // Ignore cleanup errors so prover disposal never masks the proving outcome.
-  }
-}
-
-/**
  * Prove an executed transaction, resolving the prover exactly the way the
  * one-shot `submit()` pipeline does: the per-call prover if given, else the
  * client's default prover, else the built-in local prover. Shared by
@@ -115,11 +88,13 @@ async function proveResult(inner, defaultProver, result, opts) {
   if (inner.worker) {
     return await inner.proveTransaction(result, chosen);
   }
-  const prover = copyProver(chosen);
+  // Use clone() rather than descriptor round-tripping, which encodes callback
+  // provers as "local".
+  const prover = chosen.clone();
   try {
     return await inner.proveTransaction(result, prover);
   } finally {
-    freeUnconsumedProver(prover);
+    freeLive(prover);
   }
 }
 
