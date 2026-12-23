@@ -124,9 +124,11 @@ const { client, accountId } = useTurnkeyMiden("testnet", "public", {
 - Requires `TurnkeyProvider` from `@turnkey/react-wallet-kit` above it.
 - `storageMode` is the string `"public"` or `"private"` here, unlike the core
   function which takes an `AccountStorageMode` instance.
-- Uses the first embedded wallet (`wallet.source === "embedded"`) and its first
-  account. The organization ID comes from `opts.organizationId`, else from the
-  Turnkey session.
+- Uses the first secp256k1 account (`curve === "CURVE_SECP256K1"`) of the
+  embedded wallets (`wallet.source === "embedded"`), in order. Accounts on other
+  curves, such as Solana's, are skipped; with no match it logs a warning and
+  `client` stays `null`. The organization ID comes from `opts.organizationId`,
+  else from the Turnkey session.
 - `opts.endpoint` overrides the `nodeUrl` argument when both are present.
 - `opts.callbackTimeoutMs` bounds each external keystore callback in milliseconds;
   positive values set the limit, `0` removes it, and omitted leaves signing

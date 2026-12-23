@@ -298,7 +298,7 @@ for (const callbackTimeoutMs of [0, 120000]) {
 test("useTurnkeyMiden forwards callbackTimeoutMs and rebuilds on change", async () => {
   const factoryCalls = [];
   const turnkey = {
-    wallets: [{ source: "embedded", accounts: [{}] }],
+    wallets: [{ source: "embedded", accounts: [{ curve: "CURVE_SECP256K1" }] }],
     httpClient: {},
     session: { organizationId: "org-1" },
   };
