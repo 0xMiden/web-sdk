@@ -68,12 +68,15 @@ export const signCb = (
 async function createAccount(
   client: MidenClient,
   publicKey: string,
-  opts: MidenAccountOpts
+  opts: MidenAccountOpts,
+  shouldSync: boolean = true
 ) {
   const { AccountBuilder, AccountComponent, AccountStorageMode } =
     await import("@miden-sdk/miden-sdk");
 
-  await client.sync();
+  if (shouldSync) {
+    await client.sync();
+  }
   let pkc = await evmPkToCommitment(publicKey);
   // create a new account
   const accountBuilder = new AccountBuilder(
@@ -110,7 +113,9 @@ async function createAccount(
   if (!existing) {
     await client.accounts.insert({ account });
   }
-  await client.sync();
+  if (shouldSync) {
+    await client.sync();
+  }
   return account.id().toString();
 }
 
@@ -191,10 +196,12 @@ export async function createParaMidenClient(
     opts.nodeTransportUrl ||
     defaultNoteTransportUrl(opts.endpoint);
 
+  const shouldSync = opts.autoSync ?? true;
+  const seed = accountSeedFromStr(opts.seed);
   const client = await MidenClient.create({
-    rpcUrl: opts.endpoint,
+    ...(opts.endpoint ? { rpcUrl: opts.endpoint } : {}),
     noteTransportUrl,
-    seed: accountSeedFromStr(opts.seed),
+    ...(seed !== undefined ? { seed } : {}),
     keystore: {
       getKey: async () => undefined,
       // Keys handed here would be lost: this client has no store for them.
@@ -205,8 +212,13 @@ export async function createParaMidenClient(
       },
       sign: signCallback,
     },
-    callbackTimeoutMs: opts.callbackTimeoutMs,
-    autoSync: true,
+    ...(opts.callbackTimeoutMs !== undefined
+      ? { callbackTimeoutMs: opts.callbackTimeoutMs }
+      : {}),
+    // createAccount owns startup syncing so default creation does not sync back-to-back.
+    autoSync: false,
+    ...(opts.proverUrl ? { proverUrl: opts.proverUrl } : {}),
+    ...(opts.storeName !== undefined ? { storeName: opts.storeName } : {}),
   });
 
   let accountId: string;
@@ -214,7 +226,8 @@ export async function createParaMidenClient(
     accountId = await createAccount(
       client,
       publicKey,
-      opts as MidenAccountOpts
+      opts as MidenAccountOpts,
+      shouldSync
     );
   } catch (error) {
     // Never handed to the caller, so nothing else would terminate it.

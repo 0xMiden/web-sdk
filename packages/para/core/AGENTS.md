@@ -67,7 +67,18 @@ other than testnet. `seed` (client store seed), `accountSeed`, and the required
 bounds each `sign`, `getKey`, and
 `insertKey` callback in milliseconds; omitted leaves signing unlimited and `0`
 removes the limit for all three. Invalid values throw `TypeError` from
-`MidenClient.create`. Two optional arguments follow it: `showSigningModal` (default
+`MidenClient.create`. Optional client-creation fields also include `proverUrl`
+(`"local"`, `"mainnet"`, `"devnet"`, `"testnet"`, or a raw remote prover URL;
+omitting it proves locally when `endpoint` is provided or uses the `"testnet"`
+remote prover when `endpoint` is omitted), `storeName` (omitting it opens
+`MidenClientDB_{network_id}` derived from `endpoint`, or `"testnet"` when
+`endpoint` is omitted, in the browser; `createParaMidenClient` uses an external
+keystore, which Node.js rejects), and `autoSync` (default `true`; when `true`
+or omitted, `MidenClient.create`'s duplicate initial sync is skipped and
+account setup syncs before import and after insert; when `false`, both
+`client.sync()` calls in account setup are skipped, though public mode still
+runs `accounts.import` and `accounts.insert` still runs the SDK's best-effort
+genesis pre-sync). Two optional arguments follow it: `showSigningModal` (default
 `true`) and `customSignConfirmStep`.
 
 The rest of the public surface is the pieces that call is assembled from, for

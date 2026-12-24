@@ -786,3 +786,180 @@ test("useParaMiden does not expose terminated client on A -> B (pending) -> A tr
     restore();
   }
 });
+
+test("useParaMiden rebuilds on proverUrl, storeName, autoSync, and callbackTimeoutMs changes", async () => {
+  const state = {
+    para: { id: "para" },
+    isConnected: true,
+    wallets: [{ id: "evm-a", type: "EVM" }],
+  };
+  const factory = createClientFactory();
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const endpoint = "https://rpc.testnet.miden.io";
+
+  try {
+    const { getLatest, getRenders, rerender } = await renderHook(useParaMiden, [
+      endpoint,
+      "public",
+      {},
+      true,
+    ]);
+    assert.strictEqual(factory.calls.length, 1);
+
+    // Omitted autoSync and explicit true behave identically and must not rebuild.
+    await rerender([endpoint, "public", { autoSync: true }, true]);
+    assert.strictEqual(factory.calls.length, 1);
+    assert.strictEqual(factory.clients[0].terminate.mock.callCount(), 0);
+
+    const transitions = [
+      [{ proverUrl: "testnet" }, "proverUrl", "testnet"],
+      [
+        { proverUrl: "https://prover.example.com" },
+        "proverUrl",
+        "https://prover.example.com",
+      ],
+      [
+        { proverUrl: "https://prover.example.com", storeName: "store-a" },
+        "storeName",
+        "store-a",
+      ],
+      [
+        { proverUrl: "https://prover.example.com", storeName: "" },
+        "storeName",
+        "",
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          autoSync: false,
+        },
+        "autoSync",
+        false,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          autoSync: undefined,
+        },
+        "autoSync",
+        undefined,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: 0,
+        },
+        "callbackTimeoutMs",
+        0,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: 1000,
+        },
+        "callbackTimeoutMs",
+        1000,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: Number.NaN,
+        },
+        "callbackTimeoutMs",
+        Number.NaN,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: Number.POSITIVE_INFINITY,
+        },
+        "callbackTimeoutMs",
+        Number.POSITIVE_INFINITY,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: Number.NEGATIVE_INFINITY,
+        },
+        "callbackTimeoutMs",
+        Number.NEGATIVE_INFINITY,
+      ],
+      [
+        {
+          proverUrl: "https://prover.example.com",
+          storeName: "",
+          callbackTimeoutMs: undefined,
+        },
+        "callbackTimeoutMs",
+        undefined,
+      ],
+    ];
+
+    for (const [opts, field, expected] of transitions) {
+      const beforeCalls = factory.calls.length;
+      const beforeRenders = getRenders().length;
+      await rerender([endpoint, "public", opts, true]);
+      const transitionRender = getRenders()[beforeRenders];
+      assert.strictEqual(
+        transitionRender.client,
+        null,
+        `expected transition client null for ${field}=${String(expected)}`
+      );
+      assert.strictEqual(transitionRender.accountId, "");
+      assert.strictEqual(
+        factory.calls.length,
+        beforeCalls + 1,
+        `expected rebuild for ${field}=${String(expected)}`
+      );
+      assert.strictEqual(
+        factory.clients[beforeCalls - 1].terminate.mock.callCount(),
+        1,
+        `expected prior client terminated for ${field}=${String(expected)}`
+      );
+      if (Number.isNaN(expected)) {
+        assert.ok(Number.isNaN(factory.calls[beforeCalls][2][field]));
+      } else {
+        assert.strictEqual(factory.calls[beforeCalls][2][field], expected);
+      }
+      assert.strictEqual(getLatest().client, factory.clients[beforeCalls]);
+    }
+
+    // Same-value new opts reference with all tracked fields must not rebuild.
+    const callsBeforeChurn = factory.calls.length;
+    await rerender([
+      endpoint,
+      "public",
+      {
+        proverUrl: "testnet",
+        storeName: "s",
+        autoSync: false,
+        callbackTimeoutMs: 500,
+      },
+      true,
+    ]);
+    assert.strictEqual(factory.calls.length, callsBeforeChurn + 1);
+    await rerender([
+      endpoint,
+      "public",
+      {
+        proverUrl: "testnet",
+        storeName: "s",
+        autoSync: false,
+        callbackTimeoutMs: 500,
+      },
+      true,
+    ]);
+    assert.strictEqual(factory.calls.length, callsBeforeChurn + 1);
+  } finally {
+    restore();
+  }
+});

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Enhancements
+
+* [FEATURE][para] `createParaMidenClient` (and `useParaMiden`) now accept `proverUrl` (shorthands `"local"`, `"mainnet"`, `"devnet"`, `"testnet"`, or a raw URL), `storeName` (defaults to `MidenClientDB_{network_id}` derived from `endpoint`, or `"testnet"` when omitted, in the browser; `createParaMidenClient` uses an external keystore, which Node.js rejects), and `autoSync` (default `true`). Unset optional fields (`endpoint`, `seed`, `callbackTimeoutMs`, `proverUrl`, `storeName`) are omitted so `MidenClient.create` defaults such as testnet remote proving are preserved instead of overwritten by `undefined`. `MidenClient.create`'s duplicate initial sync is skipped so default creation runs 2 syncs instead of 3, and `autoSync: false` skips both `client.sync()` calls during account setup (public mode still runs `accounts.import`, and `accounts.insert` still runs the SDK's best-effort genesis pre-sync if the store is at genesis). `useParaMiden` now also rebuilds and terminates its prior client when `proverUrl`, `storeName`, `autoSync`, or `callbackTimeoutMs` change ([#715](https://github.com/0xMiden/web-sdk/issues/715)).
+
 ### Fixes
 
 * [FIX][turnkey] `useTurnkeyMiden` keeps its client and account id when Turnkey refreshes the wallet list. Each refresh returns new wallet objects, so creating another wallet, calling `refreshWallets` or switching chains in a connected external wallet terminated the client, reset `client` and `accountId` to `null` and built a new client. The hook now rebuilds the client only when the account it uses changes ([web-sdk#760](https://github.com/0xMiden/web-sdk/pull/760)).

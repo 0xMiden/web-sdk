@@ -295,6 +295,119 @@ test("createParaMidenClient keeps an explicit noteTransportUrl for a relative pr
   );
 });
 
+for (const endpoint of [undefined, ""]) {
+  test(`createParaMidenClient omits unset optional keys for endpoint ${JSON.stringify(endpoint)}`, async () => {
+    const options = await createOptionsFor({ endpoint });
+    for (const key of [
+      "rpcUrl",
+      "proverUrl",
+      "storeName",
+      "seed",
+      "callbackTimeoutMs",
+    ]) {
+      assert.strictEqual(
+        Object.hasOwn(options, key),
+        false,
+        `expected ${key} to be omitted`
+      );
+    }
+  });
+}
+
+test("createParaMidenClient omits empty proverUrl so createTestnet default is preserved", async () => {
+  const options = await createOptionsFor({
+    endpoint: undefined,
+    proverUrl: "",
+  });
+  assert.strictEqual(Object.hasOwn(options, "proverUrl"), false);
+});
+
+test("createParaMidenClient forwards explicit proverUrl, storeName, and callbackTimeoutMs", async () => {
+  const options = await createOptionsFor({
+    endpoint: "https://rpc.testnet.miden.io",
+    proverUrl: "testnet",
+    storeName: "custom-db",
+    callbackTimeoutMs: 0,
+  });
+  assert.strictEqual(options.rpcUrl, "https://rpc.testnet.miden.io");
+  assert.strictEqual(options.proverUrl, "testnet");
+  assert.strictEqual(options.storeName, "custom-db");
+  assert.strictEqual(options.callbackTimeoutMs, 0);
+
+  const customProver = await createOptionsFor({
+    endpoint: "https://rpc.testnet.miden.io",
+    proverUrl: "https://prover.example.com",
+    storeName: "",
+  });
+  assert.strictEqual(customProver.proverUrl, "https://prover.example.com");
+  assert.strictEqual(customProver.storeName, "");
+});
+
+test("createParaMidenClient forwards seed when accountSeedFromStr returns a value", async () => {
+  const seedBytes = new Uint8Array(32).fill(7);
+  const client = makeClient(async () => {});
+  const mocks = buildMocks(client);
+  let received;
+  mocks["./utils.js"].accountSeedFromStr = (value) =>
+    value === "my-seed" ? seedBytes : undefined;
+  mocks["@miden-sdk/miden-sdk"].MidenClient = {
+    create: async (options) => {
+      received = options;
+      return client;
+    },
+  };
+  const { createParaMidenClient, restore } = loadMidenClient(mocks);
+  try {
+    await createParaMidenClient(
+      { id: "para" },
+      [{ id: "evm-1", type: "EVM" }],
+      { storageMode: "public", seed: "my-seed" },
+      false
+    );
+  } finally {
+    restore();
+  }
+  assert.strictEqual(received.seed, seedBytes);
+});
+
+for (const [autoSync, storageMode, expectedSyncs] of [
+  [undefined, "public", 2],
+  [true, "public", 2],
+  [false, "public", 0],
+  [false, "private", 0],
+]) {
+  test(`createParaMidenClient passes autoSync false and calls client.sync ${expectedSyncs} times when opts.autoSync is ${String(autoSync)} (${storageMode})`, async () => {
+    const sync = test.mock.fn(async () => {});
+    const client = makeClient(sync);
+    const mocks = buildMocks(client);
+    let received;
+    mocks["@miden-sdk/miden-sdk"].MidenClient = {
+      create: async (options) => {
+        received = options;
+        return client;
+      },
+    };
+    const { createParaMidenClient, restore } = loadMidenClient(mocks);
+    try {
+      await createParaMidenClient(
+        { id: "para" },
+        [{ id: "evm-1", type: "EVM" }],
+        {
+          endpoint: "https://rpc.testnet.miden.io",
+          storageMode,
+          ...(storageMode === "private" ? { accountSeed: "seed-1" } : {}),
+          ...(autoSync !== undefined ? { autoSync } : {}),
+        },
+        false
+      );
+    } finally {
+      restore();
+    }
+    assert.strictEqual(received.autoSync, false);
+    assert.strictEqual(sync.mock.callCount(), expectedSyncs);
+  });
+}
+
 const sliceBetween = (content, startMarker, endMarker, label) => {
   const start = content.indexOf(startMarker);
   assert.ok(start >= 0, `${label}: missing marker ${startMarker}`);
@@ -369,3 +482,76 @@ for (const [label, relPath, extract] of [
     assert.match(section, /noteTransportUrl/);
   });
 }
+
+for (const [label, relPath, extract] of [
+  [
+    "packages/para/core/src/types.ts",
+    "../src/types.ts",
+    (c) =>
+      sliceBetween(
+        c,
+        "export interface MidenClientOpts",
+        "export type MidenAccountStorageMode",
+        "types.ts"
+      ),
+  ],
+  [
+    "packages/para/core/AGENTS.md",
+    "../AGENTS.md",
+    (c) =>
+      sliceBetween(
+        c,
+        "The third argument is `Opts`:",
+        "The rest of the public surface",
+        "AGENTS.md"
+      ),
+  ],
+  [
+    "packages/para/core/skills/para-signer/SKILL.md",
+    "../skills/para-signer/SKILL.md",
+    (c) =>
+      sliceBetween(c, "`Opts` fields:", "In React, `useParaMiden(", "SKILL.md"),
+  ],
+  [
+    "CHANGELOG.md",
+    "../../../../CHANGELOG.md",
+    (c) => {
+      const line = c
+        .split("\n")
+        .find(
+          (entry) =>
+            entry.startsWith("* [FEATURE][para]") &&
+            entry.includes("proverUrl") &&
+            entry.includes("storeName") &&
+            entry.includes("autoSync")
+        );
+      assert.ok(
+        line,
+        "CHANGELOG.md: missing Para proverUrl/storeName/autoSync entry"
+      );
+      return line;
+    },
+  ],
+]) {
+  test(`${label} documents proverUrl, storeName, and autoSync accurately`, () => {
+    const content = fs.readFileSync(path.resolve(__dirname, relPath), "utf8");
+    const section = extract(content);
+    assert.match(section, /proverUrl/);
+    assert.match(section, /storeName/);
+    assert.match(section, /autoSync/);
+    assert.match(section, /MidenClientDB_/);
+    assert.match(section, /external\s+keystore/i);
+    assert.doesNotMatch(section, /dataDir/);
+    assert.match(section, /accounts\.import/);
+    assert.match(section, /pre-sync/i);
+  });
+}
+
+test("packages/para/core/src/types.ts keeps backticked /rpc.Api and ClientOptions proverUrl type", () => {
+  const content = fs.readFileSync(
+    path.resolve(__dirname, "../src/types.ts"),
+    "utf8"
+  );
+  assert.match(content, /`"\/rpc\.Api"`/);
+  assert.match(content, /proverUrl\?:\s*ClientOptions\["proverUrl"\]/);
+});
