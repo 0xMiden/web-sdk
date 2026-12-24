@@ -202,6 +202,7 @@ const LOCAL_READ_METHODS = new Set([
   "getPublicKeyCommitmentsOfAccount",
   "getSetting",
   "getSyncHeight",
+  "getTransactionLogs",
   "getTransactions",
   "listSettingKeys",
   "listTags",
