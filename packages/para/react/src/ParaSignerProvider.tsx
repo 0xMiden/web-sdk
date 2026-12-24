@@ -286,10 +286,12 @@ function ParaSignerProviderInner({
   const [signerContext, setSignerContext] = useState<SignerContextValue>(
     disconnectedCtx.current
   );
+  const activeSignerSessionRef = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const session = sessionRef.current;
+    const isCancelled = () => cancelled || sessionRef.current !== session;
     const assertSessionActive = () => {
       if (sessionRef.current !== session) {
         throw new Error("Signing cancelled");
@@ -297,9 +299,16 @@ function ParaSignerProviderInner({
     };
 
     async function buildContext() {
+      if (isCancelled()) return;
       if (!isConnected || !wallet) {
+        activeSignerSessionRef.current = null;
         setSignerContext(disconnectedCtx.current);
         return;
+      }
+
+      if (activeSignerSessionRef.current !== session) {
+        activeSignerSessionRef.current = null;
+        setSignerContext(disconnectedCtx.current);
       }
 
       try {
@@ -310,8 +319,10 @@ function ParaSignerProviderInner({
           p,
           signingWallet
         );
+        if (isCancelled()) return;
         if (!publicKey) throw new Error("Failed to get public key from wallet");
         const commitment = await evmPkToCommitment(publicKey);
+        if (isCancelled()) return;
 
         // Serialize the commitment Word to Uint8Array for SignerAccountConfig
         const commitmentBytes = commitment.serialize();
@@ -340,7 +351,8 @@ function ParaSignerProviderInner({
 
         const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
 
-        if (!cancelled) {
+        if (!isCancelled()) {
+          activeSignerSessionRef.current = session;
           setSignerContext({
             signCb: signCallback,
             accountConfig: {
@@ -357,8 +369,10 @@ function ParaSignerProviderInner({
           });
         }
       } catch (error) {
-        console.error("Failed to build Para signer context:", error);
-        if (!cancelled) {
+        if (!isCancelled()) {
+          console.error("Failed to build Para signer context:", error);
+          sessionRef.current += 1;
+          activeSignerSessionRef.current = null;
           setSignerContext(disconnectedCtx.current);
         }
       }
