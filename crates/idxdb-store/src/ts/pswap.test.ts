@@ -88,6 +88,29 @@ describe("pswap lineages", () => {
     expect(await getPswapOrderIdByTip(dbId, "0xt")).toBe("01");
   });
 
+  it("handles active tip updates, conflicts on update, and non-active tip sharing", async () => {
+    const dbId = await openTestDb();
+    await upsert(dbId, "01", "0xa", "0xt1", PSWAP_STATE_ACTIVE);
+    await upsert(dbId, "02", "0xa", "0xt2", PSWAP_STATE_ACTIVE);
+
+    // Updating an active lineage while keeping its own tip must succeed.
+    await upsert(dbId, "01", "0xa", "0xt1", PSWAP_STATE_ACTIVE);
+    expect(await getPswapOrderIdByTip(dbId, "0xt1")).toBe("01");
+
+    // Moving an active lineage onto another active lineage's tip must reject and keep the old row.
+    await expect(
+      upsert(dbId, "02", "0xa", "0xt1", PSWAP_STATE_ACTIVE)
+    ).rejects.toThrow("already has tip");
+    expect(await getPswapOrderIdByTip(dbId, "0xt1")).toBe("01");
+    expect(await getPswapOrderIdByTip(dbId, "0xt2")).toBe("02");
+
+    // Two non-active lineages may share a tip.
+    await upsert(dbId, "03", "0xa", "0xt-shared", FULLY_FILLED);
+    await upsert(dbId, "04", "0xa", "0xt-shared", FULLY_FILLED);
+    expect(await getPswapLineage(dbId, "03")).not.toBeNull();
+    expect(await getPswapLineage(dbId, "04")).not.toBeNull();
+  });
+
   it("selects the lineages of each filter", async () => {
     const dbId = await openTestDb();
     await upsert(dbId, "01", "0xa", "0xt1", PSWAP_STATE_ACTIVE);

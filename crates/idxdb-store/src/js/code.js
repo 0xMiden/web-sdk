@@ -1,4 +1,4 @@
-import { getDatabase } from "./schema.js";
+import { CODE_REGISTRY_EPOCH_KEY, getDatabase, } from "./schema.js";
 import { logWebStoreError, uint8ArrayToBase64 } from "./utils.js";
 /** Returns the number of procedure roots in the code registry. */
 export async function getProcedureCount(dbId) {
@@ -7,6 +7,36 @@ export async function getProcedureCount(dbId) {
     }
     catch (error) {
         logWebStoreError(error, "Error while counting code registry procedures");
+    }
+}
+async function readCodeRegistryEpoch(db) {
+    const row = await db.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
+    return row ? new TextDecoder().decode(row.value) : "";
+}
+/** Returns the procedure count and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeStamp(dbId) {
+    try {
+        const db = getDatabase(dbId);
+        return await db.dexie.transaction("r", db.codeProcedures, db.clientConfig, async () => ({
+            count: await db.codeProcedures.count(),
+            epoch: await readCodeRegistryEpoch(db),
+        }));
+    }
+    catch (error) {
+        logWebStoreError(error, "Error while reading code tree stamp");
+    }
+}
+/** Returns the procedure roots and import epoch of the code registry in one snapshot. */
+export async function getCodeTreeState(dbId) {
+    try {
+        const db = getDatabase(dbId);
+        return await db.dexie.transaction("r", db.codeProcedures, db.clientConfig, async () => ({
+            roots: await db.codeProcedures.toCollection().primaryKeys(),
+            epoch: await readCodeRegistryEpoch(db),
+        }));
+    }
+    catch (error) {
+        logWebStoreError(error, "Error while reading code tree state");
     }
 }
 /** Returns the procedure roots of the code registry, which are the leaves of the code tree. */
@@ -31,6 +61,10 @@ export async function insertProcedures(dbId, forests) {
         const db = getDatabase(dbId);
         await db.dexie.transaction("rw", db.codeMastForests, db.codeProcedures, async () => {
             for (const forest of forests) {
+                const missingRoots = await findUnregisteredRoots(db, forest);
+                if (missingRoots.length === 0) {
+                    continue;
+                }
                 const stored = await db.codeMastForests.get(forest.commitment);
                 if (stored === undefined) {
                     await db.codeMastForests.add({
@@ -38,7 +72,10 @@ export async function insertProcedures(dbId, forests) {
                         mast: forest.mast,
                     });
                 }
-                await registerProcedureRoots(db, forest);
+                await db.codeProcedures.bulkAdd(missingRoots.map((procedureRoot) => ({
+                    procedureRoot,
+                    commitment: forest.commitment,
+                })));
             }
         });
     }
@@ -47,19 +84,14 @@ export async function insertProcedures(dbId, forests) {
     }
 }
 /**
- * Registers the procedure roots of the forest that are not registered yet, inside the caller's
- * transaction.
+ * Returns the deduplicated procedure roots of the forest that are not registered yet, inside the
+ * caller's transaction.
  */
-async function registerProcedureRoots(db, forest) {
+async function findUnregisteredRoots(db, forest) {
     // A forest can list the same procedure root more than once.
     const procedureRoots = [...new Set(forest.procedureRoots)];
     const registered = await db.codeProcedures.bulkGet(procedureRoots);
-    await db.codeProcedures.bulkAdd(procedureRoots
-        .filter((_, i) => registered[i] === undefined)
-        .map((procedureRoot) => ({
-        procedureRoot,
-        commitment: forest.commitment,
-    })));
+    return procedureRoots.filter((_, i) => registered[i] === undefined);
 }
 /**
  * Returns the forest that holds the procedure, or `null` if the procedure is not registered.

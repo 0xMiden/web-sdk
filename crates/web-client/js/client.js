@@ -21,7 +21,7 @@ const MAX_U32 = 0xffff_ffff;
 // The bindings take the max fee as a 64-bit integer. A value outside that range
 // must not reach them: the Node.js binding aborts on one.
 function resolveMaxFee(maxFee) {
-  if (maxFee === undefined || maxFee === null) {
+  if (maxFee === undefined) {
     return undefined;
   }
   const isInteger =
@@ -918,11 +918,15 @@ export class MidenClient {
     this.assertNotTerminated();
     const feeMarginPercent = resolveFeeMarginPercent(options?.feeMarginPercent);
     const estimated = request.withEstimatedMaxFee(summary, feeMarginPercent);
-    return {
-      request: estimated.request(),
-      summary: estimated.summary(),
-      maxFee: estimated.maxFee(),
-    };
+    try {
+      return {
+        request: estimated.request(),
+        summary: estimated.summary(),
+        maxFee: estimated.maxFee(),
+      };
+    } finally {
+      estimated.free?.();
+    }
   }
 
   // ── Mock-only methods ──

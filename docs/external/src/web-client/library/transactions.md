@@ -13,7 +13,7 @@ This guide demonstrates how to send, batch, and retrieve transactions using the 
 import { MidenClient } from "@miden-sdk/miden-sdk";
 
 try {
-    const client = await MidenClient.create({ feeFaucetId: FEE_FAUCET });
+    const client = await MidenClient.create();
 
     // List all transactions
     const allTransactions = await client.transactions.list();
@@ -53,7 +53,7 @@ try {
 import { MidenClient } from "@miden-sdk/miden-sdk";
 
 try {
-    const client = await MidenClient.create({ feeFaucetId: FEE_FAUCET });
+    const client = await MidenClient.create();
 
     // Get uncommitted transactions
     const uncommitted = await client.transactions.list({ status: "uncommitted" });
@@ -520,11 +520,14 @@ import { TransactionRequest, TransactionSummary } from "@miden-sdk/miden-sdk";
 // The fee-aware builder binds the current sync height and adds it to the
 // request's block numbers.
 const builder = await client.feeAwareTransactionRequestBuilder(multisig);
-const request = builder.withCustomScript(script).build();
-const summary = await client.transactions.preview({
+const draft = builder.withCustomScript(script).build();
+const estimate = await client.transactions.preview({
   operation: "custom",
   account: multisig,
-  request,
+  request: draft,
+});
+const { request, summary } = await client.withEstimatedMaxFee(draft, estimate, {
+  feeMarginPercent: 150,
 });
 await shipToCosigners({
   request: request.serialize(),
@@ -639,7 +642,7 @@ These notes apply to every flow that compares or signs a transaction summary.
 
 - **Signature collection is a separate concern.** Signatures are returned to the executor and attached to the request with `request.extendAdviceMap(...)` before submission.
 
-- **What the summary actually covers.** The signed commitment is built from exactly seven things: the account delta, the input-note commitment, the output-note commitment, the reference block commitment (the bound block, for a multisig), the logs commitment, the expiration delta, and the user params. The transaction script root, the advice map, note arguments and foreign-account inputs are **not** among them. Two different requests that produce the same delta and the same note sets therefore produce the same commitment, and one set of signatures authorizes both. Do not rely on "a different request would be rejected" — it would not be. Accounts that need the script itself bound should use the transaction-script allowlist component from `miden-standards`.
+- **What the summary actually covers.** The signed commitment covers the layout version, the metadata (block number and expiration delta), the user params, the account delta, the input-note commitment, the output-note commitment, the code-patch commitment, the reference block commitment (the bound block, for a multisig), and the logs commitment. The transaction script root, the advice map, note arguments and foreign-account inputs are **not** among them. Two different requests that produce the same delta and the same note sets therefore produce the same commitment, and one set of signatures authorizes both. Do not rely on "a different request would be rejected" — it would not be. Accounts that need the script itself bound should use the transaction-script allowlist component from `miden-standards`.
 - **A co-signer must already track the account.** Verification runs a real execution, so the account has to exist in that participant's local store: a public account can be pulled in with `accounts.getOrImport`, but a private account requires its state to be transferred out of band. Without it, `preview` fails to find the account rather than returning a mismatch.
 
 - **Re-deriving a summary proves consistency, not intent.** When a proposer sends you a request and a summary, both come from them. Re-deriving the summary and comparing `toCommitment()` proves only that the two agree with each other — which they will, for any request the proposer chose, including one that drains the account. The check catches a corrupted or substituted *component*; it says nothing about what the transaction does.

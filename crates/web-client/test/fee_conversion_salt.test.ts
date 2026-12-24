@@ -869,7 +869,14 @@ test.describe("fee conversion salt", () => {
           const first = await withAuth();
           return { hasAuthArg: false, hasSalt: first.equals(await withAuth()) };
         } catch (err) {
-          return { hasAuthArg: true, hasSalt: false };
+          const message = String(err?.message ?? err);
+          if (
+            err?.code === "AUTH_ALREADY_SET" ||
+            message.startsWith("AUTH_ALREADY_SET")
+          ) {
+            return { hasAuthArg: true, hasSalt: false };
+          }
+          throw err;
         }
       };
       const salted = new sdk.TransactionRequestBuilder()

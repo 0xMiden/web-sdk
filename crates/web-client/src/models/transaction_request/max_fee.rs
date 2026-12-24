@@ -177,6 +177,11 @@ fn multisig_auth_args(request: &NativeTransactionRequest) -> Result<MultisigAuth
             "the preimage of its auth argument is not the encoding of multisig auth args",
         ));
     }
+    if auth_args.to_commitment() != *auth_arg {
+        return Err(not_multisig(
+            "the auth argument does not match the commitment of its preimage",
+        ));
+    }
 
     Ok(auth_args)
 }
@@ -210,4 +215,155 @@ fn check_summary(
     }
 
     Ok(())
+}
+
+#[cfg(all(test, feature = "nodejs"))]
+mod tests {
+    use alloc::vec::Vec;
+
+    use miden_client::transaction::TransactionRequestBuilder;
+    use miden_protocol::account::{
+        AccountCodePatch,
+        AccountDelta,
+        AccountStoragePatch,
+        AccountVaultDelta,
+    };
+    use miden_protocol::testing::account_id::ACCOUNT_ID_SENDER;
+    use miden_protocol::transaction::{
+        InputNotes,
+        RawOutputNotes,
+        TransactionCodePatch,
+        TransactionLogs,
+        TransactionSummaryUserParams,
+    };
+
+    use super::*;
+
+    fn multisig_args() -> MultisigAuthArgs {
+        let salt = NativeWord::from([10_u32, 11, 12, 13]);
+        MultisigAuthArgs::new(BlockNumber::from(42_u32), salt)
+            .with_approval_expiration_delta(NonZeroU32::new(5).unwrap())
+            .unwrap()
+    }
+
+    fn summary_for(
+        block_num: u32,
+        approval_expiration: u32,
+        estimated_max_fee: u32,
+        salt: NativeWord,
+    ) -> NativeTransactionSummary {
+        let account_delta = AccountDelta::new(
+            NativeAccountId::try_from(ACCOUNT_ID_SENDER).unwrap(),
+            AccountStoragePatch::default(),
+            AccountVaultDelta::default(),
+            AccountCodePatch::default(),
+            NativeFelt::from(1_u32),
+        )
+        .unwrap();
+        let params = [
+            NativeFelt::from(approval_expiration),
+            NativeFelt::from(estimated_max_fee),
+            salt[0],
+            salt[1],
+            salt[2],
+            salt[3],
+        ];
+        NativeTransactionSummary::new(
+            account_delta,
+            InputNotes::new(Vec::new()).unwrap(),
+            RawOutputNotes::new(Vec::new()).unwrap(),
+            TransactionCodePatch::default(),
+            BlockNumber::from(block_num),
+            NativeWord::from([1_u32, 2, 3, 4]),
+            7,
+            TransactionSummaryUserParams::new(params),
+            TransactionLogs::default(),
+        )
+    }
+
+    #[test]
+    fn scales_estimated_max_fee_and_updates_summary() {
+        let args = multisig_args();
+        let request = TransactionRequestBuilder::new().build().unwrap().with_auth_args(&args);
+        let summary = summary_for(42, 47, 100, args.salt());
+
+        let result = EstimatedMaxFee::new(&request, &summary, 150).unwrap();
+        assert_eq!(result.max_fee, 150);
+        let updated_summary: NativeTransactionSummary = result.summary.into();
+        assert_eq!(updated_summary.user_params().as_elements()[1], NativeFelt::from(150_u32));
+    }
+
+    #[test]
+    fn decodes_multisig_auth_args_with_fee_conversion_info() {
+        let faucet_id = NativeAccountId::try_from(ACCOUNT_ID_SENDER).unwrap();
+        let conversion = FeeConversionInfo::new(faucet_id, 2, 3).unwrap();
+        let args = multisig_args().with_conversion_info(conversion);
+        let request = TransactionRequestBuilder::new().build().unwrap().with_auth_args(&args);
+        let summary = summary_for(42, 47, 100, args.salt());
+
+        let result = EstimatedMaxFee::new(&request, &summary, 125).unwrap();
+        assert_eq!(result.max_fee, 125);
+        let updated_summary: NativeTransactionSummary = result.summary.into();
+        assert_eq!(updated_summary.user_params().as_elements()[1], NativeFelt::from(125_u32));
+    }
+
+    #[test]
+    fn rejects_non_multisig_and_mismatched_auth_arg_commitment() {
+        let no_auth = TransactionRequestBuilder::new().build().unwrap();
+        let args = multisig_args();
+        let summary = summary_for(42, 47, 100, args.salt());
+        assert!(matches!(
+            EstimatedMaxFee::new(&no_auth, &summary, 150),
+            Err(MaxFeeError::NotMultisigAuthArgs(_))
+        ));
+
+        struct OtherAuthArgs;
+        impl SequentialCommit for OtherAuthArgs {
+            type Commitment = NativeWord;
+            fn to_elements(&self) -> Vec<NativeFelt> {
+                alloc::vec![NativeFelt::from(99_u32)]
+            }
+        }
+        let wrong_key = OtherAuthArgs.to_commitment();
+        let tampered = TransactionRequestBuilder::new()
+            .auth_args(&OtherAuthArgs)
+            .extend_advice_map([(wrong_key, args.to_elements().to_vec())])
+            .build()
+            .unwrap();
+        let err = EstimatedMaxFee::new(&tampered, &summary, 150).err().unwrap();
+        assert!(
+            matches!(err, MaxFeeError::NotMultisigAuthArgs(ref msg) if msg.contains("commitment")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_summary_mismatch_and_zero_margin() {
+        let args = multisig_args();
+        let request = TransactionRequestBuilder::new().build().unwrap().with_auth_args(&args);
+
+        let wrong_block = summary_for(43, 47, 100, args.salt());
+        assert!(matches!(
+            EstimatedMaxFee::new(&request, &wrong_block, 150),
+            Err(MaxFeeError::SummaryMismatch(_))
+        ));
+
+        let wrong_exp = summary_for(42, 48, 100, args.salt());
+        assert!(matches!(
+            EstimatedMaxFee::new(&request, &wrong_exp, 150),
+            Err(MaxFeeError::SummaryMismatch(_))
+        ));
+
+        let wrong_salt = summary_for(42, 47, 100, NativeWord::from([1_u32, 2, 3, 4]));
+        assert!(matches!(
+            EstimatedMaxFee::new(&request, &wrong_salt, 150),
+            Err(MaxFeeError::SummaryMismatch(_))
+        ));
+
+        let valid_summary = summary_for(42, 47, 100, args.salt());
+        assert!(matches!(
+            EstimatedMaxFee::new(&request, &valid_summary, 0),
+            Err(MaxFeeError::InvalidMaxFee(_))
+        ));
+    }
 }

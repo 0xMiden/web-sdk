@@ -7,6 +7,11 @@ export const CLIENT_VERSION_SETTING_KEY = "clientVersion";
  * refuses a dump without it.
  */
 export const PROTOCOL_V1_STAMP_KEY = "protocolV1";
+/**
+ * `clientConfig` key rotated on every `forceImportStore` so live stores detect a same-count
+ * replacement dump written by another client or worker.
+ */
+export const CODE_REGISTRY_EPOCH_KEY = "codeRegistryEpoch";
 /** Mirrors `PswapLineageState::Active`, originally defined in miden-client. */
 export const PSWAP_STATE_ACTIVE = 0;
 /**
@@ -221,7 +226,7 @@ async function openAndRegister(network, clientVersion, pending) {
         holders: (replaced?.holders ?? 0) + pending.holders,
     });
 }
-var Table;
+export var Table;
 (function (Table) {
     Table["AccountCode"] = "accountCode";
     Table["LatestAccountStorage"] = "latestAccountStorage";

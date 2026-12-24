@@ -52,7 +52,7 @@ Everything is published from this monorepo, in lockstep with the upstream Rust [
 import { MidenClient } from "@miden-sdk/miden-sdk";
 
 const client = await MidenClient.create({
-  endpoint: "https://rpc.testnet.miden.xyz",
+  rpcUrl: "https://rpc.testnet.miden.xyz",
 });
 
 // Creating the client stores the chain's protocol configuration, which names

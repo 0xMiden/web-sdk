@@ -1507,6 +1507,8 @@ export interface AccountsResource {
   get(accountId: AccountRef): Promise<Account | null>;
   /**
    * Retrieve an account locally, or import it from the network if not found.
+   * Importing by ID fetches at the client's sync height, so call `sync()`
+   * after the account is created and before calling this method.
    *
    * @param accountId - The account to retrieve or import.
    */
@@ -1531,7 +1533,9 @@ export interface AccountsResource {
 
   /**
    * Import an account from the network by ID, from an exported file, or
-   * reconstruct from a seed.
+   * reconstruct from a seed. Network imports fetch at the client's sync
+   * height, so call `sync()` after the account is created and before
+   * importing by ID or seed.
    *
    * @param input - Account reference, file, or seed-based import options.
    */

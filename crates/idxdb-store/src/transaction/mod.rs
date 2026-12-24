@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use miden_client::Word;
 use miden_client::note::BlockNumber;
 use miden_client::store::{StoreError, TransactionFilter, TransactionFilterQuery};
-use miden_client::sync::{NoteTagRecord, NoteTagSource};
+use miden_client::sync::NoteTagRecord;
 use miden_client::transaction::{
     BatchStoreUpdate,
     ExecutedTransaction,
@@ -15,7 +15,6 @@ use miden_client::transaction::{
     TransactionRecord,
     TransactionScript,
     TransactionStatus,
-    TransactionStatusVariant,
     TransactionStoreUpdate,
 };
 use miden_client_core::store::NoteUpdates;
@@ -171,12 +170,11 @@ impl IdxdbStore {
                     ids.iter().map(ToString::to_string).collect::<Vec<String>>().join(",");
                 format!("Ids:{ids_str}")
             },
-            // The status is the only criterion of a query that the JS side can select by, and it
-            // has an index for the pending transactions alone. `apply_transaction_query` applies
-            // the whole query to the decoded records.
+            // The status is the only criterion of a query that the JS side can select by.
+            // `apply_transaction_query` applies the whole query to the decoded records.
             TransactionFilter::Query(query) => match query.status {
-                Some(TransactionStatusVariant::Pending) => "Uncommitted",
-                _ => "All",
+                Some(status) => &format!("Status:{}", status as u8),
+                None => "All",
             },
             _ => {
                 return Err(StoreError::DatabaseError(format!(
@@ -281,6 +279,14 @@ impl IdxdbStore {
         new_tags: &[NoteTagRecord],
     ) -> Result<(), StoreError> {
         if transactions.is_empty() {
+            if !note_updates.input_notes().is_empty()
+                || !note_updates.output_notes().is_empty()
+                || !new_tags.is_empty()
+            {
+                return Err(StoreError::DatabaseError(
+                    "cannot apply note updates or tags without an executed transaction".into(),
+                ));
+            }
             return Ok(());
         }
         let mut expected = BTreeMap::new();
@@ -404,12 +410,8 @@ impl IdxdbStore {
 }
 
 fn batch_note_tag(tag_record: &NoteTagRecord) -> BatchNoteTag {
-    let (source_note_id, source_account_id, source_subscription_key) = match &tag_record.source {
-        NoteTagSource::Note(note_id) => (Some(note_id.to_hex()), None, None),
-        NoteTagSource::Account(acc_id) => (None, Some(acc_id.to_hex()), None),
-        NoteTagSource::Subscription(key) => (None, None, Some(key.to_hex())),
-        NoteTagSource::User => (None, None, None),
-    };
+    let (source_note_id, source_account_id, source_subscription_key) =
+        crate::sync::encode_tag_source(&tag_record.source);
     BatchNoteTag {
         tag: tag_record.tag.to_store_bytes(),
         source_note_id,

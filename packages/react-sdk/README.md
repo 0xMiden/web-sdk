@@ -1586,9 +1586,11 @@ with `requested block N is after transaction reference block M`. The summary
 also binds a max fee. Without one in the auth args the auth procedure estimates
 the fee on each execution, and the parties derive the same summary only while
 that estimate, which depends on the base fee of the reference block, comes out
-the same. On a chain that charges a fee, pass the request and its previewed
-summary to `client.withEstimatedMaxFee(request, summary, { feeMarginPercent })`,
-and ship the request and the summary that it returns. `usePreview`
+the same. On a chain that charges a fee, call
+`request.withEstimatedMaxFee(summary, feeMarginPercent)` on the request (the
+`client` from `useMiden()` / `useMidenClient()` is `WasmWebClient`, not
+`MidenClient`), and ship the `estimated.request()` and `estimated.summary()`
+that it returns. `usePreview`
 does not sync, and `useTransaction` syncs through the provider's `sync()`, which
 returns early while another sync runs, so sync and then check the height before
 verifying or executing. A finished request that another party built gets its
@@ -1655,11 +1657,11 @@ succeeded. Those rejections never reach `error` state, so handle them at the
 call site.
 
 A match proves the request and the summary agree with each other. It does not
-prove intent, and it does not cover the transaction script: the commitment is
-built from the account delta, the note commitments, the reference block (the
-bound block, for a multisig), the expiration delta and the user params, so two
-requests with identical effects share one commitment. Inspect the effects
-before signing.
+prove intent, and it does not cover the transaction script: the commitment
+covers the layout version, metadata (block number and expiration delta), user
+params, account delta, note commitments, code-patch commitment, reference block
+(the bound block, for a multisig), and logs commitment, so two requests with
+identical effects share one commitment. Inspect the effects before signing.
 
 Account records and authenticated input notes come from each participant's
 local store. If the account moved in a way that changes the transaction's
@@ -1669,8 +1671,9 @@ unrelated nonce bump, arriving assets, or a change to a multisig's signer set
 or threshold leaves the commitment identical and passes verification. Check the
 state you care about directly.
 
-Note that `usePreview` runs its VM execution on the main thread — only
-`useTransaction().execute` is worker-backed.
+Note that `usePreview` runs its VM execution on the main thread; when
+`useWorker` is enabled, transaction execution and submission hooks such as
+`useTransaction().execute`, `useSend`, and `useBatch` are worker-backed.
 
 #### `useCompile()`
 

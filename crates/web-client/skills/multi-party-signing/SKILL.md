@@ -123,9 +123,9 @@ Check the bound block is real by comparing `summary.blockCommitment()` with the 
 a trusted node returns for `summary.blockNum()`:
 
 ```js
-import { RpcClient } from "@miden-sdk/miden-sdk";
+import { Endpoint, RpcClient } from "@miden-sdk/miden-sdk";
 
-const rpc = new RpcClient(endpoint);
+const rpc = new RpcClient(new Endpoint(rpcUrl));
 const real = await rpc.getBlockHeaderByNumber(summary.blockNum());
 if (real.commitment().toHex() !== summary.blockCommitment().toHex()) {
   throw new Error("the proposal does not bind a block on this chain");
@@ -170,7 +170,7 @@ Ship `request.serialize()` alongside the summary, and rebuild with
 that one object to `preview` and to `execute`:
 
 ```tsx
-// CORRECT - one resolved object reaches both calls
+// CORRECT (multisig R0; for a single-signature R1 summary pass skipSync: true)
 const request = await buildRequest(client);
 const summary = await preview({ accountId, request });
 // ... collect signatures ...
@@ -292,10 +292,11 @@ tolerates both shapes.
 
 - **`expirationDelta()` returning 0 means no expiration was set.** It does not mean the
   transaction has expired. Do not write a check that treats 0 as expired.
-- **A matching summary proves agreement, not intent.** The commitment is built from
-  exactly seven things: the account delta, the input-note commitment, the output-note
-  commitment, the reference block commitment (the bound block, for a multisig), the
-  logs commitment, the expiration delta and the user params. The transaction script root, the advice map, note arguments and
+- **A matching summary proves agreement, not intent.** The commitment covers
+  the layout version, the metadata (block number and expiration delta), the user
+  params, the account delta, the input-note commitment, the output-note
+  commitment, the code-patch commitment, the reference block commitment (the
+  bound block, for a multisig), and the logs commitment. The transaction script root, the advice map, note arguments and
   foreign-account inputs are **not** among them. Two different requests that produce
   the same delta and the same note sets therefore produce the same commitment, and one
   set of signatures authorizes both. Do not rely on "a different request would be
@@ -415,10 +416,19 @@ useTransaction() // execute({ accountId, request, skipSync? })
 import { TransactionRequest } from "@miden-sdk/miden-sdk";
 
 // Proposer: the fee-aware builder binds the sync height and adds it to the block numbers.
-const request = (await client.feeAwareTransactionRequestBuilder(account))
+const draft = (await client.feeAwareTransactionRequestBuilder(account))
   .withCustomScript(script)
   .build();
-const summary = await client.transactions.preview({ operation: "custom", account, request });
+const estimated = await client.transactions.preview({
+  operation: "custom",
+  account,
+  request: draft,
+});
+const { request, summary } = await client.withEstimatedMaxFee(
+  draft,
+  estimated,
+  { feeMarginPercent: 150 }
+);
 ship(request.serialize(), summary.serialize());
 
 // Co-signer: sync to the tip (at or past the bound block), then re-derive from the proposer's bytes.
@@ -444,9 +454,13 @@ function ProposeButton({ accountId, buildRequest }: Props) {
 
   const propose = async () => {
     // Resolve the factory here, once, and ship these bytes (R2).
-    const request = await buildRequest(client);
-    const summary = await preview({ accountId, request });
-    await shipToCosigners(request.serialize(), summary.serialize());
+    const draft = await buildRequest(client);
+    const estimate = await preview({ accountId, request: draft });
+    const estimated = draft.withEstimatedMaxFee(estimate, 150);
+    await shipToCosigners(
+      estimated.request().serialize(),
+      estimated.summary().serialize()
+    );
   };
 
   return <button onClick={propose} disabled={isPreviewing}>Propose</button>;

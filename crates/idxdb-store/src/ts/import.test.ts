@@ -3,6 +3,7 @@ import {
   openDatabase,
   getDatabase,
   CLIENT_VERSION_SETTING_KEY,
+  CODE_REGISTRY_EPOCH_KEY,
   PROTOCOL_V1_STAMP_KEY,
   SETTING_SCOPE_CLIENT,
 } from "./schema.js";
@@ -199,15 +200,33 @@ describe("forceImportStore", () => {
       state: stateBytes,
     });
 
+    // Pre-populate distinct codeRegistryEpoch values in both dump and target.
+    const sourceEpoch = "source-epoch-0123";
+    const targetEpoch = "target-epoch-4567";
+    await dbA.clientConfig.put({
+      key: CODE_REGISTRY_EPOCH_KEY,
+      value: new TextEncoder().encode(sourceEpoch),
+    });
+
     // Export DB-A
     const jsonStr = await exportStore(dbIdA);
 
     // Open DB-B and import
     const dbIdB = await openTestDb();
+    const dbB = getDatabase(dbIdB);
+    await dbB.clientConfig.put({
+      key: CODE_REGISTRY_EPOCH_KEY,
+      value: new TextEncoder().encode(targetEpoch),
+    });
     await forceImportStore(dbIdB, jsonStr);
 
-    // Verify DB-B has the same inputNotes row
-    const dbB = getDatabase(dbIdB);
+    // Verify DB-B has the same inputNotes row and rotated codeRegistryEpoch
+    const epochRow = await dbB.clientConfig.get(CODE_REGISTRY_EPOCH_KEY);
+    expect(epochRow).toBeDefined();
+    const rotatedEpoch = new TextDecoder().decode(epochRow!.value);
+    expect(rotatedEpoch.length).toBeGreaterThan(0);
+    expect(rotatedEpoch).not.toBe(sourceEpoch);
+    expect(rotatedEpoch).not.toBe(targetEpoch);
     const notesB = await dbB.inputNotes.toArray();
     const imported = notesB.find((n) => n.noteId === "round-trip-note");
     expect(imported).toBeDefined();
@@ -275,6 +294,22 @@ describe("forceImportStore", () => {
     const jsonStr = await legacyDump([
       { scope: SETTING_SCOPE_CLIENT, ...stampRow(CLIENT_VERSION) },
     ]);
+    const target = await openTestDb();
+    await getDatabase(target).userSettings.put({
+      key: "kept",
+      value: new Uint8Array([9]),
+    });
+
+    await expect(forceImportStore(target, jsonStr)).rejects.toThrow(
+      /exported before protocol 1\.0/
+    );
+    expect(await getDatabase(target).userSettings.get("kept")).toBeDefined();
+  });
+
+  it("refuses a dump with clientConfig lacking the protocol 1.0 stamp", async () => {
+    const jsonStr = JSON.stringify({
+      clientConfig: [stampRow(CLIENT_VERSION)],
+    });
     const target = await openTestDb();
     await getDatabase(target).userSettings.put({
       key: "kept",

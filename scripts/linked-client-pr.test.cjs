@@ -47,10 +47,10 @@ function publish(f, name, version, dependencies = {}) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-function injectionFixture(t) {
+function injectionFixture(t, { headRef = "linked" } = {}) {
   const f = fixture(t);
-  const original = `[workspace.dependencies]\r\nmiden-client = { version = "0.17", default-features = false }\r\n# Preserve the position of this unrelated entry.\r\nunrelated = "1"\r\nmiden-client-proto = { version = "0.17", default-features = false }\r\nmiden-client-sqlite-store = "0.17"\r\n\r\n`;
-  const lock = `version = 4\n${["miden-client", "miden-client-proto", "miden-client-sqlite-store", "miden-node-proto-build", "unrelated"].map((name) => `\n[[package]]\nname = "${name}"\nversion = "0.17.0"\n`).join("")}`;
+  const original = `[workspace.dependencies]\r\nmiden-client = { version = "0.17", default-features = false }\r\n# Preserve the position of this unrelated entry.\r\nunrelated = "1"\r\nmiden-client-core = { version = "0.17", default-features = false }\r\nmiden-client-proto = { version = "0.17", default-features = false }\r\nmiden-client-sqlite-store = "0.17"\r\nmiden-client-web = { path = "crates/web-client" }\r\n\r\n`;
+  const lock = `version = 4\n${["miden-client", "miden-client-core", "miden-client-proto", "miden-client-sqlite-store", "miden-node-proto-build", "unrelated"].map((name) => `\n[[package]]\nname = "${name}"\nversion = "0.17.0"\n`).join("")}`;
   f.write("Cargo.toml", original);
   f.write("Cargo.lock", lock);
   f.write(
@@ -63,7 +63,7 @@ function injectionFixture(t) {
   );
   f.write(
     "bin/gh",
-    `#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\nif any('/contents/' in arg for arg in sys.argv):\n    key = 'UPSTREAM_LOCK' if any('/Cargo.lock?' in arg for arg in sys.argv) else 'UPSTREAM_TOML'\n    print(Path(os.environ[key]).read_text(), end='')\nelse:\n    print('fixture rust-sdk linked ${sha} open false')\n`,
+    `#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\nif any('/contents/' in arg for arg in sys.argv):\n    key = 'UPSTREAM_LOCK' if any('/Cargo.lock?' in arg for arg in sys.argv) else 'UPSTREAM_TOML'\n    print(Path(os.environ[key]).read_text(), end='')\nelse:\n    print('fixture rust-sdk ${headRef} ${sha} open false')\n`,
     0o755
   );
   f.write(
@@ -80,7 +80,7 @@ function injectionFixture(t) {
     NUM: "123",
     HEAD_OWNER: "fixture",
     HEAD_REPO: "rust-sdk",
-    HEAD_REF: "linked",
+    HEAD_REF: headRef,
     HEAD_SHA: sha,
     MERGED: "false",
     GITHUB_STEP_SUMMARY: path.join(f.root, "summary"),
@@ -123,6 +123,7 @@ for (const mode of ["local", "ci"]) {
     assert.equal(result.status, 0, result.stderr);
     for (const name of [
       "miden-client",
+      "miden-client-core",
       "miden-client-proto",
       "miden-client-sqlite-store",
     ]) {
@@ -133,11 +134,16 @@ for (const mode of ["local", "ci"]) {
     }
     assert.match(
       f.read("Cargo.toml"),
+      /^miden-client-web = \{ path = "crates\/web-client" \}$/m
+    );
+    assert.match(
+      f.read("Cargo.toml"),
       /^miden-client-proto\s*=.*default-features = false/m
     );
     const args = f.calls()[0];
     for (const name of [
       "miden-client",
+      "miden-client-core",
       "miden-client-proto",
       "miden-client-sqlite-store",
       "miden-node-proto-build",
@@ -147,8 +153,16 @@ for (const mode of ["local", "ci"]) {
         `missing targeted refresh for ${name}: ${args}`
       );
     }
+    assert.ok(!args.includes("miden-client-web"));
     assert.ok(!args.includes("unrelated"));
     assert.ok(!args.includes("unused-patch"));
+  });
+
+  test(`${mode} treats quotes in the linked branch name as data`, (t) => {
+    const f = injectionFixture(t, { headRef: 'linked"quoted' });
+    const result = mode === "local" ? f.local("123") : f.ci();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(f.read("Cargo.toml"), /linked"quoted/);
   });
   test(`${mode} pins copied git patches to the linked lock revision`, (t) => {
     const f = injectionFixture(t);

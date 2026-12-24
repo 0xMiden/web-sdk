@@ -1137,8 +1137,12 @@ export class TransactionsResource {
     this.#client.assertNotTerminated();
     const wasm = await this.#getWasm();
     const id = wasm.TransactionId.fromHex(resolveTransactionIdHex(txId));
-    const logs = await this.#inner.getTransactionLogs(id);
-    return logs ?? null;
+    try {
+      const logs = await this.#inner.getTransactionLogs(id);
+      return logs ?? null;
+    } finally {
+      id.free?.();
+    }
   }
 
   /**

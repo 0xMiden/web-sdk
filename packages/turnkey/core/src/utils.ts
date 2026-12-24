@@ -59,7 +59,9 @@ export function isValidUuid(s: string): boolean {
  * little-endian limb order. A compressed key carries only x and a parity bit,
  * so y is recovered here. 0.15 hashed a different preimage — nine felts packed
  * from the compressed encoding, which needed no decompression — so a commitment
- * computed by an older release will not match one computed here.
+ * computed by an older release will not match one computed here. Releases 0.16
+ * through 0.18 hashed those 16 felts with Poseidon2 rather than Eidos, so their
+ * commitments will not match either.
  */
 export const evmPkToCommitment = async (compressedPk: string) => {
   const { Felt, Eidos, FeltArray } = await import("@miden-sdk/miden-sdk");

@@ -280,6 +280,13 @@ describe("sync", () => {
       expect(await anchorBlockNums(dbId)).toEqual([0, 3, 15]);
     });
 
+    it("deletes nothing when syncHeight is 1 and bound is >= 1", async () => {
+      const dbId = await openTestDb();
+      await seedAnchors(dbId, [1]);
+      expect(await pruneChainAnchors(dbId, 5)).toBe(0);
+      expect(await anchorBlockNums(dbId)).toEqual([0, 1]);
+    });
+
     it("deletes nothing when only the genesis anchor exists", async () => {
       const dbId = await openTestDb();
       expect(await pruneChainAnchors(dbId, 50)).toBe(0);

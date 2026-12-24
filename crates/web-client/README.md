@@ -1152,10 +1152,11 @@ A multisig pays the fee after it has checked the signatures, so the fee note is 
 
 ```typescript
 // Proposer
-const request = (await client.feeAwareTransactionRequestBuilder(multisig))
+const draft = (await client.feeAwareTransactionRequestBuilder(multisig))
   .withCustomScript(script)
   .build();
-const summary = await client.transactions.preview({ operation: "custom", account: multisig, request });
+const estimate = await client.transactions.preview({ operation: "custom", account: multisig, request: draft });
+const { request, summary } = await client.withEstimatedMaxFee(draft, estimate, { feeMarginPercent: 150 });
 // Co-signer: `await client.sync()`, then preview the proposer's request bytes at
 // the local tip and compare `toCommitment()`. Executor:
 await client.transactions.submit(multisig, request);

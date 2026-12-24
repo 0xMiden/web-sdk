@@ -42,6 +42,8 @@ export {
   MempoolStatsInfo,
   MintNote,
   NetworkAccountTarget,
+  NetworkNoteSponsorship,
+  NetworkNoteStatusInfo,
   NoteExecutionCycles,
   NonFungibleAsset,
   Note,

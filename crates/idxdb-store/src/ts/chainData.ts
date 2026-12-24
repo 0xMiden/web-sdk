@@ -217,18 +217,17 @@ export async function pruneIrrelevantBlocks(
     const db = getDatabase(dbId);
     const numericNodeIds = nodeIdsToRemove.map(Number);
 
-    const syncHeight = await db.chainAnchors.orderBy("blockNum").last();
-    if (syncHeight == undefined) {
-      throw Error(
-        "SyncHeight is undefined -- is the chainAnchors table empty?"
-      );
-    }
-
     await db.dexie.transaction(
       "rw",
-      db.blockHeaders,
-      db.partialBlockchainNodes,
+      [db.chainAnchors, db.blockHeaders, db.partialBlockchainNodes],
       async () => {
+        const syncHeight = await db.chainAnchors.orderBy("blockNum").last();
+        if (syncHeight == undefined) {
+          throw Error(
+            "SyncHeight is undefined -- is the chainAnchors table empty?"
+          );
+        }
+
         // 1. Delete stale MMR authentication nodes.
         if (numericNodeIds.length > 0) {
           await db.partialBlockchainNodes.bulkDelete(numericNodeIds);

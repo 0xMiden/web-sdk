@@ -90,10 +90,13 @@ export async function pruneChainAnchors(dbId, upToBlock) {
         return await db.dexie.transaction("rw", db.chainAnchors, async () => {
             const current = await db.chainAnchors.orderBy("blockNum").last();
             const syncHeight = current?.blockNum ?? 0;
+            if (upToBlock <= 0 || syncHeight <= 1) {
+                return 0;
+            }
+            const upper = Math.min(upToBlock, syncHeight - 1);
             return await db.chainAnchors
                 .where("blockNum")
-                .between(0, upToBlock, false, true)
-                .and((anchor) => anchor.blockNum < syncHeight)
+                .between(0, upper, false, true)
                 .delete();
         });
     }

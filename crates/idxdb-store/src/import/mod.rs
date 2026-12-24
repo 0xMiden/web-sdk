@@ -15,6 +15,8 @@ impl IdxdbStore {
         let js_value = JsValue::from_str(&data);
         let promise = idxdb_force_import_store(self.db_id(), js_value);
         await_ok(promise, "Failed to import store").await?;
+        // A replacement dump can carry the same number of procedures with different roots.
+        *self.code_tree.write() = None;
         Ok(())
     }
 }

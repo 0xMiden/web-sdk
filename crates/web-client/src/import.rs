@@ -87,6 +87,10 @@ impl WebClient {
         Ok(format!("Imported account with ID: {account_id}"))
     }
 
+    /// Imports a public account from its seed and stores its key first.
+    ///
+    /// Fetches the account at the client's sync height, so sync after the account is created on
+    /// chain and before calling this method.
     #[js_export(js_name = "importPublicAccountFromSeed")]
     pub async fn import_public_account_from_seed(
         &self,
@@ -123,6 +127,10 @@ impl WebClient {
         Ok(Account::from(generated_acct))
     }
 
+    /// Imports a public account by ID at the client's sync height.
+    ///
+    /// Sync after the account is created on chain and before calling this method; a never-synced
+    /// client requests the genesis block.
     #[js_export(js_name = "importAccountById")]
     pub async fn import_account_by_id(&self, account_id: &JsAccountId) -> Result<(), JsErr> {
         let mut guard = self.get_mut_inner().await;

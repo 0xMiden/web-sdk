@@ -2291,17 +2291,29 @@ describe("TransactionsResource", () => {
   describe("logs", () => {
     it("returns the stored logs of the transaction with the given hex ID", async () => {
       const storedLogs = { numLogs: () => 2 };
+      const txId = { hex: "0xtx", free: vi.fn() };
       const { resource, inner, wasm } = makeResource({
         getTransactionLogs: vi.fn().mockResolvedValue(storedLogs),
       });
+      wasm.TransactionId.fromHex.mockReturnValue(txId);
 
       const result = await resource.logs("0xtx");
 
       expect(result).toBe(storedLogs);
       expect(wasm.TransactionId.fromHex).toHaveBeenCalledWith("0xtx");
-      expect(inner.getTransactionLogs).toHaveBeenCalledWith(
-        expect.objectContaining({ hex: "0xtx" })
-      );
+      expect(inner.getTransactionLogs).toHaveBeenCalledWith(txId);
+      expect(txId.free).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees the temporary TransactionId when getTransactionLogs rejects", async () => {
+      const txId = { hex: "0xtx", free: vi.fn() };
+      const { resource, wasm } = makeResource({
+        getTransactionLogs: vi.fn().mockRejectedValue(new Error("store error")),
+      });
+      wasm.TransactionId.fromHex.mockReturnValue(txId);
+
+      await expect(resource.logs("0xtx")).rejects.toThrow("store error");
+      expect(txId.free).toHaveBeenCalledTimes(1);
     });
 
     it("returns null for a transaction that the client does not track", async () => {

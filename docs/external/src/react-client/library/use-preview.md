@@ -48,33 +48,29 @@ between the preview and the execution, the summary changes and the collected
 signatures no longer match it.
 
 On a chain that charges a fee, the proposer turns the estimate of its preview
-into a cap with `client.withEstimatedMaxFee`, and ships the request and the
+into a cap with `draft.withEstimatedMaxFee`, and ships the request and the
 summary that it returns:
 
 ```tsx
 const draft = (await client.feeAwareTransactionRequestBuilder(multisig))
   .withCustomScript(script)
   .build();
-const estimated = await preview({ accountId: multisig, request: draft });
+const estimate = await preview({ accountId: multisig, request: draft });
 
 // The max fee is the estimate plus 50%.
-const { request, summary } = await client.withEstimatedMaxFee(
-  draft,
-  estimated,
-  { feeMarginPercent: 150 }
-);
+const estimated = draft.withEstimatedMaxFee(estimate, 150);
 await shipToCosigners({
-  request: request.serialize(),
-  summary: summary.serialize(),
+  request: estimated.request().serialize(),
+  summary: estimated.summary().serialize(),
 });
 ```
 
-The approvers sign the returned `summary`. Executing the returned `request`
+The approvers sign `estimated.summary()`. Executing `estimated.request()`
 reproduces it, so no second preview is needed. A max fee of zero means that the
 auth procedure estimates the fee: on a chain that charges nothing the estimate
 is zero, and the helper returns an equal request and summary. To set a cap that
-you already know, pass `maxFee` in the options of
-`feeAwareTransactionRequestBuilder` or `withFeeAwareAuth`.
+you already know, pass `maxFee` as the fifth positional argument of
+`feeAwareTransactionRequestBuilder` (or the sixth of `withFeeAwareAuth`).
 
 ```tsx
 import { useMiden, usePreview, useTransaction } from "@miden-sdk/react";
@@ -97,13 +93,14 @@ function ProposeMultisig({ multisig, script }) {
   const propose = async () => {
     // Build once and ship these bytes: a rebuild draws a new salt and would
     // bind a different summary.
-    const request = (await client.feeAwareTransactionRequestBuilder(multisig))
+    const draft = (await client.feeAwareTransactionRequestBuilder(multisig))
       .withCustomScript(script)
       .build();
-    const summary = await preview({ accountId: multisig, request });
+    const estimate = await preview({ accountId: multisig, request: draft });
+    const estimated = draft.withEstimatedMaxFee(estimate, 150);
     await shipToCosigners({
-      request: request.serialize(),
-      summary: summary.serialize(),
+      request: estimated.request().serialize(),
+      summary: estimated.summary().serialize(),
     });
   };
 
@@ -254,10 +251,11 @@ the call site. Preview again on the new client.
   you meant to approve.
   `expirationDelta()` returns `0` when no expiration was set, meaning the
   authorization never expires — not that it already has.
-- **The summary does not cover the transaction script.** Its commitment is
-  built from the account delta, the input and output note commitments, the
-  reference block (the bound block, for a multisig), the logs commitment, the
-  expiration delta and the user params — not the script root, advice map, note
+- **The summary does not cover the transaction script.** Its commitment covers
+  the layout version, the metadata (block number and expiration delta), the user
+  params, the account delta, the input and output note commitments, the
+  code-patch commitment, the reference block (the bound block, for a multisig),
+  and the logs commitment — not the script root, advice map, note
   arguments or foreign-account inputs. Two requests with the same effects share one
   commitment, so the same signatures authorize both.
 - **A multisig summary has no fee note.** A multisig pays the fee after it
@@ -284,5 +282,6 @@ the call site. Preview again on the new client.
   after it is lowered. Check the state you care about directly.
 - **`usePreview` runs on the main thread.** It executes a full transaction in
   the VM and is not offloaded to the worker, so a preview blocks the UI and
-  queues other client calls behind it. Only `useTransaction().execute` is
-  worker-backed.
+  queues other client calls behind it. When `useWorker` is enabled, transaction
+  execution and submission hooks such as `useTransaction().execute`, `useSend`,
+  and `useBatch` are worker-backed instead.

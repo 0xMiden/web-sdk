@@ -123,6 +123,39 @@ describe("applyTransactionBatch atomicity", () => {
     );
   });
 
+  it("commits non-empty transaction logs and rolls them back on mid-batch failure", async () => {
+    const dbId = await openTestDb();
+    const db = getDatabase(dbId);
+    const withLog = (suffix: string) => ({
+      ...buildFullPayload(suffix),
+      transactionLogs: [
+        {
+          emitter: "0xemit",
+          topic: new Uint8Array([1, 2]),
+          content: new Uint8Array([3, 4]),
+        },
+      ],
+    });
+
+    let noteCreations = 0;
+    const failSecond = () => {
+      noteCreations += 1;
+      if (noteCreations === 2) {
+        throw new Error("simulated Dexie write failure");
+      }
+    };
+    db.inputNotes.hook("creating", failSecond);
+
+    await expect(
+      applyTransactionBatch(dbId, [withLog("la"), withLog("lb")])
+    ).rejects.toThrow();
+    expect(await db.transactionLogs.count()).toBe(0);
+
+    db.inputNotes.hook("creating").unsubscribe(failSecond);
+    await applyTransactionBatch(dbId, [withLog("ok")]);
+    expect(await db.transactionLogs.count()).toBe(1);
+  });
+
   it("rolls back all writes when a mid-batch write fails", async () => {
     const dbId = await openTestDb();
     const db = getDatabase(dbId);

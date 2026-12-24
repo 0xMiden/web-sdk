@@ -1389,7 +1389,7 @@ class WebClient {
    * @returns {Promise<WebClient>} The fully initialized WebClient.
    * @param {{observer?: (observation: object) => void, observeSensitive?: boolean}} [observability]
    *   - Observability fields of `ClientOptions`; see the constructor.
-   * @param {string | undefined} [feeFaucetId] - Fee faucet of the chain; see `createClient`.
+   * @param {string | undefined} [feeFaucetId] - Deprecated. Fee faucet of the chain; see `createClient`.
    * @param {number | undefined} [noteTransportMaxRetries] - Retries of a private note send
    *   after a transient transport failure; see the constructor.
    * @param {number | undefined} [noteTransportRetryIntervalMs] - Delay before the first such

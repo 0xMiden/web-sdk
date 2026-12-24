@@ -1260,6 +1260,8 @@ transaction loads on its own, such as faucets whose asset callbacks it triggers.
 A watch-only account is a public on-chain account the client follows without subscribing to its note tag. Sync keeps its commitment, nonce and storage current, but notes addressed to it are not pulled.
 
 ```typescript
+// Network imports fetch at the client's sync height, so sync first.
+await client.sync();
 const account = await client.accounts.importWatched(oracleId);
 ```
 

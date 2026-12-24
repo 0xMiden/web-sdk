@@ -130,8 +130,9 @@ pub struct IdxdbStore {
     database_id: String,
     storage_holder: Option<String>,
     smt_forest: RwLock<AccountForest>,
-    /// The code tree, built from the code registry on the first read. See [`code`].
-    code_tree: RwLock<Option<Arc<CodeTree>>>,
+    /// The code tree and import epoch, built from the code registry on the first read. See
+    /// [`code`].
+    code_tree: RwLock<Option<(Arc<CodeTree>, String)>>,
 }
 
 impl IdxdbStore {

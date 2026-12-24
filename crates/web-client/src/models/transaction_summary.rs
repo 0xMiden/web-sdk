@@ -1,5 +1,6 @@
 use js_export_macro::js_export;
 use miden_client::transaction::TransactionSummary as NativeTransactionSummary;
+use miden_objects::proto;
 
 use super::account_delta::AccountDelta;
 use super::felt::Felt;
@@ -8,7 +9,8 @@ use super::output_notes::OutputNotes;
 use super::transaction_logs::TransactionLogs;
 use super::word::Word;
 use crate::platform::{JsBytes, JsErr};
-use crate::serialization::summary::{decode_transaction_summary, encode_transaction_summary};
+use crate::serialization::encode_message;
+use crate::serialization::summary::decode_transaction_summary;
 
 /// Represents a transaction summary.
 #[derive(Clone)]
@@ -20,7 +22,7 @@ impl TransactionSummary {
     /// Serializes the summary as the canonical `miden_objects` Protobuf
     /// `transaction.TransactionSummary` message.
     pub fn serialize(&self) -> JsBytes {
-        encode_transaction_summary(&self.0)
+        encode_message(&proto::transaction::TransactionSummary::from(&self.0))
     }
 
     /// Deserializes a summary from bytes.

@@ -243,14 +243,22 @@ if ! grep -qE '^miden-client[[:space:]]*=' "$CARGO_TOML"; then
   echo "Could not find a miden-client dep line in $CARGO_TOML." >&2
   exit 1
 fi
-python3 <<PY
-import re, sys
-path = "$CARGO_TOML"
-url = "$url"
-ref = "$head_ref"
-sha = "$head_sha"
-mark_begin = """$MARK_BEGIN"""
-mark_end = """$MARK_END"""
+LINKED_CARGO_TOML="$CARGO_TOML" LINKED_URL="$url" LINKED_REPO="$repo" \
+  LINKED_NUM="$num" LINKED_HEAD_OWNER="$head_owner" \
+  LINKED_HEAD_REPO="$head_repo" LINKED_HEAD_REF="$head_ref" \
+  LINKED_HEAD_SHA="$head_sha" LINKED_MARK_BEGIN="$MARK_BEGIN" \
+  LINKED_MARK_END="$MARK_END" python3 <<'PY'
+import os, re
+path = os.environ["LINKED_CARGO_TOML"]
+url = os.environ["LINKED_URL"]
+repo = os.environ["LINKED_REPO"]
+num = os.environ["LINKED_NUM"]
+head_owner = os.environ["LINKED_HEAD_OWNER"]
+head_repo = os.environ["LINKED_HEAD_REPO"]
+ref = os.environ["LINKED_HEAD_REF"]
+sha = os.environ["LINKED_HEAD_SHA"]
+mark_begin = os.environ["LINKED_MARK_BEGIN"]
+mark_end = os.environ["LINKED_MARK_END"]
 
 with open(path) as f:
     lines = f.readlines()
@@ -258,8 +266,7 @@ with open(path) as f:
 dep_re = re.compile(r'^(?P<name>miden-client(?:-[a-z0-9-]+)?)\s*=\s*(?P<rhs>.+)$')
 
 def pinned(ln):
-    # A path dep is a workspace member, not a rust-sdk crate. No backticks
-    # here: this heredoc is unquoted and bash would run them.
+    # A path dep is a workspace member, not a rust-sdk crate.
     m = dep_re.match(ln)
     if m and re.search(r'\bpath\s*=', m.group('rhs')):
         return None
@@ -293,7 +300,7 @@ inserted = False
 for ln in lines:
     if not inserted and pinned(ln):
         out2.append(mark_begin + "\n")
-        out2.append("# Source: ${repo}#${num} (head: ${head_owner}/${head_repo}@${head_ref}, ${head_sha:0:8}).\n")
+        out2.append(f"# Source: {repo}#{num} (head: {head_owner}/{head_repo}@{ref}, {sha[:8]}).\n")
         out2.append("# Original lines (do not edit):\n")
         for c in captured:
             out2.append("#  " + c + "\n")

@@ -23,9 +23,9 @@ is: `AccountCode`, `LatestAccountStorage`,
 `OutputNotes`, `NotesScripts`, `BlockchainCheckpoint`, `BlockHeaders`,
 `PartialBlockchainNodes`, `Tags`, `ForeignAccountCode`, `Settings`,
 `AccountWitnesses`, `ClientConfig`, `UserSettings`, `PswapLineages`,
-`ChainAnchors`, `TransactionLogs`. Versions 11 and 13 drop the `settings` and
-`blockchainCheckpoint` tables; the enum keeps their names for the upgrades
-that read them.
+`ChainAnchors`, `TransactionLogs`, `CodeMastForests`, `CodeProcedures`.
+Versions 14 and 16 drop the `settings` and `blockchainCheckpoint` tables; the
+enum keeps their names for the upgrades that read them.
 
 ## Build Workflow
 
@@ -272,23 +272,22 @@ enum Table {
   PswapLineages = "pswapLineages",
   ChainAnchors = "chainAnchors",
   TransactionLogs = "transactionLogs",
+  CodeMastForests = "codeMastForests",
+  CodeProcedures = "codeProcedures",
 }
 ```
 
-There is no `stateSync` table. The singleton sync row lives in
-`blockchainCheckpoint` (id `1`) and carries `partialBlockchainPeaks`
-alongside `blockNum`.
+There is no `stateSync` table. Sync heights and MMR peaks live in `chainAnchors`
+(keyed by `blockNum`, replacing the `blockchainCheckpoint` singleton dropped in
+v16).
 
-**The MMR peaks live on the checkpoint row, not on the tip block header.**
+**The MMR peaks live in `chainAnchors`, not on the tip block header.**
 `IBlockHeader` carries only `{ blockNum, header, hasClientNotes }`, so a sync
 writes the header and the peaks to two different tables inside one transaction
 (`crates/idxdb-store/src/ts/sync.ts`, `applyStateSync`). Read the peaks back
-through the exported `getCurrentBlockchainPeaks(dbId)` in `sync.ts:66-83`
-(bound Rust-side as `#[wasm_bindgen(js_name = getCurrentBlockchainPeaks)]` in
-`crates/idxdb-store/src/sync/js_bindings.rs:24`), which returns
-`{ blockNum, peaks }` with `peaks` base64-encoded - and with `blockNum`
-falling back to `0` and `peaks` to the base64 of an empty array when the row
-is missing or its peaks are empty.
+through `getCurrentBlockchainPeaks(dbId)` in `sync.ts`, which returns
+`{ blockNum, peaks }` with `peaks` base64-encoded (falling back to `blockNum`
+`0` and empty peaks when missing).
 
 ## Schema Versioning
 
@@ -300,7 +299,7 @@ helper, e.g.
 `[Table.LatestAccountStorage]: indexes("[accountId+slotName]", "accountId")`.
 Every later change is its own `.version(N).stores({...})` block.
 
-**The current schema version is 15.**
+**The current schema version is 19.**
 
 | Version | Change |
 | --- | --- |
@@ -313,12 +312,16 @@ Every later change is its own `.version(N).stores({...})` block.
 | 7 | Data-only. Deletes the client-scope `note_transport_outbox` row a 0.17.1 client left behind, mirroring the sqlite-store `0002_drop_note_transport_outbox.sql` |
 | 8 | The cutover: `.upgrade(clearStoreStampedBelow(MIGRATION_BASELINE))` clears a store stamped below `"0.17.0"` or not stamped (see below) |
 | 9 | Data-only. Deletes the cached `rpc_limits` client row, which 0.18 cannot read; the client fetches the limits again |
-| 10 | Adds `clientConfig`, `userSettings` and `pswapLineages`. `splitLegacySettings` moves the user rows of `settings` to `userSettings`, and the client version and protocol configurations to `clientConfig` |
-| 11 | Drops `settings` |
-| 12 | Adds `chainAnchors`, keyed by `blockNum`. `anchorsFromCheckpoint` moves the `blockchainCheckpoint` row into it next to the genesis anchor |
-| 13 | Drops `blockchainCheckpoint` |
-| 14 | The protocol 1.0 cutover: `.upgrade(clearStoreForProtocolV1)` clears every store that reaches it, whatever its stamp, and seeds it like `populate` (see below) |
-| 15 | Adds `transactionLogs`, primary key `[transactionId+logIndex]` with an index on `topic`: one row for each log that a transaction emitted, as the sqlite-store `transaction_logs` table. No `.upgrade()` hook, so a transaction that the store applied before this version has no rows and its logs read as empty |
+| 10 | Data-only. Prunes note-source tags whose input notes are no longer Expected (0) or Unverified (1) |
+| 11 | Index-only. Adds `[stateDiscriminant+nullifier]` on `inputNotes` for key-only unspent-nullifier reads |
+| 12 | Index-only. Replaces the consumption index with consumer-first `[consumerAccountId+consumedBlockHeight+consumedTxOrder+detailsCommitment]`, adds `codeRoot` on header and foreign-code tables, and adds `[tag+sourceNoteId+sourceAccountId]` on `tags` |
+| 13 | Adds `clientConfig`, `userSettings` and `pswapLineages`. `splitLegacySettings` moves the user rows of `settings` to `userSettings`, and only the client version to `clientConfig` |
+| 14 | Drops `settings` |
+| 15 | Adds `chainAnchors`, keyed by `blockNum`. `anchorsFromCheckpoint` moves the `blockchainCheckpoint` row into it next to the genesis anchor |
+| 16 | Drops `blockchainCheckpoint` |
+| 17 | The protocol 1.0 cutover: `.upgrade(clearStoreForProtocolV1)` clears every store that reaches it, whatever its stamp, and seeds it like `populate` (see below) |
+| 18 | Adds `transactionLogs`, primary key `[transactionId+logIndex]` with an index on `topic`: one row for each log that a transaction emitted, as the sqlite-store `transaction_logs` table. No `.upgrade()` hook, so a transaction that the store applied before this version has no rows and its logs read as empty |
+| 19 | Adds the code registry tables `codeMastForests` (keyed by `commitment`) and `codeProcedures` (keyed by `procedureRoot`). Procedure roots are the leaves of the in-memory `CodeTree` |
 
 ### Migrations, not resets
 
@@ -349,11 +352,11 @@ no upgrade callbacks, only `populate`. A store already at v8 never runs the
 cutover again, whatever its stamp says later.
 
 **A release that genuinely cannot migrate older data adds a NEW Dexie version
-whose upgrade clears every table and seeds a fresh store, as v14's
-`clearStoreForProtocolV1` does.** v14 clears whatever the stamp, because the
+whose upgrade clears every table and seeds a fresh store, as v17's
+`clearStoreForProtocolV1` does.** v17 clears whatever the stamp, because the
 last release before protocol 1.0 and the first build after it stamp the same
-client version. Do not reuse `clearStoreStampedBelow` after v13: it reads the
-stamp from `settings` and seeds `blockchainCheckpoint`, which v11 and v13
+client version. Do not reuse `clearStoreStampedBelow` after v16: it reads the
+stamp from `settings` and seeds `blockchainCheckpoint`, which v14 and v16
 drop, so the upgrade fails and no store opens. Raising `MIGRATION_BASELINE`
 clears nothing that already ran v8. State the new cutover up front in any
 upgrade plan: it destroys every locally-stored account, key and note in the
@@ -362,7 +365,7 @@ user's browser.
 **An import skips every upgrade() callback.** `forceImportStore` writes a
 dump's rows in a plain transaction, so it takes only a dump this store could
 have kept: carrying the `protocolV1` row of `clientConfig` that `populate`
-and v14 write, stamped by a client at or after `MIGRATION_BASELINE`, and not
+and v17 write, stamped by a client at or after `MIGRATION_BASELINE`, and not
 newer than the running one. Anything else is refused before the target is cleared.
 A Dexie version that converts stored data must also convert, or refuse, a dump
 stamped by a client from before it, in `forceImportStore`.
@@ -416,7 +419,7 @@ today means:
    observes each table as the cutover clears it)
 
 The `populate` hook fires only on first database creation, never during an
-upgrade. Through `seedProtocolV1Store`, which the v14 cutover shares, it seeds
+upgrade. Through `seedProtocolV1Store`, which the v17 cutover shares, it seeds
 two rows, the genesis anchor and the protocol 1.0 stamp:
 
 ```typescript
@@ -426,7 +429,7 @@ two rows, the genesis anchor and the protocol 1.0 stamp:
 
 Nothing else is seeded, so every other table starts empty. The v8 cutover
 seeds through `seedFreshStore` instead, writing the `blockchainCheckpoint`
-singleton that v12 moves into `chainAnchors`.
+singleton that v15 moves into `chainAnchors`.
 
 Because v1 is frozen history, `V1_STORES[Table.Settings]` still reads
 `indexes("key")`. That is **not** the live schema. Read the last version
@@ -468,7 +471,7 @@ independent operations concurrently (from `applyStateSync` in
 
 ```typescript
 const tablesToAccess = [
-  db.blockchainCheckpoint,
+  db.chainAnchors,
   db.inputNotes,
   db.outputNotes,
   db.notesScripts,
@@ -519,20 +522,14 @@ async function updateSyncHeight(
   newPeaks: Uint8Array
 ) {
   try {
-    const current = await (
+    const chainAnchors = (
       tx as Transaction & {
-        blockchainCheckpoint: Dexie.Table<IBlockchainCheckpoint, number>;
+        chainAnchors: Dexie.Table<IChainAnchor, number>;
       }
-    ).blockchainCheckpoint.get(1);
+    ).chainAnchors;
+    const current = await chainAnchors.orderBy("blockNum").last();
     if (!current || current.blockNum < blockNum) {
-      await (
-        tx as Transaction & {
-          blockchainCheckpoint: Dexie.Table<IBlockchainCheckpoint, number>;
-        }
-      ).blockchainCheckpoint.update(1, {
-        blockNum: blockNum,
-        partialBlockchainPeaks: newPeaks,
-      });
+      await chainAnchors.add({ blockNum, peaks: newPeaks });
     }
   } catch (error) {
     logWebStoreError(error, "Failed to update sync height");
@@ -675,8 +672,8 @@ Use Dexie's query API. Patterns actually used in the store:
 // Get all records
 const records = await db.latestAccountHeaders.toArray();
 
-// Get by primary key (the blockchainCheckpoint singleton is row id 1)
-const current = await db.blockchainCheckpoint.get(1);
+// Get the latest sync anchor
+const current = await db.chainAnchors.orderBy("blockNum").last();
 
 // Look up a header by its `id` index (header PK is `id`)
 const record = await db.latestAccountHeaders
