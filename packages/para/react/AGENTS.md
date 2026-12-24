@@ -64,8 +64,13 @@ Other props: `showSigningModal` (default `true`) and `customSignConfirmStep`
 (both read at each signature, so a change applies without reconnecting),
 `customComponents` and `importAccountId` (both forwarded into the signer's
 `accountConfig`). `environment` accepts `"BETA"`, `"PROD"`, `"SANDBOX"`,
-`"DEV"`, `"DEVELOPMENT"` or `"PRODUCTION"`. After a logout or a wallet change,
-signatures of the previous session reject with `Signing cancelled`.
+`"DEV"`, `"DEVELOPMENT"` or `"PRODUCTION"`. After a logout, a wallet change, an
+unmount, or a failed wallet refresh, a retained `signCb` call, a signature
+awaiting confirmation, or an in-flight `para.signMessage` result rejects with
+`Signing cancelled` (an already-open built-in modal stays visible until
+answered, rejecting with `User cancelled signing` if declined; an
+already-dispatched `para.signMessage` call cannot be recalled). While a wallet
+switch loads the new wallet, `SignerContext` reports `isConnected: false`.
 
 Inside it, `useSigner()` from `@miden-sdk/react` drives connect and disconnect;
 `useParaSigner()` adds the Para-specific `{ para, wallet, isConnected }` and

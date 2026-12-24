@@ -73,7 +73,13 @@ B with `storageMode: "private"` if you need that.
 `connect()` opens the Para modal and `disconnect()` logs out of both the React
 SDK and the Para client. `useParaSigner()` adds `{ para, wallet, isConnected }`
 and throws outside the provider. `useModal` and `useLogout` are re-exported from
-`@getpara/react-sdk-lite`.
+`@getpara/react-sdk-lite`. When the session ends (logout, wallet change, or
+unmount), or when a same-wallet refresh fails to rebuild the signer context,
+retained `signCb` calls and pending signatures reject with `Signing cancelled`
+(an already-open built-in modal stays visible until answered, rejecting with
+`User cancelled signing` if declined; an already-dispatched `para.signMessage`
+call cannot be recalled, though its result is rejected on return). While a
+wallet switch loads the new wallet, `SignerContext` reports `isConnected: false`.
 
 Before the wallet connects, the provider publishes a deliberate
 `isConnected: false` placeholder rather than `null`. That is what keeps
@@ -211,6 +217,7 @@ a single copy of each `@getpara/*` package.
 | `Got invalid jwt token`, `Wallet Not Found in jwt data`, `Wallet in jwt data has no public key` | The wallet record had no `publicKey` and the JWT fallback could not supply one. Resolve wallets through `getWalletsByType("EVM")`. |
 | `accountSeed is required when using private storage mode` | `storageMode: "private"` with no `accountSeed`. |
 | `User cancelled signing` | The confirmation modal was declined. Expected, not a bug. |
+| `Signing cancelled` | The Para session ended (logout, wallet change, unmount, or a failed wallet refresh) before or during signing. An already-open built-in modal stays visible until answered (`User cancelled signing` if declined), and an already-dispatched `para.signMessage` call cannot be recalled (its result is rejected when it returns). |
 | `useParaSigner must be used within ParaSignerProvider` | The hook is mounted outside the provider. |
 | A build error naming `@getpara/aa-<something>` | The connector stubs are missing. See "Bundler setup". |
 | The app connects to Para but the signer stays disconnected | `ParaSignerProvider` logs `Failed to build Para signer context:` and falls back to the disconnected context. The console error is the real one; it is usually public-key resolution. |
