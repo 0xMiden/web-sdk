@@ -66,7 +66,26 @@ import {
 // `getWasm` thunk. The resource classes it builds are covered separately under
 // `__tests__/resources/`; what is exercised here is the client's own surface.
 
+// The real array keeps its own copies: `push` borrows and clones, `get` returns
+// a clone. The double records what was pushed so a test can tell a fresh array
+// from the caller's.
+class FakeNoteScriptArray {
+  constructor(elements = []) {
+    this.pushed = [...elements];
+  }
+  push(script) {
+    this.pushed.push(script);
+  }
+  get(index) {
+    return this.pushed[index];
+  }
+  length() {
+    return this.pushed.length;
+  }
+}
+
 const makeWasm = () => ({
+  NoteScriptArray: FakeNoteScriptArray,
   AccountId: {
     fromHex: vi.fn((hex) => ({ kind: "fromHex", hex, toString: () => hex })),
     fromBech32: vi.fn((b32) => ({
@@ -84,6 +103,9 @@ const makeClient = (innerOverrides = {}) => {
       .fn()
       .mockResolvedValue({ kind: "builder" }),
     withFeeAwareAuth: vi.fn().mockResolvedValue({ kind: "authedRequest" }),
+    newRegisterNoteScriptsTransactionRequest: vi
+      .fn()
+      .mockResolvedValue({ kind: "registerRequest" }),
     storeIdentifier: vi.fn().mockResolvedValue("store"),
     ...innerOverrides,
   };
@@ -201,6 +223,72 @@ describe("MidenClient.feeAwareTransactionRequestBuilder", () => {
       client.feeAwareTransactionRequestBuilder("0xabc")
     ).rejects.toThrow("Client terminated");
     expect(inner.feeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
+  });
+});
+
+// The docs and the submit JSDoc tell a MidenClient user to submit this request
+// before a network transaction that needs custom scripts.
+describe("MidenClient.newRegisterNoteScriptsTransactionRequest", () => {
+  let client;
+  let inner;
+  let wasm;
+
+  beforeEach(() => {
+    ({ client, inner, wasm } = makeClient());
+  });
+
+  it("returns the request the inner client built for the parsed sender", async () => {
+    const script = { kind: "script" };
+    await expect(
+      client.newRegisterNoteScriptsTransactionRequest("0xabc", [script])
+    ).resolves.toEqual({ kind: "registerRequest" });
+    expect(wasm.AccountId.fromHex).toHaveBeenCalledWith("0xabc");
+    const [sender] =
+      inner.newRegisterNoteScriptsTransactionRequest.mock.calls[0];
+    expect(sender).toEqual(
+      expect.objectContaining({ kind: "fromHex", hex: "0xabc" })
+    );
+  });
+
+  // The binding takes the array by value, so the caller's array must never be
+  // the one that reaches it.
+  it("hands the binding a fresh array holding each script of a plain array", async () => {
+    const scripts = [{ kind: "a" }, { kind: "b" }];
+    await client.newRegisterNoteScriptsTransactionRequest("0xabc", scripts);
+    const [, array] =
+      inner.newRegisterNoteScriptsTransactionRequest.mock.calls[0];
+    expect(array).toBeInstanceOf(FakeNoteScriptArray);
+    expect(array.pushed).toEqual(scripts);
+  });
+
+  it("copies a NoteScriptArray rather than handing over the caller's", async () => {
+    const scripts = [{ kind: "a" }, { kind: "b" }];
+    const callerArray = new FakeNoteScriptArray(scripts);
+    await client.newRegisterNoteScriptsTransactionRequest("0xabc", callerArray);
+    const [, array] =
+      inner.newRegisterNoteScriptsTransactionRequest.mock.calls[0];
+    expect(array).not.toBe(callerArray);
+    expect(array.pushed).toEqual(scripts);
+    expect(callerArray.pushed).toEqual(scripts);
+  });
+
+  it("rejects a nullish account rather than passing null into WASM", async () => {
+    await expect(
+      client.newRegisterNoteScriptsTransactionRequest(undefined, [])
+    ).rejects.toThrow(/cannot be null or undefined/i);
+    expect(
+      inner.newRegisterNoteScriptsTransactionRequest
+    ).not.toHaveBeenCalled();
+  });
+
+  it("throws once terminated", async () => {
+    client.terminate();
+    await expect(
+      client.newRegisterNoteScriptsTransactionRequest("0xabc", [])
+    ).rejects.toThrow("Client terminated");
+    expect(
+      inner.newRegisterNoteScriptsTransactionRequest
+    ).not.toHaveBeenCalled();
   });
 });
 

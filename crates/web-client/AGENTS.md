@@ -211,7 +211,8 @@ Node.js prefix rule as above.
 
 **Submitting never registers network scripts.** Scripts a request declares
 through `withExpectedNtxScripts` are not registered by any submit path; submit
-`newRegisterNoteScriptsTransactionRequest` first. Nodes added with
+the request `client.newRegisterNoteScriptsTransactionRequest(sender, scripts)`
+builds first. Nodes added with
 `extendMerkleStore` are stored as given, so each `InnerNodeInfo` value must
 already be the Poseidon2 merge of its children.
 

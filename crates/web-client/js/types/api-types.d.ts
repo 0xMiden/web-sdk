@@ -41,6 +41,7 @@ import type {
   AccountStorageRequirements,
   TransactionScript,
   NoteScript,
+  NoteScriptArray,
   NoteRecipient,
   NoteExecutionHint,
   NetworkAccountTarget,
@@ -1034,8 +1035,8 @@ export interface TransactionProof {
    * Submit the proof to the network, then persist with
    * {@link TransactionSubmission.apply}. Does NOT persist locally on its own.
    * It registers no script the request declared through
-   * `withExpectedNtxScripts`; submit `newRegisterNoteScriptsTransactionRequest`
-   * first.
+   * `withExpectedNtxScripts`; submit the request
+   * {@link MidenClient.newRegisterNoteScriptsTransactionRequest} builds first.
    */
   submit(): Promise<TransactionSubmission>;
 }
@@ -1819,9 +1820,9 @@ export interface TransactionsResource {
    * {@link executeRequest} does.
    *
    * The request is submitted as given: scripts it declares through
-   * `withExpectedNtxScripts` are not registered, so submit
-   * `newRegisterNoteScriptsTransactionRequest` first. `executeRequest` and the
-   * staged `prove` and `submit` calls behave the same.
+   * `withExpectedNtxScripts` are not registered, so submit the request
+   * {@link MidenClient.newRegisterNoteScriptsTransactionRequest} builds first.
+   * `executeRequest` and the staged `prove` and `submit` calls behave the same.
    *
    * @param account - The account executing the transaction.
    * @param request - The pre-built transaction request.
@@ -1880,8 +1881,8 @@ export interface TransactionsResource {
    * ```
    *
    * No stage registers the scripts the request declares through
-   * `withExpectedNtxScripts`; submit `newRegisterNoteScriptsTransactionRequest`
-   * first.
+   * `withExpectedNtxScripts`; submit the request
+   * {@link MidenClient.newRegisterNoteScriptsTransactionRequest} builds first.
    *
    * {@link submit} runs every stage in one call. The stages are not atomic as a
    * group: awaiting other mutating calls on the same account between them can
@@ -2967,6 +2968,33 @@ export declare class MidenClient {
     request: TransactionRequest,
     account: AccountRef,
     options?: MultisigAuthOptions
+  ): Promise<TransactionRequest>;
+
+  /**
+   * Builds a `TransactionRequest` that registers note scripts with the node,
+   * emitting one public note per script, with no assets and no storage.
+   *
+   * Submitting a request never registers the scripts it declares through
+   * `withExpectedNtxScripts`, so submit this one from `account` first, with
+   * {@link TransactionsResource.submit}, before the network transaction that
+   * needs the scripts. The node resolves standard scripts itself.
+   *
+   * @param account - The sender, which executes the request.
+   * @param scripts - The scripts to register. They are copied, so the scripts
+   *   and the array stay usable.
+   *
+   * @example
+   * ```js
+   * const register = await client.newRegisterNoteScriptsTransactionRequest(
+   *   sender,
+   *   [customScript]
+   * );
+   * await client.transactions.submit(sender, register);
+   * ```
+   */
+  newRegisterNoteScriptsTransactionRequest(
+    account: AccountRef,
+    scripts: NoteScript[] | NoteScriptArray
   ): Promise<TransactionRequest>;
 
   /** Advances the mock chain by one block. Only available on mock clients. */
