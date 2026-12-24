@@ -677,6 +677,8 @@ test.describe("import from seed", () => {
 
       const serializedChain = Array.from(await client.serializeMockChain());
       const freshClient = await helpers.createFreshMockClient(serializedChain);
+      // An import reads the account at the client's sync height.
+      await freshClient.syncState();
       const imported = await freshClient.importPublicAccountFromSeed(
         walletSeed,
         "falcon"
@@ -817,6 +819,9 @@ test.describe("import public account by id", () => {
       if (!integration2) return { skip: true };
       const { client: freshClient } = integration2;
 
+      // The import reads the account at the sync height, so the client must
+      // sync past the block that created the account.
+      await freshClient.syncState();
       const accountIdObj = sdk.AccountId.fromHex(initialWalletId.toString());
       await freshClient.importAccountById(accountIdObj);
       const restoredAccount = await freshClient.getAccount(accountIdObj);
