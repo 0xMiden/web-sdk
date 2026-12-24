@@ -155,7 +155,11 @@ export function useParaMiden(
             if (isCancelled() || !step) {
               throw new Error("Signing cancelled");
             }
-            return step(txSummaryJson);
+            const result = await step(txSummaryJson);
+            if (isCancelled()) {
+              throw new Error("Signing cancelled");
+            }
+            return result;
           }
         : undefined;
 

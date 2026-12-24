@@ -1315,3 +1315,64 @@ test("useParaMiden skips a queued setupClient superseded in the layout-to-passiv
     restore();
   }
 });
+
+test("useParaMiden rejects confirmStep if cancelled while async callback is pending", async () => {
+  const state = {
+    para: { id: "para" },
+    isConnected: true,
+    wallets: [{ id: "evm-1", type: "EVM" }],
+  };
+  const factory = createClientFactory();
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const summary = { inputNotes: [], outputNotes: [] };
+  const pending = [];
+  const deferredStep = () =>
+    new Promise((resolve, reject) => {
+      pending.push({ resolve, reject });
+    });
+
+  try {
+    const { rerender, unmount } = await renderHook(useParaMiden, [
+      "https://rpc.testnet.miden.io",
+      "public",
+      {},
+      false,
+      deferredStep,
+    ]);
+    const confirmStep = factory.calls[0][4];
+
+    // Active session forwards resolved value.
+    const activePromise = confirmStep(summary);
+    pending[0].resolve("approved");
+    assert.strictEqual(await activePromise, "approved");
+
+    // Active session propagates rejection.
+    const errorPromise = confirmStep(summary);
+    pending[1].reject(new Error("user denied"));
+    await assert.rejects(() => errorPromise, /user denied/);
+
+    // Session switch while pending rejects with Signing cancelled.
+    const stalePromise = confirmStep(summary).then(
+      () => ({ rejected: false }),
+      (error) => ({ rejected: true, error })
+    );
+    state.wallets = [{ id: "evm-2", type: "EVM" }];
+    await rerender([
+      "https://rpc.testnet.miden.io",
+      "public",
+      {},
+      false,
+      deferredStep,
+    ]);
+    pending[2].resolve("late-approval");
+    const staleOutcome = await stalePromise;
+    assert.strictEqual(staleOutcome.rejected, true);
+    assert.match(String(staleOutcome.error), /Signing cancelled/);
+
+    await unmount();
+  } finally {
+    restore();
+  }
+});
