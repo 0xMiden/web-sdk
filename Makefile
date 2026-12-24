@@ -34,8 +34,8 @@ format-check: ## Run format using nightly toolchain but only in check mode
 
 .PHONY: check-wasm-features
 check-wasm-features: ## Verify the ST WASM build still resolves the dependency features it needs
-	# miden_precompiles_air::preprocessed caches its preprocessed STARK bundle
-	# only under air's `std` feature, which crates/web-client turns on via a
+	# miden_precompiles_stark::setup::preprocessed caches its preprocessed STARK
+	# bundle only under the crate's `std` feature, which crates/web-client turns on via a
 	# feature-only dependency. Nothing else fails if that regresses: the cache
 	# goes quiet and every local batch proof that settles a precompile claim
 	# gets slow again (issue #318).
@@ -47,14 +47,14 @@ check-wasm-features: ## Verify the ST WASM build still resolves the dependency f
 		--features browser,testing --edges normal --format '{p} {f}' --prefix none)" \
 		|| { echo "error: cargo tree failed"; exit 1; }; \
 	resolved="$$(printf '%s\n' "$$tree" \
-		| grep '^miden-precompiles-air v' | sed 's/ (\*)$$//' | sort -u)"; \
+		| grep '^miden-precompiles-stark v' | sed 's/ (\*)$$//' | sort -u)"; \
 	if [ "$$(printf '%s\n' "$$resolved" | grep -c .)" -ne 1 ]; then \
-		echo "error: expected exactly one resolved miden-precompiles-air, found:"; \
+		echo "error: expected exactly one resolved miden-precompiles-stark, found:"; \
 		printf '%s\n' "$$resolved"; \
 		exit 1; \
 	fi; \
 	printf '%s\n' "$$resolved" | grep -Eq '(^| |,)std($$|,)' || { \
-		echo "error: the ST WASM build resolves miden-precompiles-air without 'std',"; \
+		echo "error: the ST WASM build resolves miden-precompiles-stark without 'std',"; \
 		echo "       so the preprocessed-STARK cache is disabled (issue #318). Resolved as:"; \
 		printf '%s\n' "$$resolved"; \
 		exit 1; \

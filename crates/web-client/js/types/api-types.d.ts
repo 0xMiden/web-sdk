@@ -2849,14 +2849,13 @@ export declare class MidenClient {
    * height when it built the request; below it execution fails with
    * "requested block N is after transaction reference block M" until it syncs.
    *
-   * Calling `withAuthArgs` on the result clears what this declared, and vice
-   * versa: miden-client keeps the two mutually exclusive, so whichever is
-   * called last wins rather than producing an error.
+   * `withAuthArgs` and `withFeeConversionSalt` are mutually exclusive:
+   * `build()` throws when a builder sets both.
    *
    * Do not call `withFeeConversionSalt` or `withAuthArgs` on the builder this
-   * returns for a multisig. The two setters clear each other, so either one
-   * discards the three-word auth args this already set and the transaction
-   * aborts in the auth procedure. Pass `feeConversionSalt` in `options`.
+   * returns for a multisig. It already carries the three-word auth args, so
+   * `withFeeConversionSalt` makes `build()` throw and `withAuthArgs` replaces
+   * them. Pass `feeConversionSalt` in `options`.
    *
    * @param account - The account that will execute the request.
    * @param options - Multisig-only overrides; every field is defaulted when

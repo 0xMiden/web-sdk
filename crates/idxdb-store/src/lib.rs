@@ -66,11 +66,9 @@ use miden_client_core::store::{
     InputNoteCursor,
     PartialBlockchainFilter,
 };
-use miden_processor::LoadedMastForest;
 use miden_protocol::MastForest;
 use miden_protocol::block::code_tree::{CodeTree, CodeTreeRoot, CodeWitness};
 use miden_protocol::code::ProcedureRoot;
-use miden_protocol::vm::Package;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use wasm_bindgen::prelude::*;
@@ -591,29 +589,19 @@ impl Store for IdxdbStore {
     // CODE REGISTRY
     // --------------------------------------------------------------------------------------------
 
-    async fn insert_procedures(&self, procedures: Vec<Arc<MastForest>>) -> Result<(), StoreError> {
-        self.insert_procedures(procedures).await
-    }
-
-    async fn insert_procedures_with_debug_info(
-        &self,
-        packages: Vec<Arc<Package>>,
-    ) -> Result<(), StoreError> {
-        self.insert_procedures_with_debug_info(packages).await
-    }
-
     async fn get_procedure(
         &self,
         procedure_root: ProcedureRoot,
-    ) -> Result<Option<LoadedMastForest>, StoreError> {
+    ) -> Result<Option<Arc<MastForest>>, StoreError> {
         self.get_procedure(procedure_root).await
     }
 
-    async fn get_procedure_witness(
+    async fn get_code_witnesses(
         &self,
-        procedure_root: ProcedureRoot,
-    ) -> Result<CodeWitness, StoreError> {
-        self.get_procedure_witness(procedure_root).await
+        code_tree_root: CodeTreeRoot,
+        procedure_roots: Vec<ProcedureRoot>,
+    ) -> Result<Vec<CodeWitness>, StoreError> {
+        self.get_code_witnesses(code_tree_root, procedure_roots).await
     }
 
     async fn get_code_tree_root(&self) -> Result<CodeTreeRoot, StoreError> {

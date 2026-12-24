@@ -303,14 +303,9 @@ function patchSdkPrototypes(rawSdk) {
     [rawSdk.FeeSponsorshipNote, ["reclaimHeight"]],
     [rawSdk.NoteConsumptionStatus, ["consumableAfterBlock"]],
     [rawSdk.P2ideNote, ["reclaimHeight", "timelockHeight"]],
-    [rawSdk.SwapNote, ["paybackTarget", "paybackRecipient"]],
+    [rawSdk.SwapNote, ["paybackTarget"]],
     // The node holds only the commitment to the logs of a private account.
     [rawSdk.TransactionLogsInfo, ["logs"]],
-    // `authArg` and `feeConversionSalt` are how a caller checks what a request
-    // declared about paying its fee, so they have to read the same on both
-    // bindings — the salt tests in `fee_conversion_salt.test.ts` compare with
-    // `== null` for exactly this reason.
-    [rawSdk.TransactionRequest, ["authArg", "feeConversionSalt", "scriptArg"]],
   ]) {
     if (!cls?.prototype) continue;
     for (const method of methods) {

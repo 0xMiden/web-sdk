@@ -631,6 +631,51 @@ describe("sync", () => {
   // applyStateSync — sync height update
   // -------------------------------------------------------------------------
 
+  describe("applyStateSync — code registry", () => {
+    const codeForests = [
+      {
+        commitment: "0xf1",
+        mast: new Uint8Array([1]),
+        procedureRoots: ["0xa", "0xb"],
+      },
+    ];
+
+    it("adds the code forests of the sync", async () => {
+      const dbId = await openTestDb();
+      await applyStateSync(dbId, minimalStateUpdate({ codeForests }));
+
+      const db = getDatabase(dbId);
+      expect(await db.codeMastForests.toArray()).toEqual([
+        { commitment: "0xf1", mast: new Uint8Array([1]) },
+      ]);
+      expect(await db.codeProcedures.toCollection().primaryKeys()).toEqual([
+        "0xa",
+        "0xb",
+      ]);
+    });
+
+    it("rolls the code forests back when the sync fails", async () => {
+      const dbId = await openTestDb();
+      const db = getDatabase(dbId);
+      // A stored node that disagrees with the one in the update makes the late node write throw.
+      await db.partialBlockchainNodes.put({ id: 7, node: "stored" });
+
+      await expect(
+        applyStateSync(
+          dbId,
+          minimalStateUpdate({
+            serializedNodeIds: ["7"],
+            serializedNodes: ["different"],
+            codeForests,
+          })
+        )
+      ).rejects.toThrow();
+
+      expect(await db.codeMastForests.count()).toBe(0);
+      expect(await db.codeProcedures.count()).toBe(0);
+    });
+  });
+
   describe("applyStateSync — sync height", () => {
     it("updates sync height to the given blockNum", async () => {
       const dbId = await openTestDb();

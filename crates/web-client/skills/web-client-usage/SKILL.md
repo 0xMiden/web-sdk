@@ -71,8 +71,8 @@ own account and note state. It opens no local store. On a lazy entry, await
 `MidenClient.ready()` before constructing WASM objects.
 
 `rpc.syncNullifiers(prefixes: Uint16Array, blockFrom, blockTo)` returns
-`NullifierUpdate[]` for the inclusive range, handling request chunking and
-pagination internally. Each update exposes `nullifier(): Word` and
+`NullifierUpdate[]` for the inclusive range, handling request chunking
+internally. Each update exposes `nullifier(): Word` and
 `blockNum(): number`. Compute a prefix as
 `Number(nullifier.toU64s()[3] >> 48n)`; filter returned matches by the full
 nullifier because unrelated notes can share a prefix. An empty prefix array
@@ -88,7 +88,7 @@ the caller's array is unchanged. Node.js requires an `ArrayBuffer`-backed
 `RpcTransactionRecord[]` for an inclusive range. Each record exposes
 `id(): TransactionId`, `accountId(): AccountId` and `blockNum(): number`.
 This is a node result, distinct from a locally tracked `TransactionRecord`.
-The SDK collects every page for every account chunk and verifies that returned
+The SDK collects every account chunk and verifies that returned
 accounts were requested. Duplicate account IDs are scanned once. An empty account
 list returns `[]` without RPC calls; a reversed range rejects. Keep `blockTo` at
 or below the node's chain tip. In the browser, create a fresh `AccountId` wrapper
@@ -642,8 +642,8 @@ if (root === NoteScript.p2id().root().toHex()) {
   swap.offeredAsset(); // what the consumer receives
   swap.requestedAsset(); // what the consumer pays back to swap.sender()
   swap.paybackNoteType();
-  swap.paybackTarget(); // AccountId | undefined (public payback only)
-  swap.paybackRecipient(); // Word | undefined (private payback only)
+  swap.paybackTarget(); // AccountId | undefined (public P2ID payback only)
+  swap.paybackRecipient(); // Word (recipient digest of the payback note)
 }
 ```
 
@@ -884,8 +884,8 @@ What happens if you skip it:
   adds its advice-map preimage, or on a finished request with
   `request.withAuthArgs(preimage)`.
 
-`withAuthArgs` and `withFeeConversionSalt` are mutually exclusive - each setter
-clears the other, so whichever is called last wins. Never call either on a builder from `feeAwareTransactionRequestBuilder` for a multisig: that builder already carries the three-word auth args, and either setter discards them, so the transaction aborts in the auth procedure. Pass `feeConversionSalt` to `feeAwareTransactionRequestBuilder` instead - and build a fresh `Word` for every call, because the parameter is moved across the WASM boundary and a spent handle arrives as "no salt given".
+`withAuthArgs` and `withFeeConversionSalt` are mutually exclusive - `build()`
+throws `cannot set both explicit auth args and a fee conversion salt` when a builder sets both. Never call either on a builder from `feeAwareTransactionRequestBuilder` for a multisig: that builder already carries the three-word auth args, so `withFeeConversionSalt` makes `build()` throw and `withAuthArgs` replaces them. Pass `feeConversionSalt` to `feeAwareTransactionRequestBuilder` instead - and build a fresh `Word` for every call, because the parameter is moved across the WASM boundary and a spent handle arrives as "no salt given".
 
 A request you did not build, such as a finished one a dApp hands to a wallet,
 cannot go back through the builder. Add the multisig auth args to it instead:

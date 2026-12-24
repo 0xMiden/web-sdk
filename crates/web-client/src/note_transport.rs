@@ -2,7 +2,7 @@ use js_export_macro::js_export;
 use miden_client::Word;
 use miden_client::note::{Note as NativeNote, NoteId};
 
-use crate::platform::{JsErr, from_str_err};
+use crate::platform::{JsErr, from_str_err, maybe_wrap_send};
 use crate::{WebClient, js_error_with_context};
 
 #[js_export]
@@ -106,8 +106,7 @@ impl WebClient {
             .as_mut()
             .ok_or_else(|| from_str_err("Client not initialized. Call createClient() first."))?;
 
-        client
-            .fetch_private_notes()
+        maybe_wrap_send(client.fetch_private_notes())
             .await
             .map_err(|e| js_error_with_context(e, "failed fetching private notes"))?;
 

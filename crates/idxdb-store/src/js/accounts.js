@@ -252,14 +252,21 @@ export async function getAccountAddresses(dbId, accountId) {
         logWebStoreError(error, `Error while fetching account addresses for id: ${accountId}`);
     }
 }
+// The commitment of account code covers its procedure roots and not the code of the
+// procedures, so code that holds every procedure and code that holds only their roots
+// share a row. The row keeps the code that was stored first: the store gets the whole
+// code when the account is added, and a later patch can carry only the roots.
+async function putAccountCodeIfAbsent(db, codeRoot, code) {
+    await db.dexie.transaction("rw", db.accountCodes, async () => {
+        if ((await db.accountCodes.get(codeRoot)) === undefined) {
+            await db.accountCodes.put({ root: codeRoot, code });
+        }
+    });
+}
 export async function upsertAccountCode(dbId, codeRoot, code) {
     try {
         const db = getDatabase(dbId);
-        const data = {
-            root: codeRoot,
-            code,
-        };
-        await db.accountCodes.put(data);
+        await putAccountCodeIfAbsent(db, codeRoot, code);
     }
     catch (error) {
         logWebStoreError(error, `Error inserting code with root: ${codeRoot}`);
@@ -338,7 +345,7 @@ export async function upsertVaultAssets(dbId, accountId, assets) {
 // unless there is no previous header to compare against.
 async function persistAccountCode(db, codeRoot, code, previousCodeRoot) {
     if (code && code.length > 0) {
-        await db.accountCodes.put({ root: codeRoot, code });
+        await putAccountCodeIfAbsent(db, codeRoot, code);
         return;
     }
     if (previousCodeRoot !== undefined && previousCodeRoot !== codeRoot) {

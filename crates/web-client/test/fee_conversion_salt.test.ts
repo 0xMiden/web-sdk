@@ -20,8 +20,10 @@ import { test, expect } from "./test-setup";
 //
 // That is why these assertions are about the DECLARATION rather than the
 // commitment. The commitment does not exist at build time — it is written
-// during preparation, after anything here can observe it — so a request only
-// ever reports the salt it declared. These tests also run against the mock
+// during preparation, after anything here can observe it. A request has no
+// getter for its auth args or its salt, so the tests compare whole requests
+// with `TransactionRequest.equals` and read explicit auth args back from the
+// advice map. These tests also run against the mock
 // chain, which builds its blocks with `verification_base_fee = 0`, so the fee
 // branch is skipped entirely; assertions are expressed against the base fee the
 // header actually reports rather than the zero the mock chain happens to use,
@@ -32,7 +34,7 @@ test.describe("multisig auth args", () => {
   // injects into them has to be pinnable by a caller who is REPRODUCING a
   // proposal rather than receiving one. These run against the mock chain: the
   // assertions are about the request the builder produces, not execution.
-  test("the same salt and bound block reproduce the same auth arg", async ({
+  test("the same salt and bound block reproduce the same auth args", async ({
     run,
   }) => {
     const result = await run(async ({ client, sdk, helpers }) => {
@@ -48,46 +50,51 @@ test.describe("multisig auth args", () => {
       // positional export: (account, approvalExpirationDelta, feeConversionSalt,
       // boundBlockNum, maxFee). MidenClient's options object fails loudly in napi here
       // and is silently coerced to Some(0) in wasm.
-      const authArgAt = async (block) =>
-        (
-          await client.feeAwareTransactionRequestBuilder(
-            multisigAccountId,
-            undefined,
-            salt(),
-            block
-          )
-        )
-          .build()
-          .authArg()
-          ?.toHex();
+      // `withFeeAwareAuth` declares no block number, so two of its requests
+      // differ only in their auth args.
+      const bare = () => new sdk.TransactionRequestBuilder().build();
+      const requestAt = (block) =>
+        client.withFeeAwareAuth(
+          bare(),
+          multisigAccountId,
+          undefined,
+          salt(),
+          block
+        );
+      const defaulted = () =>
+        client.withFeeAwareAuth(
+          bare(),
+          multisigAccountId,
+          undefined,
+          undefined,
+          1
+        );
 
-      const defaulted = async () =>
-        (await client.feeAwareTransactionRequestBuilder(multisigAccountId))
-          .build()
-          .authArg()
-          ?.toHex();
+      const pinnedA = await requestAt(1);
+      const pinnedB = await requestAt(1);
+      const otherBlock = await requestAt(2);
+      const defaultedA = await defaulted();
+      const defaultedB = await defaulted();
 
       return {
-        pinnedA: await authArgAt(1),
-        pinnedB: await authArgAt(1),
-        otherBlock: await authArgAt(2),
-        defaultedA: await defaulted(),
-        defaultedB: await defaulted(),
+        pinnedHasAuthArgs: !pinnedA.equals(bare()),
+        pinnedEqual: pinnedA.equals(pinnedB),
+        otherBlockEqual: otherBlock.equals(pinnedA),
+        defaultedEqual: defaultedA.equals(defaultedB),
+        defaultedEqualsPinned: defaultedA.equals(pinnedA),
       };
     });
 
     // Two parties who agree on both values derive the same summary.
-    expect(result.pinnedA).toBeTruthy();
-    expect(result.pinnedA).toBe(result.pinnedB);
+    expect(result.pinnedHasAuthArgs).toBe(true);
+    expect(result.pinnedEqual).toBe(true);
     // Two who agree on neither cannot: the salt is drawn fresh per build. This
     // is the assertion that makes the pinning above non-vacuous.
-    expect(result.defaultedA).not.toBe(result.defaultedB);
-    expect(result.defaultedA).not.toBe(result.pinnedA);
-    // And the bound block is really pinned, not merely passed: the equality
-    // above would hold even if the override were ignored, because this closure
-    // produces no blocks, so the default bound block is the same for both
-    // builds. Varying it alone is what makes that impossible.
-    expect(result.otherBlock).not.toBe(result.pinnedA);
+    expect(result.defaultedEqual).toBe(false);
+    expect(result.defaultedEqualsPinned).toBe(false);
+    // And the bound block is really pinned, not merely passed: varying it
+    // alone changes the auth args.
+    expect(result.otherBlockEqual).toBe(false);
   });
 
   // The bound block has to be in the transaction's partial blockchain, and
@@ -125,8 +132,7 @@ test.describe("multisig auth args", () => {
         defaulted: Array.from(defaulted.blockNumbers()),
         syncHeight,
         plain: Array.from(plain.blockNumbers()),
-        plainHasAuthArg: plain.authArg() != null,
-        plainHasSalt: plain.feeConversionSalt() != null,
+        plainIsBare: plain.equals(new sdk.TransactionRequestBuilder().build()),
       };
     });
 
@@ -136,8 +142,7 @@ test.describe("multisig auth args", () => {
     expect(result.syncHeight).toBeGreaterThan(1);
     expect(result.defaulted).toEqual([result.syncHeight]);
     expect(result.plain).toEqual([]);
-    expect(result.plainHasAuthArg).toBe(false);
-    expect(result.plainHasSalt).toBe(false);
+    expect(result.plainIsBare).toBe(true);
   });
 
   test("the approval expiration is off by default and rejects zero", async ({
@@ -150,7 +155,7 @@ test.describe("multisig auth args", () => {
       // made `withExpiry !== withoutExpiry` pass because the salts differed,
       // not because the delta reached the preimage.
       const salt = () => new sdk.Word(sdk.u64Array([5, 6, 7, 8]));
-      const authArgFor = async (delta) =>
+      const requestFor = async (delta) =>
         (
           await client.feeAwareTransactionRequestBuilder(
             multisigAccountId,
@@ -158,30 +163,28 @@ test.describe("multisig auth args", () => {
             salt(),
             1
           )
-        )
-          .build()
-          .authArg()
-          ?.toHex();
+        ).build();
 
       let zeroError = null;
       try {
-        await authArgFor(0);
+        await requestFor(0);
       } catch (err) {
         zeroError = String(err?.message ?? err);
       }
 
+      const withoutExpiry = await requestFor(undefined);
+      const withExpiry = await requestFor(100);
       return {
-        withoutExpiry: await authArgFor(undefined),
-        withExpiry: await authArgFor(100),
+        sameDeltaEqual: withExpiry.equals(await requestFor(100)),
+        expiryChangesRequest: !withExpiry.equals(withoutExpiry),
         zeroError,
       };
     });
 
     // A delta is part of the signed preimage, so setting one must change the
-    // commitment. Equal values would mean the option never reached the kernel.
-    expect(result.withoutExpiry).toBeTruthy();
-    expect(result.withExpiry).toBeTruthy();
-    expect(result.withExpiry).not.toBe(result.withoutExpiry);
+    // auth args. Equal requests would mean the option never reached the kernel.
+    expect(result.sameDeltaEqual).toBe(true);
+    expect(result.expiryChangesRequest).toBe(true);
     // Zero is refused where the caller can see why, not silently read as "never".
     expect(result.zeroError).toContain("approvalExpirationDelta");
     // The message is assembled from string literals concatenated across source
@@ -200,65 +203,55 @@ test.describe("auth args on a finished request", () => {
   test("withAuthArgs commits the preimage and keeps every other field", async ({
     run,
   }) => {
-    const result = await run(async ({ client, sdk, helpers }) => {
-      const { multisigAccountId } =
-        await helpers.setupMultisigWithConsumableNote();
+    const result = await run(async ({ sdk }) => {
+      const values = [1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n];
+      const preimage = () =>
+        new sdk.FeltArray(values.map((value) => new sdk.Felt(value)));
+      const commitment = () => sdk.Eidos.hashElements(preimage());
 
-      // The fee-aware builder gives a real multisig preimage and the
-      // commitment that miden-client computes for it.
-      const reference = (
-        await client.feeAwareTransactionRequestBuilder(
-          multisigAccountId,
-          undefined,
-          new sdk.Word(sdk.u64Array([1, 2, 3, 4])),
-          1
-        )
-      ).build();
-      const commitment = reference.authArg();
-      const preimage = reference.adviceMap().get(commitment);
-
-      const salt = new sdk.Word(sdk.u64Array([7, 7, 7, 7]));
-      const original = sdk.TransactionRequest.deserialize(
+      const salt = () => new sdk.Word(sdk.u64Array([7, 7, 7, 7]));
+      const declared = () =>
         new sdk.TransactionRequestBuilder()
           .withBlockNumbers([3])
-          .withFeeConversionSalt(salt)
-          .build()
-          .serialize()
+          .withFeeConversionSalt(salt())
+          .build();
+      const original = sdk.TransactionRequest.deserialize(
+        declared().serialize()
       );
-      // `withAuthArgs` takes the Felts by value, so the browser build consumes
-      // them. Read every value compared below before the call.
-      const expected = {
-        expectedAuthArg: commitment.toHex(),
-        expectedPreimage: preimage.map((felt) => felt.asInt().toString()),
-        expectedSalt: salt.toHex(),
-      };
-      const withArgs = original.withAuthArgs(preimage);
+      // The finished request takes the felts as a plain array, and the builder
+      // takes a `FeltArray`.
+      const withArgs = original.withAuthArgs(
+        values.map((value) => new sdk.Felt(value))
+      );
       const restored = sdk.TransactionRequest.deserialize(withArgs.serialize());
 
       return {
-        ...expected,
-        authArg: withArgs.authArg()?.toHex() ?? null,
-        storedPreimage: (
-          withArgs.adviceMap().get(withArgs.authArg()) ?? []
-        ).map((felt) => felt.asInt().toString()),
-        salt: withArgs.feeConversionSalt()?.toHex() ?? null,
+        storedPreimage: (withArgs.adviceMap().get(commitment()) ?? []).map(
+          (felt) => felt.asInt().toString()
+        ),
+        expectedPreimage: values.map((value) => value.toString()),
+        // The request a builder gives for the same block numbers and auth
+        // args, with no salt.
+        replacesSalt: withArgs.equals(
+          new sdk.TransactionRequestBuilder()
+            .withBlockNumbers([3])
+            .withAuthArgs(preimage())
+            .build()
+        ),
         blockNumbers: Array.from(withArgs.blockNumbers()),
-        originalAuthArg: original.authArg()?.toHex() ?? null,
-        originalSalt: original.feeConversionSalt()?.toHex() ?? null,
-        restoredAuthArg: restored.authArg()?.toHex() ?? null,
+        originalUnchanged: original.equals(declared()),
+        restoredEqual: restored.equals(withArgs),
       };
     });
 
-    // The commitment is the one miden-client computes for the same preimage.
-    expect(result.authArg).toBe(result.expectedAuthArg);
+    // The preimage is stored under the commitment miden-client computes for it.
     expect(result.storedPreimage).toEqual(result.expectedPreimage);
     // The auth args replace the declared salt, and nothing else changes.
-    expect(result.salt).toBeNull();
+    expect(result.replacesSalt).toBe(true);
     expect(result.blockNumbers).toEqual([3]);
     // The request that was passed in stays the same.
-    expect(result.originalAuthArg).toBeNull();
-    expect(result.originalSalt).toBe(result.expectedSalt);
-    expect(result.restoredAuthArg).toBe(result.expectedAuthArg);
+    expect(result.originalUnchanged).toBe(true);
+    expect(result.restoredEqual).toBe(true);
   });
 
   test("withFeeAwareAuth sets the builder's auth args on a multisig request", async ({
@@ -272,7 +265,9 @@ test.describe("auth args on a finished request", () => {
       // the WASM boundary.
       const salt = () => new sdk.Word(sdk.u64Array([1, 2, 3, 4]));
       const declaredSalt = () => new sdk.Word(sdk.u64Array([9, 9, 9, 9]));
-      const builderAuthArg = async (saltWord) =>
+      // The builder declares the bound block, so the dApp request declares
+      // the same one to make the two requests comparable.
+      const builderRequest = async (saltWord) =>
         (
           await client.feeAwareTransactionRequestBuilder(
             multisigAccountId,
@@ -280,22 +275,20 @@ test.describe("auth args on a finished request", () => {
             saltWord,
             1
           )
-        )
-          .build()
-          .authArg()
-          .toHex();
+        ).build();
 
       // The dApp's request, received as bytes.
-      const dappRequest = () =>
+      const dappRequest = (blockNumbers) =>
         sdk.TransactionRequest.deserialize(
           new sdk.TransactionRequestBuilder()
-            .withBlockNumbers([2])
+            .withBlockNumbers(blockNumbers)
             .build()
             .serialize()
         );
       const dappRequestWithSalt = () =>
         sdk.TransactionRequest.deserialize(
           new sdk.TransactionRequestBuilder()
+            .withBlockNumbers([1])
             .withFeeConversionSalt(declaredSalt())
             .build()
             .serialize()
@@ -305,7 +298,14 @@ test.describe("auth args on a finished request", () => {
       // (request, account, approvalExpirationDelta, feeConversionSalt,
       // boundBlockNum).
       const pinned = await client.withFeeAwareAuth(
-        dappRequest(),
+        dappRequest([1]),
+        multisigAccountId,
+        undefined,
+        salt(),
+        1
+      );
+      const otherBlocks = await client.withFeeAwareAuth(
+        dappRequest([2]),
         multisigAccountId,
         undefined,
         salt(),
@@ -324,29 +324,24 @@ test.describe("auth args on a finished request", () => {
       );
 
       return {
-        pinnedAuthArg: pinned.authArg()?.toHex() ?? null,
-        pinnedExpected: await builderAuthArg(salt()),
-        pinnedSalt: pinned.feeConversionSalt()?.toHex() ?? null,
-        pinnedBlockNumbers: Array.from(pinned.blockNumbers()),
-        declaredAuthArg: fromDeclaredSalt.authArg()?.toHex() ?? null,
-        declaredExpected: await builderAuthArg(declaredSalt()),
-        plainAuthArg: plain.authArg()?.toHex() ?? null,
-        plainSalt: plain.feeConversionSalt()?.toHex() ?? null,
-        expectedDeclaredSalt: declaredSalt().toHex(),
+        pinnedMatchesBuilder: pinned.equals(await builderRequest(salt())),
+        otherBlockNumbers: Array.from(otherBlocks.blockNumbers()),
+        declaredMatchesBuilder: fromDeclaredSalt.equals(
+          await builderRequest(declaredSalt())
+        ),
+        plainUnchanged: plain.equals(dappRequestWithSalt()),
       };
     });
 
-    // The same salt and bound block give the same auth arg as the builder.
-    expect(result.pinnedAuthArg).toBeTruthy();
-    expect(result.pinnedAuthArg).toBe(result.pinnedExpected);
-    expect(result.pinnedSalt).toBeNull();
+    // The same salt and bound block give the same auth args as the builder,
+    // and the auth args replace any declared salt.
+    expect(result.pinnedMatchesBuilder).toBe(true);
     // The bound block is not declared. miden-client adds it at execution.
-    expect(result.pinnedBlockNumbers).toEqual([2]);
+    expect(result.otherBlockNumbers).toEqual([2]);
     // Without a salt option, the salt that the request declares is used.
-    expect(result.declaredAuthArg).toBe(result.declaredExpected);
+    expect(result.declaredMatchesBuilder).toBe(true);
     // A plain account gets the request back unchanged.
-    expect(result.plainAuthArg).toBeNull();
-    expect(result.plainSalt).toBe(result.expectedDeclaredSalt);
+    expect(result.plainUnchanged).toBe(true);
   });
 
   test("withFeeAwareAuth refuses a request that already has an auth arg", async ({
@@ -392,22 +387,21 @@ test.describe("auth args on a finished request", () => {
       const salt = () => new sdk.Word(sdk.u64Array([5, 6, 7, 8]));
       const dappRequest = () =>
         sdk.TransactionRequest.deserialize(
-          new sdk.TransactionRequestBuilder().build().serialize()
+          new sdk.TransactionRequestBuilder()
+            .withBlockNumbers([1])
+            .build()
+            .serialize()
         );
       // Positional, as above, with the salt and the bound block pinned.
-      const finishedAuthArg = async (delta) =>
-        (
-          await client.withFeeAwareAuth(
-            dappRequest(),
-            multisigAccountId,
-            delta,
-            salt(),
-            1
-          )
-        )
-          .authArg()
-          ?.toHex();
-      const builderAuthArg = async (delta) =>
+      const finished = (delta) =>
+        client.withFeeAwareAuth(
+          dappRequest(),
+          multisigAccountId,
+          delta,
+          salt(),
+          1
+        );
+      const built = async (delta) =>
         (
           await client.feeAwareTransactionRequestBuilder(
             multisigAccountId,
@@ -415,10 +409,7 @@ test.describe("auth args on a finished request", () => {
             salt(),
             1
           )
-        )
-          .build()
-          .authArg()
-          ?.toHex();
+        ).build();
       const errorOf = async (call) => {
         try {
           await call();
@@ -428,21 +419,19 @@ test.describe("auth args on a finished request", () => {
         }
       };
 
+      const withExpiry = await finished(100);
       return {
-        withExpiry: await finishedAuthArg(100),
-        withExpiryExpected: await builderAuthArg(100),
-        withoutExpiry: await finishedAuthArg(undefined),
-        zeroError: await errorOf(() => finishedAuthArg(0)),
-        builderZeroError: await errorOf(() => builderAuthArg(0)),
+        matchesBuilder: withExpiry.equals(await built(100)),
+        expiryChangesRequest: !withExpiry.equals(await finished(undefined)),
+        zeroError: await errorOf(() => finished(0)),
+        builderZeroError: await errorOf(() => built(0)),
       };
     });
 
-    // The delta reaches the auth args: the builder's auth arg for the same
+    // The delta reaches the auth args: the builder's request for the same
     // delta, salt and bound block, and not the one without a delta.
-    expect(result.withExpiry).toBeTruthy();
-    expect(result.withExpiry).toBe(result.withExpiryExpected);
-    expect(result.withoutExpiry).toBeTruthy();
-    expect(result.withExpiry).not.toBe(result.withoutExpiry);
+    expect(result.matchesBuilder).toBe(true);
+    expect(result.expiryChangesRequest).toBe(true);
     // Zero is refused with the builder's error, not read as "never".
     expect(result.zeroError).toContain("approvalExpirationDelta");
     expect(result.zeroError).toBe(result.builderZeroError);
@@ -478,17 +467,19 @@ test.describe("auth args on a finished request", () => {
         await midenClient.accounts.insert({ account });
         return accountId;
       };
-      // With the bound block pinned, the auth arg differs only by the salt
-      // the builder draws for it.
-      const nextAuthArg = async (midenClient, multisig) =>
-        (
-          await midenClient.feeAwareTransactionRequestBuilder(multisig, {
-            boundBlockNum: 1,
-          })
-        )
-          .build()
-          .authArg()
-          .toHex();
+      // With the bound block pinned, the request differs only by the salt the
+      // builder draws for it. The bytes carry the auth args, and requests
+      // built the same way encode the same way.
+      const nextRequest = async (midenClient, multisig) =>
+        Array.from(
+          (
+            await midenClient.feeAwareTransactionRequestBuilder(multisig, {
+              boundBlockNum: 1,
+            })
+          )
+            .build()
+            .serialize()
+        ).join(",");
 
       const refusing = await helpers.createMidenMockClient({
         seed: "withFeeAwareAuth refusal",
@@ -518,9 +509,9 @@ test.describe("auth args on a finished request", () => {
 
       return {
         refusal,
-        afterRefusal: await nextAuthArg(refusing, refusingMultisig),
-        control: await nextAuthArg(control, controlMultisig),
-        controlNext: await nextAuthArg(control, controlMultisig),
+        afterRefusal: await nextRequest(refusing, refusingMultisig),
+        control: await nextRequest(control, controlMultisig),
+        controlNext: await nextRequest(control, controlMultisig),
       };
     });
 
@@ -528,7 +519,7 @@ test.describe("auth args on a finished request", () => {
       result.refusal?.code === "AUTH_ALREADY_SET" ||
         result.refusal?.message.startsWith("AUTH_ALREADY_SET")
     ).toBe(true);
-    // Each build draws a fresh salt, so equal auth args are the same draw.
+    // Each build draws a fresh salt, so equal requests are the same draw.
     expect(result.controlNext).not.toBe(result.control);
     expect(result.afterRefusal).toBe(result.control);
   });
@@ -628,94 +619,92 @@ test.describe("fee conversion salt", () => {
   }) => {
     // The salt is DECLARED, not committed: miden-client writes the commitment
     // into the auth args while preparing the transaction, so a freshly built
-    // request reports the salt and no auth arg. Round-tripping through
+    // request carries the salt and no auth args. Round-tripping through
     // serialization is the property the multisig transport flow depends on —
     // a proposal reaches its co-signers as bytes, and the salt their summary
     // was derived under has to survive the trip.
     const result = await run(async ({ sdk }) => {
-      const salt = sdk.Word.newFromFelts([
-        new sdk.Felt(11n),
-        new sdk.Felt(22n),
-        new sdk.Felt(33n),
-        new sdk.Felt(44n),
-      ]);
+      const salt = (first) =>
+        sdk.Word.newFromFelts([
+          new sdk.Felt(first),
+          new sdk.Felt(22n),
+          new sdk.Felt(33n),
+          new sdk.Felt(44n),
+        ]);
+      const withSalt = (first) =>
+        new sdk.TransactionRequestBuilder()
+          .withFeeConversionSalt(salt(first))
+          .build();
 
-      const built = new sdk.TransactionRequestBuilder()
-        .withFeeConversionSalt(salt)
-        .build();
-
+      const built = withSalt(11n);
       const roundTripped = sdk.TransactionRequest.deserialize(
         built.serialize()
       );
 
       return {
-        // Compared with `== null` so the napi path (which yields `null` for a
-        // Rust `Option::None`) and the wasm-bindgen path (`undefined`) agree.
-        declaredSalt: built.feeConversionSalt()?.toHex() ?? null,
-        expectedSalt: salt.toHex(),
-        // No commitment yet: the client writes it during preparation. A request
-        // reporting one here would mean the binding committed too early, under a
-        // salt the account may never agree to.
-        hasAuthArg: built.authArg() != null,
-        roundTrippedSalt: roundTripped.feeConversionSalt()?.toHex() ?? null,
+        declaresSalt: !built.equals(
+          new sdk.TransactionRequestBuilder().build()
+        ),
+        sameSaltEqual: built.equals(withSalt(11n)),
+        otherSaltEqual: built.equals(withSalt(12n)),
+        roundTripEqual: roundTripped.equals(built),
       };
     });
 
-    expect(result.declaredSalt).toBe(result.expectedSalt);
-    expect(result.hasAuthArg).toBe(false);
-    expect(result.roundTrippedSalt).toBe(result.expectedSalt);
+    expect(result.declaresSalt).toBe(true);
+    expect(result.sameSaltEqual).toBe(true);
+    expect(result.otherSaltEqual).toBe(false);
+    expect(result.roundTripEqual).toBe(true);
   });
 
   test("withAuthArgs and withFeeConversionSalt are mutually exclusive", async ({
     run,
   }) => {
-    // miden-client keeps these two in the same slot and has each setter clear
-    // the other, so the exclusion is enforced by construction and the last call
-    // simply wins. This used to be an error case in this binding — a request
-    // could declare conversion info and then have its commitment replaced,
-    // leaving the preimage keyed by a word nothing looked up — and the guard
-    // that caught it was deleted because the shape can no longer be built.
-    // This test is what pins that claim.
+    // miden-client refuses to build a request that sets both, in either
+    // order: the client derives the default auth args from the salt, so a salt
+    // next to explicit auth args would have no effect.
     const result = await run(async ({ sdk }) => {
-      const salt = sdk.Word.newFromFelts([
-        new sdk.Felt(11n),
-        new sdk.Felt(22n),
-        new sdk.Felt(33n),
-        new sdk.Felt(44n),
-      ]);
+      const salt = () =>
+        sdk.Word.newFromFelts([
+          new sdk.Felt(11n),
+          new sdk.Felt(22n),
+          new sdk.Felt(33n),
+          new sdk.Felt(44n),
+        ]);
       const authArgs = () =>
         new sdk.FeltArray([55n, 66n, 77n, 88n].map((v) => new sdk.Felt(v)));
-
-      const saltLast = new sdk.TransactionRequestBuilder()
-        .withAuthArgs(authArgs())
-        .withFeeConversionSalt(salt)
-        .build();
-
-      const authArgLast = new sdk.TransactionRequestBuilder()
-        .withFeeConversionSalt(salt)
-        .withAuthArgs(authArgs())
-        .build();
+      const errorOf = (build) => {
+        try {
+          build();
+          return null;
+        } catch (err) {
+          return String(err?.message ?? err);
+        }
+      };
 
       return {
-        saltLastSalt: saltLast.feeConversionSalt()?.toHex() ?? null,
-        saltLastAuthArg: saltLast.authArg()?.toHex() ?? null,
-        authArgLastSalt: authArgLast.feeConversionSalt()?.toHex() ?? null,
-        authArgLastAuthArg: authArgLast.authArg()?.toHex() ?? null,
-        expectedSalt: salt.toHex(),
-        expectedAuthArg: sdk.Eidos.hashElements(authArgs()).toHex(),
+        saltLast: errorOf(() =>
+          new sdk.TransactionRequestBuilder()
+            .withAuthArgs(authArgs())
+            .withFeeConversionSalt(salt())
+            .build()
+        ),
+        authArgsLast: errorOf(() =>
+          new sdk.TransactionRequestBuilder()
+            .withFeeConversionSalt(salt())
+            .withAuthArgs(authArgs())
+            .build()
+        ),
       };
     });
 
-    // Salt called last: it wins and the auth arg is cleared.
-    expect(result.saltLastSalt).toBe(result.expectedSalt);
-    expect(result.saltLastAuthArg).toBeNull();
-
-    // Auth arg called last: it wins and the declaration is cleared.
-    expect(result.authArgLastAuthArg).toBe(result.expectedAuthArg);
-    expect(result.authArgLastSalt).toBeNull();
+    const message =
+      "cannot set both explicit auth args and a fee conversion salt";
+    expect(result.saltLast).toContain(message);
+    expect(result.authArgsLast).toContain(message);
   });
 
-  test("withAuthArgs sets the commitment and its advice-map preimage", async ({
+  test("withAuthArgs stores the preimage under its commitment", async ({
     run,
   }) => {
     const result = await run(async ({ sdk }) => {
@@ -725,20 +714,20 @@ test.describe("fee conversion salt", () => {
         .withAuthArgs(new sdk.FeltArray(values.map((v) => new sdk.Felt(v))))
         .build();
 
-      const authArg = request.authArg();
-      const expected = sdk.Eidos.hashElements(
+      const commitment = sdk.Eidos.hashElements(
         new sdk.FeltArray(values.map((v) => new sdk.Felt(v)))
       );
-      const preimage = authArg ? request.adviceMap().get(authArg) : undefined;
+      const preimage = request.adviceMap().get(commitment);
 
       return {
-        authArg: authArg?.toHex() ?? null,
-        expected: expected.toHex(),
+        setsAuthArgs: !request.equals(
+          new sdk.TransactionRequestBuilder().build()
+        ),
         preimage: preimage?.map((f) => f.asInt().toString()) ?? null,
       };
     });
 
-    expect(result.authArg).toBe(result.expected);
+    expect(result.setsAuthArgs).toBe(true);
     expect(result.preimage).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
   });
 
@@ -809,7 +798,7 @@ test.describe("fee conversion salt", () => {
     expect(result.userIds.length).toBeGreaterThan(0);
   });
 
-  test("an untouched builder declares neither auth arg nor salt", async ({
+  test("an untouched builder declares neither auth args nor salt", async ({
     run,
   }) => {
     // Without an explicit call the builder must invent neither, or a caller
@@ -817,15 +806,25 @@ test.describe("fee conversion salt", () => {
     // would be silently overridden — and miden-client would stop committing the
     // native conversion info it commits precisely when both are absent.
     const result = await run(async ({ sdk }) => {
-      const request = new sdk.TransactionRequestBuilder().build();
+      const request = () => new sdk.TransactionRequestBuilder().build();
+      const salt = new sdk.Word(sdk.u64Array([1, 2, 3, 4]));
+      const authArgs = new sdk.FeltArray(
+        [1n, 2n, 3n, 4n].map((v) => new sdk.Felt(v))
+      );
       return {
-        hasAuthArg: request.authArg() != null,
-        hasSalt: request.feeConversionSalt() != null,
+        differsFromSalt: !request().equals(
+          new sdk.TransactionRequestBuilder()
+            .withFeeConversionSalt(salt)
+            .build()
+        ),
+        differsFromAuthArgs: !request().equals(
+          new sdk.TransactionRequestBuilder().withAuthArgs(authArgs).build()
+        ),
       };
     });
 
-    expect(result.hasAuthArg).toBe(false);
-    expect(result.hasSalt).toBe(false);
+    expect(result.differsFromSalt).toBe(true);
+    expect(result.differsFromAuthArgs).toBe(true);
   });
 
   test("convenience constructors leave the fee to miden-client on this account", async ({
@@ -851,13 +850,39 @@ test.describe("fee conversion salt", () => {
       );
       const executed = await client.executeTransaction(faucet.id(), request);
 
+      // A request has no getter for its auth args or its salt, so read both
+      // off what `withFeeAwareAuth` does with a copy on a multisig: it refuses
+      // explicit auth args, reuses a declared salt, and otherwise draws a
+      // fresh salt on every call.
+      const { multisigAccountId } =
+        await helpers.setupMultisigWithConsumableNote();
+      const declarations = async (candidate) => {
+        const withAuth = () =>
+          client.withFeeAwareAuth(
+            sdk.TransactionRequest.deserialize(candidate.serialize()),
+            multisigAccountId,
+            undefined,
+            undefined,
+            1
+          );
+        try {
+          const first = await withAuth();
+          return { hasAuthArg: false, hasSalt: first.equals(await withAuth()) };
+        } catch (err) {
+          return { hasAuthArg: true, hasSalt: false };
+        }
+      };
+      const salted = new sdk.TransactionRequestBuilder()
+        .withFeeConversionSalt(new sdk.Word(sdk.u64Array([1, 2, 3, 4])))
+        .build();
+
       return {
         baseFee: executed
           .executedTransaction()
           .blockHeader()
           .verificationBaseFee(),
-        hasAuthArg: request.authArg() != null,
-        hasSalt: request.feeConversionSalt() != null,
+        saltedHasSalt: (await declarations(salted)).hasSalt,
+        ...(await declarations(request)),
       };
     });
 
@@ -867,6 +892,8 @@ test.describe("fee conversion salt", () => {
     expect(typeof result.baseFee).toBe("number");
     expect(result.baseFee).toBe(0);
 
+    // The probe tells a declared salt apart from none.
+    expect(result.saltedHasSalt).toBe(true);
     // A single-sig account never needs a declared salt, at any base fee.
     expect(result.hasSalt).toBe(false);
     expect(result.hasAuthArg).toBe(false);

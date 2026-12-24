@@ -15,7 +15,7 @@ use miden_client::sync::{
     PartialBlockchainUpdates,
     PublicAccountUpdate,
     StateSyncUpdate,
-    TransactionUpdateTracker,
+    TransactionUpdates,
 };
 use miden_client_core::store::NoteUpdates;
 use miden_client_proto::{decode_mmr_peaks, encode, encode_mmr_peaks};
@@ -37,7 +37,7 @@ use crate::bytes::{FromStoreBytes, ToStoreBytes};
 use crate::promise::{await_js, await_js_value};
 
 mod js_bindings;
-pub use js_bindings::{JsAccountPatchUpdate, JsAccountUpdate};
+pub use js_bindings::{JsAccountPatchUpdate, JsAccountUpdate, JsCodeForest};
 use js_bindings::{
     JsAccountWitnessUpdate,
     JsStateSyncUpdate,
@@ -173,7 +173,8 @@ impl IdxdbStore {
 
     /// Persists a sync result in one `IndexedDB` transaction (`applyStateSync`): the sync height,
     /// block headers and MMR nodes, notes, transactions, account replacements and witnesses,
-    /// incremental account patches, the undo of discarded transactions and account locks. A
+    /// incremental account patches, the undo of discarded transactions, account locks and the
+    /// code that the sync adds to the code registry. A
     /// failure anywhere rolls the whole write back, so the height never moves past rows that were
     /// not written.
     ///
@@ -193,6 +194,7 @@ impl IdxdbStore {
             transaction_updates,
             account_updates,
             protocol_config,
+            code_registry_update,
         ) = state_sync_update.into_parts();
 
         let (
@@ -227,6 +229,11 @@ impl IdxdbStore {
             )
             .await?;
 
+        let (code_forests, code_procedure_roots) = match &code_registry_update {
+            Some(update) => self.prepare_code_registry_update(update).await?,
+            None => (Vec::new(), Vec::new()),
+        };
+
         self.persist_protocol_config(protocol_config).await?;
 
         let state_update = JsStateSyncUpdate {
@@ -256,9 +263,13 @@ impl IdxdbStore {
             account_patches,
             undo_account_commitments,
             locked_account_ids,
+            code_forests,
         };
         let promise = idxdb_apply_state_sync(self.db_id(), state_update);
         await_js_value(promise, "failed to apply state sync").await?;
+
+        // The cached code tree follows the registry only after the write landed.
+        self.add_to_cached_code_tree(code_procedure_roots);
 
         // Rebuild the forest for the accounts the write just replaced. Deferred until the write
         // landed so a failed sync leaves the forest untouched instead of ahead of the tables.
@@ -390,7 +401,7 @@ fn serialize_note_updates(
 ///
 /// Undoing restores the previous account states. The forest keeps the undone roots until a reader
 /// sees them differ from the tables and refreshes the account.
-fn undo_plan(transaction_updates: &TransactionUpdateTracker) -> (Vec<String>, BTreeSet<AccountId>) {
+fn undo_plan(transaction_updates: &TransactionUpdates) -> (Vec<String>, BTreeSet<AccountId>) {
     let undo_account_commitments = transaction_updates
         .discarded_transactions()
         .map(|tx_record| tx_record.details.final_account_state.to_string())

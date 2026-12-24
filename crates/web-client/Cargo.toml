@@ -13,7 +13,7 @@ rust-version.workspace = true
 version.workspace      = true
 
 [package.metadata.cargo-machete]
-ignored = ["miden-precompiles-air", "wasm-bindgen-futures", "web-sys"]
+ignored = ["miden-precompiles-stark", "wasm-bindgen-futures", "web-sys"]
 
 [lib]
 crate-type = ["cdylib"]
@@ -78,7 +78,7 @@ miden-objects      = { workspace = true }
 miden-protocol     = { workspace = true }
 
 # Feature-only dependency: nothing in this crate uses it directly. Enabling its
-# `std` feature turns on the `OnceLock` in `miden_precompiles_air::preprocessed`
+# `std` feature turns on the `OnceLock` in `miden_precompiles_stark::setup::preprocessed`
 # that caches the preprocessed STARK bundle (2^16-row BytePairLut table, coset
 # LDE and Merkle commitment). Without `std` every precompile proof rebuilds it.
 # The MT build already gets `std` transitively via `miden-client/concurrent`;
@@ -99,13 +99,14 @@ miden-protocol     = { workspace = true }
 # traps on wasm32 (std::thread::scope). The MT build carries both; the ST build
 # must not, and `make check-wasm-features` asserts it.
 #
-# Cargo unifies features per target, so air's own `std` feature flips `std` for
-# more than one crate: miden-air, miden-core, miden-crypto, miden-precompiles
-# and ruint (see air's `std` feature list). Verify the full blast radius with:
+# Cargo unifies features per target, so the crate's own `std` feature flips `std`
+# for more than one crate: miden-air, miden-air-definitions, miden-core,
+# miden-crypto, miden-precompiles and miden-utils-sync (see its `std` feature
+# list). Verify the full blast radius with:
 # `cargo tree -p miden-client-web --target wasm32-unknown-unknown -e normal -f "{p} {f}"`
 #
 # See issue #318.
-miden-precompiles-air = { features = ["std"], workspace = true }
+miden-precompiles-stark = { features = ["std"], workspace = true }
 
 # Proc macro for dual wasm_bindgen/napi annotations. The workspace dependency carries both a path
 # and version so the published manifest remains valid.

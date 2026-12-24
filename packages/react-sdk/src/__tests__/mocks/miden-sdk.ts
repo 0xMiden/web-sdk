@@ -248,9 +248,6 @@ const createMockTransactionRecord = (
 export const createMockTransactionRequest = () => ({
   expectedOutputOwnNotes: vi.fn(() => []),
   expectedFutureNotes: vi.fn(() => []),
-  scriptArg: vi.fn(() => undefined),
-  authArg: vi.fn(() => undefined),
-  feeConversionSalt: vi.fn(() => undefined),
   blockNumbers: vi.fn((): number[] => []),
   ignoresInvalidInputNotes: vi.fn(() => false),
   expectedNtxScripts: vi.fn(() => []),

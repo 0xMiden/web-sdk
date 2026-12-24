@@ -460,9 +460,9 @@ const request = (
 
 Each call **consumes** the `Word` you pass: it is moved across the WASM boundary, so a second call needs a freshly built one. Reusing a spent handle is not an error - it arrives as "no salt given" and one is drawn for you, which is the divergence pinning the salt exists to prevent.
 
-The salt is a *declaration*, not a commitment: `request.feeConversionSalt()` reports it back, `request.authArg()` is still empty, and miden-client computes `hash(CONVERSION_INFO || SALT)` from it during preparation. It survives serialization, so a proposal transported to its co-signers still names the salt its summary was derived under.
+The salt is a *declaration*, not a commitment: the request carries the salt and no auth argument, and miden-client computes `hash(CONVERSION_INFO || SALT)` from it during preparation. It survives serialization, so a proposal transported to its co-signers still names the salt its summary was derived under.
 
-`withAuthArgs` and `withFeeConversionSalt` are **mutually exclusive**, and miden-client enforces that by having each setter clear the other — so whichever you call last simply wins, rather than producing an error. That makes either setter destructive on a builder from `feeAwareTransactionRequestBuilder` for a multisig: it already carries the component's three-word auth args, and clearing them leaves the auth procedure piping a preimage that was never written. Pass `feeConversionSalt` to the builder instead, as above.
+`withAuthArgs` and `withFeeConversionSalt` are **mutually exclusive**: building a request that sets both fails with `cannot set both explicit auth args and a fee conversion salt`, in either order. A builder from `feeAwareTransactionRequestBuilder` for a multisig already carries the component's three-word auth args, so `withFeeConversionSalt` on it makes `build()` throw, and `withAuthArgs` replaces the args the approvers sign over. Pass `feeConversionSalt` to the builder instead, as above.
 
 ### Executing a request someone else built
 

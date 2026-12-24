@@ -121,8 +121,8 @@ impl RpcClient {
 
     /// Fetches transactions for the requested accounts within an inclusive block range.
     ///
-    /// Uses the Rust RPC client's account-list chunking, pagination and account-ID verification,
-    /// returning all matching records across every page. Duplicate account IDs are scanned once.
+    /// Uses the Rust RPC client's account-list chunking and response verification, returning all
+    /// matching records across every chunk. Duplicate account IDs are scanned once.
     /// An empty account list returns an empty array without RPC calls. No local store or tracked
     /// accounts are required or updated.
     ///

@@ -1,10 +1,11 @@
 use js_export_macro::js_export;
 use miden_client::account::AccountDelta as NativeAccountDelta;
+use miden_objects::proto;
 
 use crate::models::account_id::AccountId;
 use crate::models::felt::Felt;
 use crate::platform::{JsBytes, JsErr};
-use crate::serialization::{deserialize_from_bytes, serialize_to_bytes};
+use crate::serialization::{decode_message, encode_message};
 
 /// `AccountDelta` stores the differences between two account states.
 ///
@@ -26,14 +27,15 @@ use crate::models::account_patch::storage::AccountStoragePatch;
 
 #[js_export]
 impl AccountDelta {
-    /// Serializes the account delta into bytes.
+    /// Serializes the account delta into bytes, as the canonical `miden_objects` Protobuf
+    /// `account.AccountDelta` message.
     pub fn serialize(&self) -> JsBytes {
-        serialize_to_bytes(&self.0)
+        encode_message(&proto::account::AccountDelta::from(&self.0))
     }
 
-    /// Deserializes an account delta from bytes.
+    /// Deserializes an account delta from the bytes of its `miden_objects` Protobuf message.
     pub fn deserialize(bytes: JsBytes) -> Result<AccountDelta, JsErr> {
-        deserialize_from_bytes::<NativeAccountDelta>(&bytes).map(AccountDelta)
+        decode_message::<proto::account::AccountDelta>(&bytes).map(AccountDelta)
     }
 
     /// Returns the affected account ID.
