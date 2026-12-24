@@ -54,6 +54,9 @@ export function useTurnkeyMiden(
     : null;
   const accountRef = useRef(account);
   accountRef.current = account;
+  // The previous setup, so the next one starts only after it has settled and
+  // terminated any client it built after being superseded.
+  const setupRef = useRef<Promise<void>>(Promise.resolve());
   const hasEmbeddedWallets = embeddedWallets.length > 0;
 
   // The client depends on the organization id, not on the session object:
@@ -92,7 +95,9 @@ export function useTurnkeyMiden(
     // client was never terminated and leaked on every unmount or dep change.
     let createdClient: { terminate?: () => void } | null = null;
     const loadClient = async () => {
+      if (!mounted) return;
       const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
+      if (!mounted) return;
 
       const accountStorageMode =
         storageMode === "public"
@@ -125,7 +130,7 @@ export function useTurnkeyMiden(
       }
     };
 
-    loadClient().catch((err) => {
+    setupRef.current = setupRef.current.then(loadClient).catch((err) => {
       console.error("Failed to load Miden client:", err);
     });
 

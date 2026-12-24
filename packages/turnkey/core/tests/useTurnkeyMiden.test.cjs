@@ -418,3 +418,110 @@ test("useTurnkeyMiden rebuilds its client when the wallet account changes", asyn
     restore();
   }
 });
+
+test("useTurnkeyMiden serializes overlapping client setups", async () => {
+  const { state, calls, clients, mocks } = setup();
+  const deferreds = [];
+  mocks["@miden-sdk/turnkey"].createMidenTurnkeyClient = (config, opts) => {
+    calls.push({ config, opts });
+    const client = {
+      id: `client-${calls.length}`,
+      terminate: test.mock.fn(),
+    };
+    clients.push(client);
+    const accountId = `acc-${calls.length}`;
+    return new Promise((resolve) => {
+      deferreds.push(() => resolve({ client, accountId }));
+    });
+  };
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+
+  try {
+    const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    assert.strictEqual(calls.length, 1);
+
+    state.session = { organizationId: "org-2", token: "token-2" };
+    await rerender();
+
+    // The replacement setup waits until the superseded call finishes and
+    // terminates its client.
+    assert.strictEqual(calls.length, 1);
+
+    // Superseding org-2 before org-1 settles skips org-2 altogether.
+    state.session = { organizationId: "org-3", token: "token-3" };
+    await rerender();
+    assert.strictEqual(calls.length, 1);
+
+    await act(async () => {
+      deferreds[0]();
+      await flushPromises();
+      await flushPromises();
+    });
+
+    assert.strictEqual(clients[0].terminate.mock.callCount(), 1);
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls[1].config.organizationId, "org-3");
+
+    await act(async () => {
+      deferreds[1]();
+      await flushPromises();
+      await flushPromises();
+    });
+
+    assert.strictEqual(getLatest().client, clients[1]);
+    assert.strictEqual(getLatest().accountId, "acc-2");
+
+    await unmount();
+    assert.strictEqual(clients[1].terminate.mock.callCount(), 1);
+  } finally {
+    restore();
+  }
+});
+
+test("useTurnkeyMiden recovers from a rejected client setup", async () => {
+  const { state, calls, clients, mocks } = setup();
+  mocks["@miden-sdk/turnkey"].createMidenTurnkeyClient = async (
+    config,
+    opts
+  ) => {
+    calls.push({ config, opts });
+    if (calls.length === 1) {
+      clients.push(null);
+      throw new Error("boom");
+    }
+    const client = {
+      id: `client-${calls.length}`,
+      terminate: test.mock.fn(),
+    };
+    clients.push(client);
+    return { client, accountId: `acc-${calls.length}` };
+  };
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+  const errorMock = test.mock.method(console, "error", () => {});
+
+  try {
+    const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    assert.strictEqual(calls.length, 1);
+    const loadErrors = errorMock.mock.calls.filter((call) =>
+      /Failed to load Miden client/.test(String(call.arguments[0]))
+    );
+    assert.strictEqual(loadErrors.length, 1);
+    assert.strictEqual(getLatest().client, null);
+
+    state.session = { organizationId: "org-2", token: "token-2" };
+    await rerender();
+
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(getLatest().client, clients[1]);
+    assert.strictEqual(getLatest().accountId, "acc-2");
+
+    await unmount();
+  } finally {
+    errorMock.mock.restore();
+    restore();
+  }
+});
