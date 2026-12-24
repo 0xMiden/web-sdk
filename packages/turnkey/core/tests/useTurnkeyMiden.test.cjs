@@ -544,3 +544,15 @@ test("useTurnkeyMiden syncs accountRef in a preceding commit effect", () => {
   const withoutSync = source.replace(syncEffect, "");
   assert.doesNotMatch(withoutSync, /accountRef\.current\s*=/);
 });
+
+test("make test runs the useTurnkeyMiden regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/turnkey\/core\/tests\/useTurnkeyMiden\.test\.cjs(?:\s|$)/m
+  );
+});
