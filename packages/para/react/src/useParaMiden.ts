@@ -84,6 +84,9 @@ export function useParaMiden(
   // The previous setup, so the next one starts only after it has settled and
   // terminated any client it built after being superseded.
   const setupRef = useRef<Promise<void>>(Promise.resolve());
+  // Monotonic session counter bumped synchronously in layout cleanup so
+  // confirmStep and queued setupClient calls invalidate before passive cleanup.
+  const activeSessionRef = useRef(0);
 
   const hasPara = Boolean(para);
   const hasWallets = Boolean(embedded.wallets?.length);
@@ -110,6 +113,27 @@ export function useParaMiden(
   const accountId = isCurrentSession ? sessionState.accountId : "";
   const error = isCurrentSession ? sessionState.error : "";
 
+  useLayoutEffect(
+    () => () => {
+      activeSessionRef.current += 1;
+    },
+    [
+      activeKey,
+      isConnected,
+      hasPara,
+      hasWallets,
+      walletKey,
+      nodeUrl,
+      storageMode,
+      accountSeed,
+      noteTransportUrl,
+      nodeTransportUrl,
+      seed,
+      showSigningModal,
+      hasCustomSignConfirmStep,
+    ]
+  );
+
   useEffect(() => {
     setSessionState((prev) => (prev === EMPTY_SESSION ? prev : EMPTY_SESSION));
 
@@ -118,14 +142,17 @@ export function useParaMiden(
     }
 
     const currentKey = activeKey;
+    const sessionId = activeSessionRef.current;
     let cancelled = false;
+    const isCancelled = () =>
+      cancelled || activeSessionRef.current !== sessionId;
     let createdClient: MidenClient | null = null;
 
     const confirmStep: CustomSignConfirmStep | undefined =
       hasCustomSignConfirmStep
         ? async (txSummaryJson) => {
             const step = customSignConfirmStepRef.current;
-            if (cancelled || !step) {
+            if (isCancelled() || !step) {
               throw new Error("Signing cancelled");
             }
             return step(txSummaryJson);
@@ -134,7 +161,7 @@ export function useParaMiden(
 
     async function setupClient() {
       const currentPara = paraRef.current;
-      if (cancelled || !currentPara) {
+      if (isCancelled() || !currentPara) {
         return;
       }
 
@@ -152,7 +179,7 @@ export function useParaMiden(
             confirmStep
           );
 
-        if (cancelled) {
+        if (isCancelled()) {
           // Never handed out, so nothing else would terminate it.
           midenParaClient.terminate();
           return;
@@ -166,7 +193,7 @@ export function useParaMiden(
           error: "",
         });
       } catch (err) {
-        if (cancelled) {
+        if (isCancelled()) {
           return;
         }
         setSessionState({

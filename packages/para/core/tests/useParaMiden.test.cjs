@@ -1098,3 +1098,220 @@ test("make test runs the useParaMiden regression suite", () => {
     /^\tnode --test .*\bpackages\/para\/core\/tests\/useParaMiden\.test\.cjs(?:\s|$)/m
   );
 });
+
+test("useParaMiden rejects confirmStep before passive cleanup on wallet switch and unmount", async () => {
+  const state = {
+    para: { id: "para" },
+    isConnected: true,
+    wallets: [{ id: "evm-1", type: "EVM" }],
+  };
+  const factory = createClientFactory();
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const steps = [];
+  const summary = { inputNotes: [], outputNotes: [] };
+  let confirmStepA;
+  let confirmStepB;
+  let switchOutcome;
+  let unmountOutcome;
+
+  const captureOutcome = (promise) =>
+    promise.then(
+      () => ({ rejected: false }),
+      (error) => ({ rejected: true, error })
+    );
+
+  const HookHarness = ({ confirmStep }) => {
+    useParaMiden(
+      "https://rpc.testnet.miden.io",
+      "public",
+      {},
+      false,
+      confirmStep
+    );
+    return null;
+  };
+  const AfterLayout = ({ checkSwitch, checkUnmountOnCleanup }) => {
+    React.useLayoutEffect(() => {
+      if (checkSwitch && confirmStepA) {
+        switchOutcome = captureOutcome(confirmStepA(summary));
+      }
+    }, [checkSwitch]);
+    React.useLayoutEffect(() => {
+      return () => {
+        if (checkUnmountOnCleanup && confirmStepB) {
+          unmountOutcome = captureOutcome(confirmStepB(summary));
+        }
+      };
+    }, [checkUnmountOnCleanup]);
+    return null;
+  };
+  const Tree = ({ confirmStep, checkSwitch = false, checkUnmount = false }) =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(HookHarness, { confirmStep }),
+      React.createElement(AfterLayout, {
+        checkSwitch,
+        checkUnmountOnCleanup: checkUnmount,
+      })
+    );
+
+  let testRenderer;
+  try {
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(Tree, {
+          confirmStep: () => {
+            steps.push("a");
+          },
+          checkUnmount: true,
+        })
+      );
+      await flushPromises();
+      await flushPromises();
+    });
+    confirmStepA = factory.calls[0][4];
+
+    // Switch wallet while keeping customSignConfirmStep defined.
+    state.wallets = [{ id: "evm-2", type: "EVM" }];
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(Tree, {
+          confirmStep: () => {
+            steps.push("b");
+          },
+          checkSwitch: true,
+          checkUnmount: true,
+        })
+      );
+      await flushPromises();
+      await flushPromises();
+    });
+    assert.ok(switchOutcome, "expected switch pre-cleanup invocation");
+    const switchRes = await switchOutcome;
+    assert.strictEqual(switchRes.rejected, true);
+    assert.match(String(switchRes.error), /Signing cancelled/);
+    assert.deepStrictEqual(steps, []);
+
+    confirmStepB = factory.calls[1][4];
+    await act(async () => {
+      testRenderer.unmount();
+      testRenderer = undefined;
+      await flushPromises();
+    });
+    assert.ok(unmountOutcome, "expected unmount pre-cleanup invocation");
+    const unmountRes = await unmountOutcome;
+    assert.strictEqual(unmountRes.rejected, true);
+    assert.match(String(unmountRes.error), /Signing cancelled/);
+    assert.deepStrictEqual(steps, []);
+  } finally {
+    if (testRenderer) {
+      await act(async () => testRenderer.unmount());
+    }
+    restore();
+  }
+});
+
+test("useParaMiden skips a queued setupClient superseded in the layout-to-passive window", async () => {
+  const state = {
+    para: { id: "para-a" },
+    isConnected: true,
+    wallets: [{ id: "evm-a", type: "EVM" }],
+  };
+  const factory = createClientFactory({ mode: "defer" });
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  let endpointsBeforePassive;
+
+  const HookHarness = ({ nodeUrl, opts }) => {
+    useParaMiden(nodeUrl, "public", opts, true);
+    return null;
+  };
+  const AfterLayout = ({ resolvePending }) => {
+    React.useLayoutEffect(() => {
+      if (resolvePending) {
+        factory.pending[0].resolve();
+        // Wait enough microtasks for pending[0] -> setupA -> setupB to run
+        // while passive cleanup is still queued behind the commit.
+        Promise.resolve()
+          .then(() => Promise.resolve())
+          .then(() => Promise.resolve())
+          .then(() => Promise.resolve())
+          .then(() => {
+            endpointsBeforePassive = factory.calls.map((c) => c[2].endpoint);
+          });
+      }
+    }, [resolvePending]);
+    return null;
+  };
+  const Tree = ({ nodeUrl, opts, resolvePending = false }) =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(HookHarness, { nodeUrl, opts }),
+      React.createElement(AfterLayout, { resolvePending })
+    );
+
+  let testRenderer;
+  try {
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(Tree, {
+          nodeUrl: "https://rpc-a.miden.io",
+          opts: { marker: "A" },
+        })
+      );
+      await flushPromises();
+    });
+    assert.strictEqual(factory.calls.length, 1);
+
+    // Commit B so setup B is queued behind pending setup A.
+    state.para = { id: "para-b" };
+    state.wallets = [{ id: "evm-b", type: "EVM" }];
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(Tree, {
+          nodeUrl: "https://rpc-b.miden.io",
+          opts: { marker: "B" },
+        })
+      );
+      await flushPromises();
+    });
+    assert.strictEqual(factory.calls.length, 1);
+
+    // Commit C and resolve pending A before passive cleanup drains.
+    // Passive effects stay deferred until act() drains its microtask queue,
+    // so sampling after a few microtasks observes setup B if it ran early.
+    state.para = { id: "para-c" };
+    state.wallets = [{ id: "evm-c", type: "EVM" }];
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(Tree, {
+          nodeUrl: "https://rpc-c.miden.io",
+          opts: { marker: "C" },
+          resolvePending: true,
+        })
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await flushPromises();
+      await flushPromises();
+    });
+    assert.ok(!endpointsBeforePassive.includes("https://rpc-b.miden.io"));
+    assert.deepStrictEqual(
+      factory.calls.map((c) => c[2].endpoint),
+      ["https://rpc-a.miden.io", "https://rpc-c.miden.io"]
+    );
+    assert.strictEqual(factory.calls[1][2].marker, "C");
+  } finally {
+    if (testRenderer) {
+      await act(async () => testRenderer.unmount());
+    }
+    restore();
+  }
+});
