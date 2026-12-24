@@ -1431,3 +1431,63 @@ test("a failed same-id wallet refresh disconnects and cancels existing signature
     restore();
   }
 });
+
+test("a signature resolving after logout, wallet switch, or unmount rejects", async () => {
+  const cases = {
+    logout: async (state, rerender) => {
+      state.isLoggedIn = false;
+      await rerender({});
+    },
+    "wallet switch": async (state, rerender) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+      await rerender({});
+    },
+    unmount: async (_state, _rerender, unmount) => {
+      act(() => unmount());
+    },
+  };
+
+  for (const [name, endSession] of Object.entries(cases)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    let finishSign;
+    mocks["@miden-sdk/para"].signCb =
+      (_para, _wallet, _showSigningModal, customSignConfirmStep) =>
+      async () => {
+        await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+        await new Promise((resolve) => {
+          finishSign = resolve;
+        });
+        return new Uint8Array(67);
+      };
+    const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+    let signer;
+    const Harness = () => {
+      signer = React.useContext(mocks.SignerContext);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness) }
+      );
+      const pending = signer.signCb(new Uint8Array(), new Uint8Array());
+      await flushPromises();
+      assert.ok(finishSign, `${name}: signCb should be waiting on signing`);
+      const rejection = assert.rejects(pending, /Signing cancelled/);
+      await endSession(state, rerender, unmount);
+      finishSign();
+      await rejection;
+      if (name !== "unmount") {
+        act(() => unmount());
+      }
+    } finally {
+      restore();
+    }
+  }
+});

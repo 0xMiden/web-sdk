@@ -335,7 +335,7 @@ function ParaSignerProviderInner({
         ) => {
           assertSessionActive();
           const confirmStep = customSignConfirmStepRef.current;
-          return createSignCb(
+          const signature = await createSignCb(
             p,
             signingWallet,
             showSigningModalRef.current,
@@ -347,6 +347,8 @@ function ParaSignerProviderInner({
               assertSessionActive();
             }
           )(pubKey, signingInputs);
+          assertSessionActive();
+          return signature;
         };
 
         const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
