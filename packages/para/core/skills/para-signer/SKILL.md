@@ -77,9 +77,12 @@ and throws outside the provider. `useModal` and `useLogout` are re-exported from
 unmount), or when a same-wallet refresh fails to rebuild the signer context,
 retained `signCb` calls and pending signatures reject with `Signing cancelled`
 (an already-open built-in modal stays visible until answered, rejecting with
-`User cancelled signing` if declined; an already-dispatched `para.signMessage`
-call cannot be recalled, though its result is rejected on return). While a
-wallet switch loads the new wallet, `SignerContext` reports `isConnected: false`.
+`User cancelled signing` if declined; a session ending during `signCb`'s
+dynamic import can still open it, an unanswered modal blocks `MidenProvider`
+from initializing a switched wallet until answered, and an already-dispatched
+`para.signMessage` call cannot be recalled, though its result is rejected on
+return). While a wallet switch loads the new wallet, `SignerContext` reports
+`isConnected: false`.
 
 Before the wallet connects, the provider publishes a deliberate
 `isConnected: false` placeholder rather than `null`. That is what keeps
@@ -121,7 +124,10 @@ wraps the same call under a Para `ParaProvider` ancestor and returns
 `null` until the session resolves. It is terminated and rebuilt on logout, an
 EVM wallet change, a config change, and unmount, but not when `para`, the
 wallets, `opts` or `customSignConfirmStep` only change reference, and setup
-failures land on `error` instead of throwing.
+failures land on `error` instead of throwing. When `customSignConfirmStep` is
+provided, `useParaMiden` rejects it with `Signing cancelled` on logout, wallet
+change, config change, or unmount (calls without `customSignConfirmStep` and
+already-dispatched `para.signMessage` results are not wrapped).
 
 Both forms open DOM overlays: an account picker when more than one EVM wallet
 resolves, and a confirmation per signature unless `showSigningModal` is `false`.
@@ -217,7 +223,7 @@ a single copy of each `@getpara/*` package.
 | `Got invalid jwt token`, `Wallet Not Found in jwt data`, `Wallet in jwt data has no public key` | The wallet record had no `publicKey` and the JWT fallback could not supply one. Resolve wallets through `getWalletsByType("EVM")`. |
 | `accountSeed is required when using private storage mode` | `storageMode: "private"` with no `accountSeed`. |
 | `User cancelled signing` | The confirmation modal was declined. Expected, not a bug. |
-| `Signing cancelled` | The Para session ended (logout, wallet change, unmount, or a failed wallet refresh) before or during signing. An already-open built-in modal stays visible until answered (`User cancelled signing` if declined), and an already-dispatched `para.signMessage` call cannot be recalled (its result is rejected when it returns). |
+| `Signing cancelled` | In `ParaSignerProvider`, the Para session ended (logout, wallet change, unmount, or a failed wallet refresh) before or during signing; an already-open built-in modal stays visible until answered (`User cancelled signing` if declined), a session ending during `signCb`'s dynamic import can still open it, an unanswered modal blocks `MidenProvider` from initializing a switched wallet until answered, and an already-dispatched `para.signMessage` call cannot be recalled (its result is rejected when it returns). In `useParaMiden`, a logout, wallet change, client config change, or unmount cancelled `customSignConfirmStep` (calls without `customSignConfirmStep` and already-dispatched `para.signMessage` results are not wrapped). |
 | `useParaSigner must be used within ParaSignerProvider` | The hook is mounted outside the provider. |
 | A build error naming `@getpara/aa-<something>` | The connector stubs are missing. See "Bundler setup". |
 | The app connects to Para but the signer stays disconnected | `ParaSignerProvider` logs `Failed to build Para signer context:` and falls back to the disconnected context. The console error is the real one; it is usually public-key resolution. |

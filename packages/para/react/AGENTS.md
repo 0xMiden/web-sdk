@@ -68,7 +68,9 @@ Other props: `showSigningModal` (default `true`) and `customSignConfirmStep`
 unmount, or a failed wallet refresh, a retained `signCb` call, a signature
 awaiting confirmation, or an in-flight `para.signMessage` result rejects with
 `Signing cancelled` (an already-open built-in modal stays visible until
-answered, rejecting with `User cancelled signing` if declined; an
+answered, rejecting with `User cancelled signing` if declined; a session ending
+during `signCb`'s dynamic import can still open it, an unanswered modal blocks
+`MidenProvider` from initializing a switched wallet until answered, and an
 already-dispatched `para.signMessage` call cannot be recalled). While a wallet
 switch loads the new wallet, `SignerContext` reports `isConnected: false`.
 
