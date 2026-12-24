@@ -525,3 +525,22 @@ test("useTurnkeyMiden recovers from a rejected client setup", async () => {
     restore();
   }
 });
+
+test("useTurnkeyMiden syncs accountRef in a preceding commit effect", () => {
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../../react/src/useTurnkeyMiden.ts"),
+    "utf8"
+  );
+  assert.doesNotMatch(source, /\buseLayoutEffect\b/);
+  const syncEffect =
+    /useEffect\(\(\) => \{\s*accountRef\.current = account;\s*\}, \[account\]\);/;
+  const syncMatch = syncEffect.exec(source);
+  assert.ok(syncMatch, "expected accountRef sync useEffect");
+  const clientEffectIndex = source.indexOf("useEffect(() => {", syncMatch.index + 1);
+  assert.ok(
+    clientEffectIndex > syncMatch.index,
+    "expected accountRef sync effect before client effect"
+  );
+  const withoutSync = source.replace(syncEffect, "");
+  assert.doesNotMatch(withoutSync, /accountRef\.current\s*=/);
+});

@@ -53,7 +53,6 @@ export function useTurnkeyMiden(
     ? JSON.stringify([account.address, account.publicKey])
     : null;
   const accountRef = useRef(account);
-  accountRef.current = account;
   // The previous setup, so the next one starts only after it has settled and
   // terminated any client it built after being superseded.
   const setupRef = useRef<Promise<void>>(Promise.resolve());
@@ -63,6 +62,10 @@ export function useTurnkeyMiden(
   // Turnkey replaces that object on every session refresh, and a refresh
   // must not rebuild the client.
   const organizationId = opts.organizationId || session?.organizationId;
+
+  useEffect(() => {
+    accountRef.current = account;
+  }, [account]);
 
   useEffect(() => {
     if (!hasEmbeddedWallets) {
