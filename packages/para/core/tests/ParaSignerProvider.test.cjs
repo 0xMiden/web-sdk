@@ -1491,3 +1491,150 @@ test("a signature resolving after logout, wallet switch, or unmount rejects", as
     }
   }
 });
+
+test("signing is cancelled after provider unmount", async () => {
+  let confirm;
+  const { signatures, getSigner, cleanup } = await renderSigner({
+    customSignConfirmStep: () =>
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+  });
+  let unmounted = false;
+  try {
+    const { signCb } = getSigner();
+    const pending = signCb(new Uint8Array(), new Uint8Array());
+    const pendingRejection = assert.rejects(pending, /Signing cancelled/);
+    const callsBeforeUnmount = signatures.length;
+    cleanup();
+    unmounted = true;
+    confirm();
+
+    await pendingRejection;
+    await assert.rejects(
+      signCb(new Uint8Array(), new Uint8Array()),
+      /Signing cancelled/
+    );
+    assert.strictEqual(signatures.length, callsBeforeUnmount);
+  } finally {
+    if (!unmounted) cleanup();
+  }
+});
+
+test("unmounting while the signer context is loading skips connect and logging", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  let publicModeCalls = 0;
+  const sdk = {
+    AccountStorageMode: {
+      public: () => {
+        publicModeCalls += 1;
+        return { toString: () => "public" };
+      },
+      private: () => ({ toString: () => "private" }),
+    },
+    __esModule: true,
+  };
+  let finishImport;
+  mocks["@miden-sdk/miden-sdk"] = {
+    __esModule: true,
+    then: (resolve) => {
+      finishImport = () => resolve(sdk);
+    },
+  };
+  const originalConsoleError = console.error;
+  const errors = [];
+  console.error = (...args) => {
+    if (!String(args[0]).includes("react-test-renderer is deprecated")) {
+      errors.push(args);
+    }
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  try {
+    const { unmount } = await renderProvider(ParaSignerProvider, mocks);
+    assert.ok(finishImport, "the context should be waiting for the import");
+    act(() => unmount());
+    await act(async () => {
+      finishImport();
+      await flushPromises();
+    });
+    assert.strictEqual(publicModeCalls, 0);
+    assert.strictEqual(errors.length, 0);
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test("signCb is cancelled in a descendant useLayoutEffect on logout and wallet switch", async () => {
+  const transitions = {
+    logout: (state) => {
+      state.isLoggedIn = false;
+    },
+    "wallet switch": (state) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    },
+  };
+
+  for (const [name, applyTransition] of Object.entries(transitions)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    const underlyingCalls = [];
+    mocks["@miden-sdk/para"].signCb = () => async () => {
+      underlyingCalls.push(name);
+      return new Uint8Array(67);
+    };
+    const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+    let signer;
+    let staleSignCb;
+    let layoutOutcome;
+    const captureOutcome = (promise) =>
+      promise.then(
+        () => ({ rejected: false }),
+        (error) => ({ rejected: true, error })
+      );
+
+    const Harness = ({ checkLayout }) => {
+      signer = React.useContext(mocks.SignerContext);
+      React.useLayoutEffect(() => {
+        if (checkLayout && staleSignCb) {
+          layoutOutcome = captureOutcome(
+            staleSignCb(new Uint8Array(), new Uint8Array())
+          );
+        }
+      }, [checkLayout]);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness, { checkLayout: false }) }
+      );
+      assert.strictEqual(signer.isConnected, true);
+      staleSignCb = signer.signCb;
+
+      applyTransition(state);
+      await rerender({
+        children: React.createElement(Harness, { checkLayout: true }),
+      });
+
+      assert.ok(layoutOutcome, `${name}: layout check should have run`);
+      const result = await layoutOutcome;
+      assert.strictEqual(result.rejected, true, name);
+      assert.match(String(result.error), /Signing cancelled/, name);
+      assert.deepStrictEqual(underlyingCalls, [], name);
+      act(() => unmount());
+    } finally {
+      restore();
+    }
+  }
+});
