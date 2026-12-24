@@ -1638,3 +1638,172 @@ test("signCb is cancelled in a descendant useLayoutEffect on logout and wallet s
     }
   }
 });
+
+test("SignerContext and useParaSigner disconnect synchronously on logout, wallet switch, and rapid A-B-A", async () => {
+  const transitions = {
+    logout: (state) => {
+      state.isLoggedIn = false;
+    },
+    "wallet switch": (state) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    },
+  };
+
+  for (const [name, applyTransition] of Object.entries(transitions)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    const { ParaSignerProvider, useParaSigner, restore } =
+      loadParaSignerProvider(mocks);
+    let signer;
+    let layoutObs;
+    let passiveObs;
+
+    const Harness = ({ check }) => {
+      signer = React.useContext(mocks.SignerContext);
+      const paraSigner = useParaSigner();
+      React.useLayoutEffect(() => {
+        if (check) {
+          layoutObs = {
+            isConnected: signer.isConnected,
+            storeName: signer.storeName,
+            paraIsConnected: paraSigner.isConnected,
+          };
+        }
+      }, [check]);
+      React.useEffect(() => {
+        if (check) {
+          passiveObs = {
+            isConnected: signer.isConnected,
+            storeName: signer.storeName,
+            paraIsConnected: paraSigner.isConnected,
+          };
+        }
+      }, [check]);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness, { check: false }) }
+      );
+      assert.strictEqual(signer.isConnected, true);
+
+      applyTransition(state);
+      await rerender({
+        children: React.createElement(Harness, { check: true }),
+      });
+
+      assert.deepStrictEqual(
+        layoutObs,
+        { isConnected: false, storeName: "", paraIsConnected: false },
+        `${name} layout`
+      );
+      assert.deepStrictEqual(
+        passiveObs,
+        { isConnected: false, storeName: "", paraIsConnected: false },
+        `${name} passive`
+      );
+      act(() => unmount());
+    } finally {
+      restore();
+    }
+  }
+
+  // Rapid A -> B -> A before passive effects flush stays disconnected until A2 resolves.
+  {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    let defer = false;
+    let resolveA2;
+    mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = async () => {
+      if (defer) {
+        return new Promise((resolve) => {
+          resolveA2 = () => resolve(new Uint8Array(65).fill(0x04));
+        });
+      }
+      return new Uint8Array(65).fill(0x04);
+    };
+    const { ParaSignerProvider, useParaSigner, restore } =
+      loadParaSignerProvider(mocks);
+    let signer;
+    let paraSigner;
+    let testRenderer;
+    const originalConsoleError = console.error;
+    console.error = (...args) => {
+      const msg = String(args[0]);
+      if (
+        msg.includes("react-test-renderer is deprecated") ||
+        msg.includes("not wrapped in act(")
+      ) {
+        return;
+      }
+      originalConsoleError(...args);
+    };
+
+    const Harness = ({ triggerA2 }) => {
+      signer = React.useContext(mocks.SignerContext);
+      paraSigner = useParaSigner();
+      React.useLayoutEffect(() => {
+        if (triggerA2) {
+          state.wallets = [{ id: "wallet-1", type: "EVM" }];
+          testRenderer.update(
+            React.createElement(
+              ParaSignerProvider,
+              { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+              React.createElement(Harness, { triggerA2: false })
+            )
+          );
+        }
+      }, [triggerA2]);
+      return null;
+    };
+
+    try {
+      await act(async () => {
+        testRenderer = renderer.create(
+          React.createElement(
+            ParaSignerProvider,
+            { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+            React.createElement(Harness, { triggerA2: false })
+          )
+        );
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, true);
+
+      defer = true;
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+      await act(async () => {
+        testRenderer.update(
+          React.createElement(
+            ParaSignerProvider,
+            { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+            React.createElement(Harness, { triggerA2: true })
+          )
+        );
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, false);
+      assert.strictEqual(paraSigner.isConnected, false);
+
+      await act(async () => {
+        resolveA2?.();
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, true);
+      assert.strictEqual(signer.storeName, "para_wallet-1");
+      act(() => testRenderer.unmount());
+    } finally {
+      console.error = originalConsoleError;
+      restore();
+    }
+  }
+});
