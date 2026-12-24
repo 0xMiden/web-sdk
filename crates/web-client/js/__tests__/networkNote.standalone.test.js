@@ -62,7 +62,8 @@ describe("buildNetworkNote", () => {
   });
 
   it("builds a network note from a script (fresh recipient, Public, target tag)", () => {
-    const executionHint = "onBlockSlot";
+    const hintCopy = { hint: "onBlockSlot copy" };
+    const executionHint = { clone: vi.fn(() => hintCopy) };
     const note = buildNetworkNote({
       account: "0xs",
       target: "0xt",
@@ -72,7 +73,7 @@ describe("buildNetworkNote", () => {
     });
     expect(wasm.NetworkAccountTarget).toHaveBeenCalledWith(
       expect.anything(), // resolved account ref for "0xt"
-      executionHint
+      hintCopy
     );
     expect(wasm.NoteTag.withAccountTarget).toHaveBeenCalledWith("targetIdObj");
     expect(wasm.NoteMetadata).toHaveBeenCalledWith(
@@ -93,6 +94,41 @@ describe("buildNetworkNote", () => {
       ["targetAttachment"]
     );
     expect(note).toBe("networkNote");
+  });
+
+  // The constructor takes the hint by value: given the caller's own hint, the
+  // browser frees it, and the next note built with it silently gets `always`.
+  it("passes a fresh copy of executionHint for each note, never the caller's hint", () => {
+    const copies = [{ copy: 1 }, { copy: 2 }];
+    const executionHint = {
+      clone: vi.fn(() => copies[executionHint.clone.mock.calls.length - 1]),
+    };
+
+    buildNetworkNote({
+      account: "0xs",
+      target: "0xt",
+      executionHint,
+      script: "s",
+    });
+    buildNetworkNote({
+      account: "0xs",
+      target: "0xt",
+      executionHint,
+      script: "s",
+    });
+
+    expect(executionHint.clone).toHaveBeenCalledTimes(2);
+    const passed = wasm.NetworkAccountTarget.mock.calls.map((call) => call[1]);
+    expect(passed).toEqual(copies);
+    expect(passed).not.toContain(executionHint);
+  });
+
+  it("passes no hint when executionHint is omitted", () => {
+    buildNetworkNote({ account: "0xs", target: "0xt", script: "s" });
+    expect(wasm.NetworkAccountTarget).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined
+    );
   });
 
   it("uses a pre-built recipient and appends an extra attachment", () => {

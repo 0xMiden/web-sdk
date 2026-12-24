@@ -173,4 +173,59 @@ test.describe("network note tests", () => {
     expect(result.fetchedIsNetworkNote).toBe(true);
     expect(result.fetchedAttachmentCount).toBe(1);
   });
+
+  test("buildNetworkNote keeps the caller's execution hint for every note", async ({
+    run,
+  }) => {
+    const result = await run(async ({ client, sdk }) => {
+      const sender = await client.newWallet(
+        sdk.AccountStorageMode.public(),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+      const target = await client.newWallet(
+        sdk.AccountStorageMode.public(),
+        sdk.AuthScheme.AuthRpoFalcon512
+      );
+
+      // One hint reused for two notes, as an app does when it emits a batch of
+      // network notes that all wait for the same block. The target's
+      // constructor takes the hint by value, so in the browser the caller's
+      // hint must not be what reaches it.
+      const hint = sdk.NoteExecutionHint.afterBlock(1000);
+      const consumableAtBlock5 = [0, 1].map(() => {
+        const note = sdk.buildNetworkNote({
+          account: sender.id(),
+          target: target.id(),
+          executionHint: hint,
+          script: sdk.NoteScript.p2id(),
+        });
+        return sdk.NetworkAccountTarget.fromAttachment(note.attachments()[0])
+          .executionHint()
+          .canBeConsumed(5);
+      });
+
+      let hintAfterwards;
+      try {
+        hintAfterwards = hint.canBeConsumed(1000);
+      } catch (error) {
+        hintAfterwards = String(error?.message ?? error);
+      }
+
+      // A caller building a target directly passes `hint.clone()` and keeps
+      // the original.
+      const kept = sdk.NoteExecutionHint.afterBlock(1000);
+      const direct = new sdk.NetworkAccountTarget(target.id(), kept.clone());
+
+      return {
+        consumableAtBlock5,
+        hintAfterwards,
+        directConsumableAtBlock5: direct.executionHint().canBeConsumed(5),
+        keptConsumableAtBlock5: kept.canBeConsumed(5),
+      };
+    });
+    expect(result.consumableAtBlock5).toEqual([false, false]);
+    expect(result.hintAfterwards).toBe(true);
+    expect(result.directConsumableAtBlock5).toBe(false);
+    expect(result.keptConsumableAtBlock5).toBe(false);
+  });
 });

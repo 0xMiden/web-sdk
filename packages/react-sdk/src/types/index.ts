@@ -586,7 +586,10 @@ export interface CreateNetworkNoteOptions {
   accountId: AccountRef;
   /** The network account the note targets. */
   target: AccountRef;
-  /** Execution hint. Defaults to `always`. */
+  /**
+   * Execution hint. Defaults to `always`. The hook uses a copy, so the same
+   * hint can be passed for the next note.
+   */
   executionHint?: NoteExecutionHint;
   /** Recipient carrying the custom script (advanced; else pass `script`). */
   recipient?: NoteRecipient;

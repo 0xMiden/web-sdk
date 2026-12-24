@@ -864,6 +864,33 @@ describe("TransactionsResource", () => {
       );
     });
 
+    // The constructor takes the hint by value: given the caller's own hint, the
+    // browser frees it, and the next note created with it silently gets
+    // `always`.
+    it("passes a fresh copy of executionHint for each note, never the caller's hint", async () => {
+      const { resource, wasm } = makeResource();
+      const copies = [{ copy: 1 }, { copy: 2 }];
+      const executionHint = {
+        clone: vi.fn(() => copies[executionHint.clone.mock.calls.length - 1]),
+      };
+
+      for (let i = 0; i < 2; i++) {
+        await resource.createNetworkNote({
+          account: "0xsender",
+          target: "0xtarget",
+          executionHint,
+          script: "s",
+        });
+      }
+
+      expect(executionHint.clone).toHaveBeenCalledTimes(2);
+      const passed = wasm.NetworkAccountTarget.mock.calls.map(
+        (call) => call[1]
+      );
+      expect(passed).toEqual(copies);
+      expect(passed).not.toContain(executionHint);
+    });
+
     it("uses a pre-built recipient without building one from a script", async () => {
       const { resource, wasm } = makeResource();
       await resource.createNetworkNote({

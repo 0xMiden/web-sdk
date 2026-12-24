@@ -217,7 +217,9 @@ export function buildNetworkNote(opts) {
       ? opts.target
       : new wasm.NetworkAccountTarget(
           resolveAccountRef(opts.target, wasm),
-          opts.executionHint
+          // The constructor takes the hint by value; pass a copy so the
+          // caller's hint stays usable for the next note.
+          opts.executionHint?.clone()
         );
 
   // A network note may carry no assets, so an empty array is valid here.
