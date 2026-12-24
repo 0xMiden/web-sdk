@@ -2,7 +2,7 @@
 
 import { useClient, useAccount, type Wallet } from "@getpara/react-sdk-lite";
 import type { MidenClient } from "@miden-sdk/miden-sdk";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   createParaMidenClient,
   type Opts,
@@ -68,15 +68,19 @@ export function useParaMiden(
   );
 
   // Latest values, read when a setup starts, so a new reference with the same
-  // contents does not restart setup.
+  // contents does not restart setup. Synced on commit, so a render that React
+  // discards cannot leak its values, and in a layout effect, so the setup
+  // effect below and descendants' effects see the values of the same commit.
   const paraRef = useRef(para);
-  paraRef.current = para;
   const evmWalletsRef = useRef(evmWallets);
-  evmWalletsRef.current = evmWallets;
   const optsRef = useRef(opts);
-  optsRef.current = opts;
   const customSignConfirmStepRef = useRef(customSignConfirmStep);
-  customSignConfirmStepRef.current = customSignConfirmStep;
+  useLayoutEffect(() => {
+    paraRef.current = para;
+    evmWalletsRef.current = evmWallets;
+    optsRef.current = opts;
+    customSignConfirmStepRef.current = customSignConfirmStep;
+  });
   // The previous setup, so the next one starts only after it has settled and
   // terminated any client it built after being superseded.
   const setupRef = useRef<Promise<void>>(Promise.resolve());

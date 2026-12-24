@@ -786,3 +786,74 @@ test("useParaMiden does not expose terminated client on A -> B (pending) -> A tr
     restore();
   }
 });
+
+test("useParaMiden ignores the values of a render that React did not commit", async () => {
+  const state = {
+    para: { id: "para" },
+    isConnected: true,
+    wallets: [{ id: "evm-1", type: "EVM" }],
+  };
+  const factory = createClientFactory();
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const steps = [];
+  let resume;
+  let resumed = false;
+  const suspended = new Promise((resolve) => {
+    resume = () => {
+      resumed = true;
+      resolve();
+    };
+  });
+  const Harness = ({ step, suspend }) => {
+    useParaMiden("https://rpc.testnet.miden.io", "public", {}, true, () => {
+      steps.push(step);
+    });
+    if (suspend && !resumed) throw suspended;
+    return step;
+  };
+  const tree = (props) =>
+    React.createElement(
+      React.Suspense,
+      { fallback: "loading" },
+      React.createElement(Harness, props)
+    );
+
+  try {
+    let testRenderer;
+    await act(async () => {
+      testRenderer = renderer.create(tree({ step: "committed" }), {
+        unstable_isConcurrent: true,
+      });
+      await flushPromises();
+    });
+    const confirmStep = factory.calls[0][4];
+    const summary = { inputNotes: [], outputNotes: [] };
+
+    // The transition renders the hook with the next step, then suspends, so
+    // the committed step stays on screen.
+    await act(async () => {
+      React.startTransition(() => {
+        testRenderer.update(tree({ step: "next", suspend: true }));
+      });
+      await flushPromises();
+    });
+    assert.strictEqual(testRenderer.toJSON(), "committed");
+    await confirmStep(summary);
+    assert.deepStrictEqual(steps, ["committed"]);
+
+    await act(async () => {
+      resume();
+      await flushPromises();
+    });
+    assert.strictEqual(testRenderer.toJSON(), "next");
+    await confirmStep(summary);
+    assert.deepStrictEqual(steps, ["committed", "next"]);
+    assert.strictEqual(factory.calls.length, 1);
+
+    await act(async () => testRenderer.unmount());
+  } finally {
+    restore();
+  }
+});
