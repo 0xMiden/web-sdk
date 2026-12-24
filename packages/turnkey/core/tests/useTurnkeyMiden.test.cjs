@@ -350,3 +350,71 @@ test("useTurnkeyMiden terminates client and resets state when secp256k1 account 
     restore();
   }
 });
+
+test("useTurnkeyMiden keeps its client when Turnkey refreshes the wallet list", async () => {
+  const { state, calls, clients, mocks } = setup();
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+
+  try {
+    const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    assert.strictEqual(calls.length, 1);
+
+    // A refresh fetches every wallet again, so all the objects are new. It
+    // also adds what was connected or created in the meantime.
+    state.wallets = [
+      { source: "connected", accounts: [{ ...evmAccount, address: "0xmm" }] },
+      ...structuredClone(state.wallets),
+      { source: "embedded", accounts: [{ ...evmAccount, address: "0xnew" }] },
+    ];
+    await rerender();
+
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(clients[0].terminate.mock.callCount(), 0);
+    assert.strictEqual(getLatest().client, clients[0]);
+    assert.strictEqual(getLatest().accountId, "acc-1");
+    assert.strictEqual(getLatest().embeddedWallets.length, 2);
+
+    await unmount();
+    assert.strictEqual(clients[0].terminate.mock.callCount(), 1);
+  } finally {
+    restore();
+  }
+});
+
+test("useTurnkeyMiden rebuilds its client when the wallet account changes", async () => {
+  const { state, calls, clients, mocks } = setup();
+  const { useTurnkeyMiden, restore } = loadUseTurnkeyMiden(mocks);
+
+  try {
+    const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
+      "https://rpc.testnet.miden.io",
+    ]);
+    const otherAccount = {
+      ...evmAccount,
+      address: "0xdef",
+      publicKey: "03" + "33".repeat(32),
+    };
+    state.wallets = [{ source: "embedded", accounts: [otherAccount] }];
+    await rerender();
+
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls[1].config.account, otherAccount);
+    assert.strictEqual(clients[0].terminate.mock.callCount(), 1);
+    assert.strictEqual(getLatest().client, clients[1]);
+
+    // Turnkey empties the list on logout.
+    state.wallets = [];
+    await rerender();
+
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(clients[1].terminate.mock.callCount(), 1);
+    assert.strictEqual(getLatest().client, null);
+    assert.strictEqual(getLatest().accountId, null);
+
+    await unmount();
+  } finally {
+    restore();
+  }
+});

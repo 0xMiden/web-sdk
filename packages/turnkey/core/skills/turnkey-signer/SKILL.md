@@ -135,7 +135,8 @@ const { client, accountId } = useTurnkeyMiden("testnet", "public", {
   unlimited. Invalid values throw `TypeError` from `MidenClient.create`.
 - The effect depends on the individual `opts` fields, not on the object, so an
   inline object literal is safe. Changing any of them rebuilds the client and
-  re-derives the account.
+  re-derives the account. A Turnkey session or wallet refresh does not, unless
+  the organization or the selected account changes.
 - `client` is `null` until Turnkey has an embedded wallet, an HTTP client and an
   organization ID. Missing pieces are reported with `console.warn` only, and a
   failed bootstrap with `console.error`; neither surfaces in the return value.
