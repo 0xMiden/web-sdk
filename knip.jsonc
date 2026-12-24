@@ -270,6 +270,8 @@
         "js/types/index.d.ts",
         "js/types/api-types.d.ts",
         "js/types/docs-entry.d.ts",
+        // Copied into a temporary app and run there by turbopack.sh.
+        "test/consumer/turbopack.mjs",
         "test/**/*.test.ts",
         "test/webClientTestUtils.ts",
         "test/playwright.global.setup.ts",
