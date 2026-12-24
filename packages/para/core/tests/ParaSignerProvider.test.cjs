@@ -639,6 +639,7 @@ const renderSigner = async (props, options = {}) => {
   }
 
   return {
+    state,
     signatures,
     mockPara: mocks.mockPara,
     sentinelSignature,
@@ -901,6 +902,907 @@ test("same-commit descendant effect sees updated confirmation props", async () =
     try {
       unmount?.();
     } finally {
+      restore();
+    }
+  }
+});
+
+const sessionEnds = {
+  logout: async (state, rerender) => {
+    state.isLoggedIn = false;
+    await rerender({});
+  },
+  "wallet switch": async (state, rerender) => {
+    state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    await rerender({});
+  },
+  "logout and login with the same wallet": async (state, rerender) => {
+    state.isLoggedIn = false;
+    await rerender({});
+    state.isLoggedIn = true;
+    await rerender({});
+  },
+};
+
+for (const [name, endSession] of Object.entries(sessionEnds)) {
+  test(`signing is cancelled after ${name}`, async () => {
+    const { state, signatures, getSigner, rerender, cleanup } =
+      await renderSigner({});
+    try {
+      const { signCb } = getSigner();
+      await endSession(state, rerender);
+
+      await assert.rejects(
+        signCb(new Uint8Array(), new Uint8Array()),
+        /Signing cancelled/
+      );
+      assert.strictEqual(signatures.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test(`a signature awaiting confirmation is cancelled by ${name}`, async () => {
+    let confirm;
+    const { state, getSigner, rerender, cleanup } = await renderSigner({
+      customSignConfirmStep: () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    });
+    try {
+      const signature = getSigner().signCb(new Uint8Array(), new Uint8Array());
+      const rejection = assert.rejects(signature, /Signing cancelled/);
+      await endSession(state, rerender);
+      confirm();
+
+      await rejection;
+    } finally {
+      cleanup();
+    }
+  });
+}
+
+test("a logout while the built-in modal is open skips customSignConfirmStep", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const paraSigned = test.mock.fn();
+  let confirmModal;
+  mocks["@miden-sdk/para"].signCb =
+    (_para, _wallet, _showSigningModal, customSignConfirmStep) => async () => {
+      await new Promise((resolve) => {
+        confirmModal = resolve;
+      });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      paraSigned();
+      return new Uint8Array(67);
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  const step = test.mock.fn(async () => {});
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    for (const customSignConfirmStep of [step, undefined]) {
+      state.isLoggedIn = true;
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { customSignConfirmStep, children: React.createElement(Harness) }
+      );
+      const rejection = assert.rejects(
+        signer.signCb(new Uint8Array(), new Uint8Array()),
+        /Signing cancelled/
+      );
+      await sessionEnds.logout(state, rerender);
+      confirmModal();
+      await rejection;
+      act(() => unmount());
+    }
+    assert.strictEqual(step.mock.callCount(), 0);
+    assert.strictEqual(paraSigned.mock.callCount(), 0);
+  } finally {
+    restore();
+  }
+});
+
+test("a new wallet object with the same id does not cancel a signature", async () => {
+  let confirm;
+  const { state, sentinelSignature, getSigner, rerender, cleanup } =
+    await renderSigner({
+      customSignConfirmStep: () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    });
+  try {
+    const signature = getSigner().signCb(new Uint8Array(), new Uint8Array());
+    state.wallets = [{ id: "wallet-1", type: "EVM" }];
+    await rerender({});
+    confirm();
+
+    assert.strictEqual(await signature, sentinelSignature);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a logout while the signer context is loading keeps it disconnected", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const sdk = { ...mocks["@miden-sdk/miden-sdk"], __esModule: true };
+  let finishImport;
+  // `import()` resolves with this module's `then`, so it stays pending.
+  mocks["@miden-sdk/miden-sdk"] = {
+    __esModule: true,
+    then: (resolve) => {
+      finishImport = () => resolve(sdk);
+    },
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    const { rerender, unmount } = await renderProvider(
+      ParaSignerProvider,
+      mocks,
+      { children: React.createElement(Harness) }
+    );
+    assert.ok(finishImport, "the context should be waiting for the import");
+    state.isLoggedIn = false;
+    await rerender({});
+    await act(async () => {
+      finishImport();
+      await flushPromises();
+    });
+
+    assert.strictEqual(signer.isConnected, false);
+    act(() => unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("a wallet switch resolving in the layout-to-passive window does not publish the old wallet", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  let publicModeCalls = 0;
+  const sdk = {
+    AccountStorageMode: {
+      public: () => {
+        publicModeCalls += 1;
+        return { toString: () => "public" };
+      },
+      private: () => ({ toString: () => "private" }),
+    },
+    __esModule: true,
+  };
+  let finishWallet1Import;
+  let importCount = 0;
+  mocks["@miden-sdk/miden-sdk"] = {
+    __esModule: true,
+    then: (resolve) => {
+      importCount += 1;
+      if (importCount === 1) {
+        finishWallet1Import = () => resolve(sdk);
+        return;
+      }
+      resolve(sdk);
+    },
+  };
+  let resolveWallet2Key;
+  mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = async (
+    _para,
+    wallet
+  ) => {
+    if (wallet.id === "wallet-2") {
+      return new Promise((resolve) => {
+        resolveWallet2Key = () => resolve(new Uint8Array(65).fill(0x04));
+      });
+    }
+    return new Uint8Array(65).fill(0x04);
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  const originalConsoleError = console.error;
+  const errors = [];
+  console.error = (...args) => {
+    const msg = String(args[0]);
+    if (
+      msg.includes("react-test-renderer is deprecated") ||
+      msg.includes("not wrapped in act(")
+    ) {
+      return;
+    }
+    errors.push(args);
+  };
+  let signer;
+  let testRenderer;
+  let publicModeCallsBeforePassive;
+  let layoutResolved;
+  const observedStoreNames = [];
+
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    if (signer?.isConnected) {
+      observedStoreNames.push(signer.storeName);
+    }
+    return null;
+  };
+  const AfterLayout = ({ trigger }) => {
+    React.useLayoutEffect(() => {
+      if (trigger) {
+        finishWallet1Import();
+        layoutResolved = Promise.resolve()
+          .then(() => Promise.resolve())
+          .then(() => Promise.resolve())
+          .then(() => Promise.resolve())
+          .then(() => {
+            publicModeCallsBeforePassive = publicModeCalls;
+          });
+      }
+    }, [trigger]);
+    return null;
+  };
+
+  try {
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(
+          ParaSignerProvider,
+          { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+          React.createElement(Harness),
+          React.createElement(AfterLayout, { trigger: false })
+        )
+      );
+      await flushPromises();
+    });
+    assert.ok(finishWallet1Import, "wallet-1 should be waiting for import");
+    assert.strictEqual(signer.isConnected, false);
+
+    // Update outside act() so passive cleanup stays deferred until after
+    // layout-scheduled microtasks drain, matching browser commit ordering.
+    state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    testRenderer.update(
+      React.createElement(
+        ParaSignerProvider,
+        { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+        React.createElement(Harness),
+        React.createElement(AfterLayout, { trigger: true })
+      )
+    );
+    await flushPromises();
+    assert.ok(layoutResolved, "layout effect should have run");
+    await layoutResolved;
+    await act(async () => {
+      await flushPromises();
+    });
+
+    assert.strictEqual(publicModeCallsBeforePassive, 0);
+    assert.deepStrictEqual(observedStoreNames, []);
+    assert.strictEqual(signer.isConnected, false);
+    assert.ok(resolveWallet2Key, "wallet-2 should still be loading");
+    await act(async () => {
+      resolveWallet2Key();
+      await flushPromises();
+    });
+    assert.strictEqual(signer.isConnected, true);
+    assert.strictEqual(signer.storeName, "para_wallet-2");
+    assert.strictEqual(errors.length, 0);
+    act(() => testRenderer.unmount());
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test("session end during key or commitment resolution exits early without logging", async () => {
+  const originalConsoleError = console.error;
+  const errors = [];
+  console.error = (...args) => {
+    if (!String(args[0]).includes("react-test-renderer is deprecated")) {
+      errors.push(args);
+    }
+  };
+
+  try {
+    // Case 1: resolve key after logout -> evmPkToCommitment is never called.
+    {
+      const state = {
+        isLoggedIn: true,
+        wallets: [{ id: "wallet-1", type: "EVM" }],
+      };
+      const mocks = createMocks(state);
+      let resolveKey;
+      const commitmentCalls = test.mock.fn(async () => ({
+        serialize: () => new Uint8Array(32).fill(0x42),
+      }));
+      mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = () =>
+        new Promise((resolve) => {
+          resolveKey = resolve;
+        });
+      mocks["@miden-sdk/para"].evmPkToCommitment = commitmentCalls;
+      const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+      try {
+        const { rerender, unmount } = await renderProvider(
+          ParaSignerProvider,
+          mocks
+        );
+        state.isLoggedIn = false;
+        await rerender({});
+        await act(async () => {
+          resolveKey(new Uint8Array(65).fill(0x04));
+          await flushPromises();
+        });
+        assert.strictEqual(commitmentCalls.mock.callCount(), 0);
+        act(() => unmount());
+      } finally {
+        restore();
+      }
+    }
+
+    // Case 2: reject commitment after logout -> no console.error is emitted.
+    {
+      const state = {
+        isLoggedIn: true,
+        wallets: [{ id: "wallet-1", type: "EVM" }],
+      };
+      const mocks = createMocks(state);
+      let rejectCommitment;
+      mocks["@miden-sdk/para"].evmPkToCommitment = () =>
+        new Promise((_resolve, reject) => {
+          rejectCommitment = reject;
+        });
+      const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+      try {
+        const { rerender, unmount } = await renderProvider(
+          ParaSignerProvider,
+          mocks
+        );
+        state.isLoggedIn = false;
+        await rerender({});
+        await act(async () => {
+          rejectCommitment(new Error("late failure"));
+          await flushPromises();
+        });
+        assert.strictEqual(errors.length, 0);
+        act(() => unmount());
+      } finally {
+        restore();
+      }
+    }
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test("switching wallets disconnects until the new wallet loads while same-id refresh stays connected", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  let pendingKeyResolve;
+  let deferKey = false;
+  mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = async () => {
+    if (deferKey) {
+      return new Promise((resolve) => {
+        pendingKeyResolve = () => resolve(new Uint8Array(65).fill(0x04));
+      });
+    }
+    return new Uint8Array(65).fill(0x04);
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    const { rerender, unmount } = await renderProvider(
+      ParaSignerProvider,
+      mocks,
+      { children: React.createElement(Harness) }
+    );
+    assert.strictEqual(signer.isConnected, true);
+    assert.strictEqual(signer.storeName, "para_wallet-1");
+
+    deferKey = true;
+    state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    await rerender({});
+    assert.strictEqual(signer.isConnected, false);
+    assert.strictEqual(signer.storeName, "");
+    assert.strictEqual(signer.accountConfig, null);
+
+    await act(async () => {
+      pendingKeyResolve();
+      await flushPromises();
+    });
+    assert.strictEqual(signer.isConnected, true);
+    assert.strictEqual(signer.storeName, "para_wallet-2");
+
+    // Same-id wallet object refresh keeps isConnected true while loading.
+    pendingKeyResolve = undefined;
+    state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    await rerender({});
+    assert.strictEqual(signer.isConnected, true);
+    assert.strictEqual(signer.storeName, "para_wallet-2");
+
+    await act(async () => {
+      pendingKeyResolve();
+      await flushPromises();
+    });
+    assert.strictEqual(signer.isConnected, true);
+    assert.strictEqual(signer.storeName, "para_wallet-2");
+    act(() => unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("a failed same-id wallet refresh disconnects and cancels existing signatures", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const paraSigned = test.mock.fn();
+  mocks["@miden-sdk/para"].signCb =
+    (_para, _wallet, _showSigningModal, customSignConfirmStep) => async () => {
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      paraSigned();
+      return new Uint8Array(67);
+    };
+  let failKey = false;
+  mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = async () => {
+    if (failKey) {
+      throw new Error("jwt missing key");
+    }
+    return new Uint8Array(65).fill(0x04);
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  let signer;
+  let confirm;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    const { rerender, unmount } = await renderProvider(
+      ParaSignerProvider,
+      mocks,
+      {
+        customSignConfirmStep: () =>
+          new Promise((resolve) => {
+            confirm = resolve;
+          }),
+        children: React.createElement(Harness),
+      }
+    );
+    assert.strictEqual(signer.isConnected, true);
+    const staleSignCb = signer.signCb;
+    const inflight = staleSignCb(new Uint8Array(), new Uint8Array());
+    const inflightRejection = assert.rejects(inflight, /Signing cancelled/);
+
+    failKey = true;
+    state.wallets = [{ id: "wallet-1", type: "EVM" }];
+    await rerender({});
+    assert.strictEqual(signer.isConnected, false);
+
+    confirm();
+    await inflightRejection;
+    await assert.rejects(
+      staleSignCb(new Uint8Array(), new Uint8Array()),
+      /Signing cancelled/
+    );
+    assert.strictEqual(paraSigned.mock.callCount(), 0);
+
+    // Subsequent successful refresh reconnects cleanly with a new active session.
+    failKey = false;
+    state.wallets = [{ id: "wallet-1", type: "EVM" }];
+    await rerender({});
+    assert.strictEqual(signer.isConnected, true);
+    const freshSig = signer.signCb(new Uint8Array(), new Uint8Array());
+    confirm();
+    await freshSig;
+    assert.strictEqual(paraSigned.mock.callCount(), 1);
+    act(() => unmount());
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test("a signature resolving after logout, wallet switch, or unmount rejects", async () => {
+  const cases = {
+    logout: async (state, rerender) => {
+      state.isLoggedIn = false;
+      await rerender({});
+    },
+    "wallet switch": async (state, rerender) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+      await rerender({});
+    },
+    unmount: async (_state, _rerender, unmount) => {
+      act(() => unmount());
+    },
+  };
+
+  for (const [name, endSession] of Object.entries(cases)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    let finishSign;
+    mocks["@miden-sdk/para"].signCb =
+      (_para, _wallet, _showSigningModal, customSignConfirmStep) =>
+      async () => {
+        await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+        await new Promise((resolve) => {
+          finishSign = resolve;
+        });
+        return new Uint8Array(67);
+      };
+    const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+    let signer;
+    const Harness = () => {
+      signer = React.useContext(mocks.SignerContext);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness) }
+      );
+      const pending = signer.signCb(new Uint8Array(), new Uint8Array());
+      await flushPromises();
+      assert.ok(finishSign, `${name}: signCb should be waiting on signing`);
+      const rejection = assert.rejects(pending, /Signing cancelled/);
+      await endSession(state, rerender, unmount);
+      finishSign();
+      await rejection;
+      if (name !== "unmount") {
+        act(() => unmount());
+      }
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("signing is cancelled after provider unmount", async () => {
+  let confirm;
+  const { signatures, getSigner, cleanup } = await renderSigner({
+    customSignConfirmStep: () =>
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+  });
+  let unmounted = false;
+  try {
+    const { signCb } = getSigner();
+    const pending = signCb(new Uint8Array(), new Uint8Array());
+    const pendingRejection = assert.rejects(pending, /Signing cancelled/);
+    const callsBeforeUnmount = signatures.length;
+    cleanup();
+    unmounted = true;
+    confirm();
+
+    await pendingRejection;
+    await assert.rejects(
+      signCb(new Uint8Array(), new Uint8Array()),
+      /Signing cancelled/
+    );
+    assert.strictEqual(signatures.length, callsBeforeUnmount);
+  } finally {
+    if (!unmounted) cleanup();
+  }
+});
+
+test("unmounting while the signer context is loading skips connect and logging", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  let publicModeCalls = 0;
+  const sdk = {
+    AccountStorageMode: {
+      public: () => {
+        publicModeCalls += 1;
+        return { toString: () => "public" };
+      },
+      private: () => ({ toString: () => "private" }),
+    },
+    __esModule: true,
+  };
+  let finishImport;
+  mocks["@miden-sdk/miden-sdk"] = {
+    __esModule: true,
+    then: (resolve) => {
+      finishImport = () => resolve(sdk);
+    },
+  };
+  const originalConsoleError = console.error;
+  const errors = [];
+  console.error = (...args) => {
+    if (!String(args[0]).includes("react-test-renderer is deprecated")) {
+      errors.push(args);
+    }
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+
+  try {
+    const { unmount } = await renderProvider(ParaSignerProvider, mocks);
+    assert.ok(finishImport, "the context should be waiting for the import");
+    act(() => unmount());
+    await act(async () => {
+      finishImport();
+      await flushPromises();
+    });
+    assert.strictEqual(publicModeCalls, 0);
+    assert.strictEqual(errors.length, 0);
+  } finally {
+    console.error = originalConsoleError;
+    restore();
+  }
+});
+
+test("signCb is cancelled in a descendant useLayoutEffect on logout and wallet switch", async () => {
+  const transitions = {
+    logout: (state) => {
+      state.isLoggedIn = false;
+    },
+    "wallet switch": (state) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    },
+  };
+
+  for (const [name, applyTransition] of Object.entries(transitions)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    const underlyingCalls = [];
+    mocks["@miden-sdk/para"].signCb = () => async () => {
+      underlyingCalls.push(name);
+      return new Uint8Array(67);
+    };
+    const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+    let signer;
+    let staleSignCb;
+    let layoutOutcome;
+    const captureOutcome = (promise) =>
+      promise.then(
+        () => ({ rejected: false }),
+        (error) => ({ rejected: true, error })
+      );
+
+    const Harness = ({ checkLayout }) => {
+      signer = React.useContext(mocks.SignerContext);
+      React.useLayoutEffect(() => {
+        if (checkLayout && staleSignCb) {
+          layoutOutcome = captureOutcome(
+            staleSignCb(new Uint8Array(), new Uint8Array())
+          );
+        }
+      }, [checkLayout]);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness, { checkLayout: false }) }
+      );
+      assert.strictEqual(signer.isConnected, true);
+      staleSignCb = signer.signCb;
+
+      applyTransition(state);
+      await rerender({
+        children: React.createElement(Harness, { checkLayout: true }),
+      });
+
+      assert.ok(layoutOutcome, `${name}: layout check should have run`);
+      const result = await layoutOutcome;
+      assert.strictEqual(result.rejected, true, name);
+      assert.match(String(result.error), /Signing cancelled/, name);
+      assert.deepStrictEqual(underlyingCalls, [], name);
+      act(() => unmount());
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("SignerContext and useParaSigner disconnect synchronously on logout, wallet switch, and rapid A-B-A", async () => {
+  const transitions = {
+    logout: (state) => {
+      state.isLoggedIn = false;
+    },
+    "wallet switch": (state) => {
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    },
+  };
+
+  for (const [name, applyTransition] of Object.entries(transitions)) {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    const { ParaSignerProvider, useParaSigner, restore } =
+      loadParaSignerProvider(mocks);
+    let signer;
+    let layoutObs;
+    let passiveObs;
+
+    const Harness = ({ check }) => {
+      signer = React.useContext(mocks.SignerContext);
+      const paraSigner = useParaSigner();
+      React.useLayoutEffect(() => {
+        if (check) {
+          layoutObs = {
+            isConnected: signer.isConnected,
+            storeName: signer.storeName,
+            paraIsConnected: paraSigner.isConnected,
+          };
+        }
+      }, [check]);
+      React.useEffect(() => {
+        if (check) {
+          passiveObs = {
+            isConnected: signer.isConnected,
+            storeName: signer.storeName,
+            paraIsConnected: paraSigner.isConnected,
+          };
+        }
+      }, [check]);
+      return null;
+    };
+
+    try {
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { children: React.createElement(Harness, { check: false }) }
+      );
+      assert.strictEqual(signer.isConnected, true);
+
+      applyTransition(state);
+      await rerender({
+        children: React.createElement(Harness, { check: true }),
+      });
+
+      assert.deepStrictEqual(
+        layoutObs,
+        { isConnected: false, storeName: "", paraIsConnected: false },
+        `${name} layout`
+      );
+      assert.deepStrictEqual(
+        passiveObs,
+        { isConnected: false, storeName: "", paraIsConnected: false },
+        `${name} passive`
+      );
+      act(() => unmount());
+    } finally {
+      restore();
+    }
+  }
+
+  // Rapid A -> B -> A before passive effects flush stays disconnected until A2 resolves.
+  {
+    const state = {
+      isLoggedIn: true,
+      wallets: [{ id: "wallet-1", type: "EVM" }],
+    };
+    const mocks = createMocks(state);
+    let defer = false;
+    let resolveA2;
+    mocks["@miden-sdk/para"].getUncompressedPublicKeyFromWallet = async () => {
+      if (defer) {
+        return new Promise((resolve) => {
+          resolveA2 = () => resolve(new Uint8Array(65).fill(0x04));
+        });
+      }
+      return new Uint8Array(65).fill(0x04);
+    };
+    const { ParaSignerProvider, useParaSigner, restore } =
+      loadParaSignerProvider(mocks);
+    let signer;
+    let paraSigner;
+    let testRenderer;
+    const originalConsoleError = console.error;
+    console.error = (...args) => {
+      const msg = String(args[0]);
+      if (
+        msg.includes("react-test-renderer is deprecated") ||
+        msg.includes("not wrapped in act(")
+      ) {
+        return;
+      }
+      originalConsoleError(...args);
+    };
+
+    const Harness = ({ triggerA2 }) => {
+      signer = React.useContext(mocks.SignerContext);
+      paraSigner = useParaSigner();
+      React.useLayoutEffect(() => {
+        if (triggerA2) {
+          state.wallets = [{ id: "wallet-1", type: "EVM" }];
+          testRenderer.update(
+            React.createElement(
+              ParaSignerProvider,
+              { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+              React.createElement(Harness, { triggerA2: false })
+            )
+          );
+        }
+      }, [triggerA2]);
+      return null;
+    };
+
+    try {
+      await act(async () => {
+        testRenderer = renderer.create(
+          React.createElement(
+            ParaSignerProvider,
+            { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+            React.createElement(Harness, { triggerA2: false })
+          )
+        );
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, true);
+
+      defer = true;
+      state.wallets = [{ id: "wallet-2", type: "EVM" }];
+      await act(async () => {
+        testRenderer.update(
+          React.createElement(
+            ParaSignerProvider,
+            { apiKey: "test-api-key", environment: "DEVELOPMENT" },
+            React.createElement(Harness, { triggerA2: true })
+          )
+        );
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, false);
+      assert.strictEqual(paraSigner.isConnected, false);
+
+      await act(async () => {
+        resolveA2?.();
+        await flushPromises();
+      });
+      assert.strictEqual(signer.isConnected, true);
+      assert.strictEqual(signer.storeName, "para_wallet-1");
+      act(() => testRenderer.unmount());
+    } finally {
+      console.error = originalConsoleError;
       restore();
     }
   }

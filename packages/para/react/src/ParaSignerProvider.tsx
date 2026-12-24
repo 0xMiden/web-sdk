@@ -230,6 +230,19 @@ function ParaSignerProviderInner({
   const wallet =
     evmWallets.length > 0 ? (evmWallets[0] as unknown as Wallet) : null;
   const isConnected = paraIsConnected && wallet !== null;
+  const walletId = wallet?.id;
+
+  // Bumped when the wallet disconnects, changes or unmounts, so a signature of
+  // that session is cancelled. Keyed on the wallet id, because Para can return a
+  // new object for the same wallet, and in a layout cleanup, so it takes effect
+  // as soon as the change is on screen.
+  const sessionRef = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      sessionRef.current += 1;
+    },
+    [isConnected, walletId]
+  );
 
   // Close the modal when login is detected
   useEffect(() => {
@@ -270,16 +283,36 @@ function ParaSignerProviderInner({
     connect,
     disconnect,
   });
-  const [signerContext, setSignerContext] = useState<SignerContextValue>(
-    disconnectedCtx.current
-  );
+  const [signerState, setSignerState] = useState<{
+    walletId: string;
+    session: number;
+    value: SignerContextValue;
+  } | null>(null);
+  const signerContext =
+    isConnected && walletId !== undefined && signerState?.walletId === walletId
+      ? signerState.value
+      : disconnectedCtx.current;
+
+  useLayoutEffect(() => {
+    setSignerState((prev) =>
+      prev && prev.session !== sessionRef.current ? null : prev
+    );
+  }, [isConnected, walletId]);
 
   useEffect(() => {
     let cancelled = false;
+    const session = sessionRef.current;
+    const isCancelled = () => cancelled || sessionRef.current !== session;
+    const assertSessionActive = () => {
+      if (sessionRef.current !== session) {
+        throw new Error("Signing cancelled");
+      }
+    };
 
     async function buildContext() {
+      if (isCancelled()) return;
       if (!isConnected || !wallet) {
-        setSignerContext(disconnectedCtx.current);
+        setSignerState(null);
         return;
       }
 
@@ -291,47 +324,65 @@ function ParaSignerProviderInner({
           p,
           signingWallet
         );
+        if (isCancelled()) return;
         if (!publicKey) throw new Error("Failed to get public key from wallet");
         const commitment = await evmPkToCommitment(publicKey);
+        if (isCancelled()) return;
 
         // Serialize the commitment Word to Uint8Array for SignerAccountConfig
         const commitmentBytes = commitment.serialize();
 
         // Built per signature: this context outlives prop changes, so the
         // confirmation props are read when signing, not when connecting.
-        const signCallback: SignerContextValue["signCb"] = (
+        const signCallback: SignerContextValue["signCb"] = async (
           pubKey,
           signingInputs
-        ) =>
-          createSignCb(
+        ) => {
+          assertSessionActive();
+          const confirmStep = customSignConfirmStepRef.current;
+          const signature = await createSignCb(
             p,
             signingWallet,
             showSigningModalRef.current,
-            customSignConfirmStepRef.current
+            // Runs last before Para signs, so the session is checked again after
+            // the built-in modal and after the app's own step.
+            async (txSummaryJson) => {
+              assertSessionActive();
+              await confirmStep?.(txSummaryJson);
+              assertSessionActive();
+            }
           )(pubKey, signingInputs);
+          assertSessionActive();
+          return signature;
+        };
 
-        if (!cancelled) {
-          const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
+        const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
 
-          setSignerContext({
-            signCb: signCallback,
-            accountConfig: {
-              publicKeyCommitment: commitmentBytes,
-              storageMode: AccountStorageMode.public(),
-              ...(customComponents?.length ? { customComponents } : {}),
-              ...(importAccountId ? { importAccountId } : {}),
+        if (!isCancelled()) {
+          setSignerState({
+            walletId: wallet.id,
+            session,
+            value: {
+              signCb: signCallback,
+              accountConfig: {
+                publicKeyCommitment: commitmentBytes,
+                storageMode: AccountStorageMode.public(),
+                ...(customComponents?.length ? { customComponents } : {}),
+                ...(importAccountId ? { importAccountId } : {}),
+              },
+              storeName: `para_${wallet.id}`,
+              name: "Para",
+              isConnected: true,
+              connect,
+              disconnect,
             },
-            storeName: `para_${wallet.id}`,
-            name: "Para",
-            isConnected: true,
-            connect,
-            disconnect,
           });
         }
       } catch (error) {
-        console.error("Failed to build Para signer context:", error);
-        if (!cancelled) {
-          setSignerContext(disconnectedCtx.current);
+        if (!isCancelled()) {
+          console.error("Failed to build Para signer context:", error);
+          sessionRef.current += 1;
+          setSignerState(null);
         }
       }
     }
