@@ -391,25 +391,40 @@ test("useTurnkeyMiden rebuilds its client when the wallet account changes", asyn
     const { getLatest, rerender, unmount } = await renderHook(useTurnkeyMiden, [
       "https://rpc.testnet.miden.io",
     ]);
-    const otherAccount = {
+    assert.strictEqual(getLatest().accountId, "acc-1");
+
+    const addressOnlyAccount = {
       ...evmAccount,
       address: "0xdef",
-      publicKey: "03" + "33".repeat(32),
     };
-    state.wallets = [{ source: "embedded", accounts: [otherAccount] }];
+    state.wallets = [{ source: "embedded", accounts: [addressOnlyAccount] }];
     await rerender();
 
     assert.strictEqual(calls.length, 2);
-    assert.strictEqual(calls[1].config.account, otherAccount);
+    assert.strictEqual(calls[1].config.account, addressOnlyAccount);
     assert.strictEqual(clients[0].terminate.mock.callCount(), 1);
     assert.strictEqual(getLatest().client, clients[1]);
+    assert.strictEqual(getLatest().accountId, "acc-2");
+
+    const publicKeyOnlyAccount = {
+      ...addressOnlyAccount,
+      publicKey: "03" + "33".repeat(32),
+    };
+    state.wallets = [{ source: "embedded", accounts: [publicKeyOnlyAccount] }];
+    await rerender();
+
+    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(calls[2].config.account, publicKeyOnlyAccount);
+    assert.strictEqual(clients[1].terminate.mock.callCount(), 1);
+    assert.strictEqual(getLatest().client, clients[2]);
+    assert.strictEqual(getLatest().accountId, "acc-3");
 
     // Turnkey empties the list on logout.
     state.wallets = [];
     await rerender();
 
-    assert.strictEqual(calls.length, 2);
-    assert.strictEqual(clients[1].terminate.mock.callCount(), 1);
+    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(clients[2].terminate.mock.callCount(), 1);
     assert.strictEqual(getLatest().client, null);
     assert.strictEqual(getLatest().accountId, null);
 
@@ -536,7 +551,10 @@ test("useTurnkeyMiden syncs accountRef in a preceding commit effect", () => {
     /useEffect\(\(\) => \{\s*accountRef\.current = account;\s*\}, \[account\]\);/;
   const syncMatch = syncEffect.exec(source);
   assert.ok(syncMatch, "expected accountRef sync useEffect");
-  const clientEffectIndex = source.indexOf("useEffect(() => {", syncMatch.index + 1);
+  const clientEffectIndex = source.indexOf(
+    "useEffect(() => {",
+    syncMatch.index + 1
+  );
   assert.ok(
     clientEffectIndex > syncMatch.index,
     "expected accountRef sync effect before client effect"
