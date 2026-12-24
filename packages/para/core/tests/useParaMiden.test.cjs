@@ -798,6 +798,7 @@ test("useParaMiden ignores the values of a render that React did not commit", as
     buildMocks(state, factory)
   );
   const steps = [];
+  const rendered = [];
   let resume;
   let resumed = false;
   const suspended = new Promise((resolve) => {
@@ -810,6 +811,7 @@ test("useParaMiden ignores the values of a render that React did not commit", as
     useParaMiden("https://rpc.testnet.miden.io", "public", {}, true, () => {
       steps.push(step);
     });
+    rendered.push(step);
     if (suspend && !resumed) throw suspended;
     return step;
   };
@@ -820,8 +822,8 @@ test("useParaMiden ignores the values of a render that React did not commit", as
       React.createElement(Harness, props)
     );
 
+  let testRenderer;
   try {
-    let testRenderer;
     await act(async () => {
       testRenderer = renderer.create(tree({ step: "committed" }), {
         unstable_isConcurrent: true,
@@ -839,6 +841,7 @@ test("useParaMiden ignores the values of a render that React did not commit", as
       });
       await flushPromises();
     });
+    assert.ok(rendered.includes("next"));
     assert.strictEqual(testRenderer.toJSON(), "committed");
     await confirmStep(summary);
     assert.deepStrictEqual(steps, ["committed"]);
@@ -851,9 +854,127 @@ test("useParaMiden ignores the values of a render that React did not commit", as
     await confirmStep(summary);
     assert.deepStrictEqual(steps, ["committed", "next"]);
     assert.strictEqual(factory.calls.length, 1);
-
-    await act(async () => testRenderer.unmount());
   } finally {
+    if (testRenderer) {
+      await act(async () => testRenderer.unmount());
+    }
+    restore();
+  }
+});
+
+test("useParaMiden ignores uncommitted para, evmWallets, and opts in a queued setup", async () => {
+  const committedPara = { id: "para-committed" };
+  const uncommittedPara = { id: "para-uncommitted" };
+  const walletA = [{ id: "evm-a", type: "EVM", marker: "init" }];
+  const committedWallets = [{ id: "evm-b", type: "EVM", marker: "committed" }];
+  const uncommittedWallets = [
+    { id: "evm-b", type: "EVM", marker: "uncommitted" },
+  ];
+  const committedOpts = { accountSeed: "s1", marker: "committed" };
+  const uncommittedOpts = { accountSeed: "s1", marker: "uncommitted" };
+
+  const state = {
+    para: committedPara,
+    isConnected: true,
+    wallets: walletA,
+  };
+  const factory = createClientFactory({ mode: "defer" });
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const rendered = [];
+  let resume;
+  let resumed = false;
+  const suspended = new Promise((resolve) => {
+    resume = () => {
+      resumed = true;
+      resolve();
+    };
+  });
+  const Harness = ({ para, wallets, opts, step, suspend }) => {
+    state.para = para;
+    state.wallets = wallets;
+    useParaMiden("https://rpc.testnet.miden.io", "public", opts, true);
+    rendered.push(step);
+    if (suspend && !resumed) throw suspended;
+    return step;
+  };
+  const tree = (props) =>
+    React.createElement(
+      React.Suspense,
+      { fallback: "loading" },
+      React.createElement(Harness, props)
+    );
+
+  let testRenderer;
+  try {
+    await act(async () => {
+      testRenderer = renderer.create(
+        tree({
+          para: committedPara,
+          wallets: walletA,
+          opts: committedOpts,
+          step: "init",
+        }),
+        { unstable_isConcurrent: true }
+      );
+      await flushPromises();
+    });
+    assert.strictEqual(factory.calls.length, 1);
+
+    // Commit a wallet switch so evm-b setup is queued behind pending evm-a.
+    await act(async () => {
+      testRenderer.update(
+        tree({
+          para: committedPara,
+          wallets: committedWallets,
+          opts: committedOpts,
+          step: "committed",
+        })
+      );
+      await flushPromises();
+    });
+    assert.strictEqual(factory.calls.length, 1);
+
+    // Suspend a transition with the same activeKey but uncommitted ref values.
+    await act(async () => {
+      React.startTransition(() => {
+        testRenderer.update(
+          tree({
+            para: uncommittedPara,
+            wallets: uncommittedWallets,
+            opts: uncommittedOpts,
+            step: "next",
+            suspend: true,
+          })
+        );
+      });
+      await flushPromises();
+    });
+    assert.ok(rendered.includes("next"));
+    assert.strictEqual(testRenderer.toJSON(), "committed");
+
+    // Let the pending evm-a setup finish while the transition stays suspended.
+    await act(async () => {
+      factory.pending[0].resolve();
+      await flushPromises();
+      await flushPromises();
+    });
+    assert.strictEqual(factory.calls.length, 2);
+    assert.strictEqual(factory.calls[1][0], committedPara);
+    assert.strictEqual(factory.calls[1][1][0].marker, "committed");
+    assert.strictEqual(factory.calls[1][2].marker, "committed");
+
+    await act(async () => {
+      resume();
+      await flushPromises();
+    });
+    assert.strictEqual(testRenderer.toJSON(), "next");
+    assert.strictEqual(factory.calls.length, 2);
+  } finally {
+    if (testRenderer) {
+      await act(async () => testRenderer.unmount());
+    }
     restore();
   }
 });
