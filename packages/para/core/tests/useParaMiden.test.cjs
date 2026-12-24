@@ -857,3 +857,111 @@ test("useParaMiden ignores the values of a render that React did not commit", as
     restore();
   }
 });
+
+test("useParaMiden rejects confirmStep after customSignConfirmStep is cleared or client unmounts", async () => {
+  const state = {
+    para: { id: "para" },
+    isConnected: true,
+    wallets: [{ id: "evm-1", type: "EVM" }],
+  };
+  const factory = createClientFactory();
+  const { useParaMiden, restore } = loadUseParaMiden(
+    buildMocks(state, factory)
+  );
+  const steps = [];
+  const summary = { inputNotes: [], outputNotes: [] };
+  let capturedConfirmStep;
+  let preCleanupOutcome;
+
+  const HookHarness = ({ confirmStep }) => {
+    useParaMiden(
+      "https://rpc.testnet.miden.io",
+      "public",
+      {},
+      false,
+      confirmStep
+    );
+    return null;
+  };
+  const AfterLayout = ({ checkPreCleanup }) => {
+    React.useLayoutEffect(() => {
+      if (checkPreCleanup && capturedConfirmStep) {
+        preCleanupOutcome = capturedConfirmStep(summary).then(
+          () => ({ rejected: false }),
+          (error) => ({ rejected: true, error })
+        );
+      }
+    }, [checkPreCleanup]);
+    return null;
+  };
+  const Tree = ({ confirmStep, checkPreCleanup = false }) =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(HookHarness, { confirmStep }),
+      React.createElement(AfterLayout, { checkPreCleanup })
+    );
+
+  let testRenderer;
+  try {
+    await act(async () => {
+      testRenderer = renderer.create(
+        React.createElement(Tree, {
+          confirmStep: () => {
+            steps.push("a");
+          },
+        })
+      );
+      await flushPromises();
+      await flushPromises();
+    });
+    capturedConfirmStep = factory.calls[0][4];
+    await capturedConfirmStep(summary);
+    assert.deepStrictEqual(steps, ["a"]);
+
+    // Clear customSignConfirmStep: AfterLayout runs after useParaMiden's
+    // useLayoutEffect clears the ref and before passive useEffect sets cancelled.
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(Tree, {
+          confirmStep: undefined,
+          checkPreCleanup: true,
+        })
+      );
+      await flushPromises();
+      await flushPromises();
+    });
+    assert.ok(preCleanupOutcome, "expected pre-cleanup invocation");
+    const outcome = await preCleanupOutcome;
+    assert.strictEqual(outcome.rejected, true);
+    assert.match(String(outcome.error), /Signing cancelled/);
+    assert.deepStrictEqual(steps, ["a"]);
+
+    // Unmount with a defined callback so customSignConfirmStepRef stays set
+    // and only the cancelled flag can reject the call.
+    await act(async () => {
+      testRenderer.update(
+        React.createElement(Tree, {
+          confirmStep: () => {
+            steps.push("b");
+          },
+        })
+      );
+      await flushPromises();
+      await flushPromises();
+    });
+    const confirmStepB = factory.calls[2][4];
+    await act(async () => {
+      testRenderer.unmount();
+      testRenderer = undefined;
+      await flushPromises();
+    });
+    await assert.rejects(() => confirmStepB(summary), /Signing cancelled/);
+    assert.deepStrictEqual(steps, ["a"]);
+  } finally {
+    if (testRenderer) {
+      await act(async () => testRenderer.unmount());
+    }
+    restore();
+  }
+});

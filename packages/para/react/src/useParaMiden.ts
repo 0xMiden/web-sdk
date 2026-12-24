@@ -123,8 +123,13 @@ export function useParaMiden(
 
     const confirmStep: CustomSignConfirmStep | undefined =
       hasCustomSignConfirmStep
-        ? async (txSummaryJson) =>
-            customSignConfirmStepRef.current?.(txSummaryJson)
+        ? async (txSummaryJson) => {
+            const step = customSignConfirmStepRef.current;
+            if (cancelled || !step) {
+              throw new Error("Signing cancelled");
+            }
+            return step(txSummaryJson);
+          }
         : undefined;
 
     async function setupClient() {
