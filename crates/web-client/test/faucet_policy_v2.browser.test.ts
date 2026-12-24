@@ -2,7 +2,7 @@
 import { mockTest } from "./playwright.global.setup";
 import { expect } from "@playwright/test";
 
-// Protocol 1.0.0-rc.1 has no TokenPolicyManagerV2: protocol#3997 is only on
+// Protocol 1.0.0-rc.2 has no TokenPolicyManagerV2: protocol#3997 is only on
 // protocol main (0.17.1, 0.18). Re-enable when the pinned protocol has the V2
 // callbacks. The two procedure roots below predate the move to Eidos, so
 // regenerate them when re-enabling.

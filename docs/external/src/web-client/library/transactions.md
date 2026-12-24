@@ -118,7 +118,7 @@ The same collection is available earlier: `result.executedTransaction().logs()` 
 
 ### Logs of a transaction that the client does not track
 
-`RpcClient.getTransactionLogs` fetches the logs of a committed transaction from the node. The node holds the logs of a public account. For a private account it holds only the commitment to the logs.
+`RpcClient.getTransactionLogs` fetches the logs of a committed transaction from the node. The node holds the logs of public and private accounts.
 
 ```typescript
 import { AccountId, Endpoint, RpcClient, TransactionId } from "@miden-sdk/miden-sdk";
@@ -133,13 +133,14 @@ if (info === undefined) {
     // The node has no committed transaction with this ID for this account.
 } else {
     console.log("Block:", info.blockNum(), "index in block:", info.transactionIndex());
-    console.log("Logs commitment:", info.logsCommitment().toHex());
 
-    const logs = info.logs(); // undefined for a private account
+    const logs = info.logs(); // TransactionLogs
+    console.log("Logs:", logs.numLogs(), "commitment:", logs.commitment().toHex());
 }
 ```
 
 - **Both IDs are required.** The node returns `undefined` when the transaction belongs to another account.
+- **The logs of a private account are public.** Anyone who knows both IDs can read them from the node, so do not log private data.
 - **Only committed transactions have logs on the node.** For a pending transaction the result is `undefined`, while `client.transactions.logs` already returns its logs.
 - **The result relies on trusting the node.** It does not prove that the transaction is in the canonical chain.
 

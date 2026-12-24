@@ -2003,8 +2003,8 @@ export interface TransactionsResource {
    * foreign account), a topic (`topicPrefix()` and `topicSuffix()`) and `content()` words.
    *
    * To read the logs of a transaction that this client does not track, use
-   * `RpcClient.getTransactionLogs(accountId, transactionId)`. The node returns the logs of a
-   * public account, and only their commitment for a private account.
+   * `RpcClient.getTransactionLogs(accountId, transactionId)`. The node returns the logs of public
+   * and private accounts.
    *
    * @param txId - The transaction ID, as a hex string or a `TransactionId`.
    * @returns The logs, which are empty for a transaction that emitted none, or `null` if the

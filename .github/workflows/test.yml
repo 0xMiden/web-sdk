@@ -25,8 +25,8 @@ env:
   # `Client PR:` marker overrides miden-client / Cargo.lock at CI runtime
   # (resolve-client-ref). The test-node startup script and test-node-genesis
   # crate live directly in this repository.
-  # The rust-sdk release tag of the version the workspace pins in Cargo.toml
-  MIDEN_CLIENT_REF: v1.0.0-rc.1
+  # The rust-sdk branch the workspace pins in Cargo.toml
+  MIDEN_CLIENT_REF: tomasarrachea-protocol-rc2
   # Sequencer 0.17.0-rc.2 will not start without a batch-builder wallet. The
   # binary reads this variable; the node repo's local runner uses the same
   # placeholder. A node that does not know it ignores the variable.

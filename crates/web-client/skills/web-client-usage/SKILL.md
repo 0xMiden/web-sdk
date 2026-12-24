@@ -1546,16 +1546,15 @@ const info = await rpc.getTransactionLogs(
 if (info !== undefined) {
   info.blockNum(); // number
   info.transactionIndex(); // number, the position in the block
-  info.logsCommitment(); // Word, set for public and private accounts
-  info.logs(); // TransactionLogs, or undefined for a private account
+  info.logs(); // TransactionLogs, for public and private accounts
 }
 ```
 
 `getTransactionLogs` resolves to `undefined` when the node has no committed
 transaction with this ID for this account, which includes a pending
-transaction and a transaction of another account. The node holds the logs of a
-public account, and only their commitment for a private account. The result
-relies on trusting the node.
+transaction and a transaction of another account. The logs of a private account
+are public: anyone who knows both IDs can read them from the node, so do not
+log private data. The result relies on trusting the node.
 
 ### Waiting for a transaction
 

@@ -50,14 +50,14 @@ js-export-macro = { path = "crates/js-export-macro", version = "0.18.2" }
 # the items `miden-client` does not re-export. `miden-objects` holds the protobuf messages of the
 # protocol types, which `miden-client-proto` resolves. A requirement that drifts from
 # `miden-client`'s would resolve a second copy of the protocol types, so bump them together.
-miden-agglayer            = { default-features = false, version = "=1.0.0-rc.1" }
-miden-client              = { default-features = false, version = "=1.0.0-rc.1" }
-miden-client-core         = { default-features = false, version = "=1.0.0-rc.1" }
-miden-client-proto        = { default-features = false, version = "=1.0.0-rc.1" }
-miden-client-sqlite-store = { default-features = false, version = "=1.0.0-rc.1" }
-miden-objects             = { default-features = false, version = "=1.0.0-rc.1" }
-miden-protocol            = { default-features = false, version = "=1.0.0-rc.1" }
-miden-standards           = { default-features = false, version = "=1.0.0-rc.1" }
+miden-agglayer            = { default-features = false, version = "=1.0.0-rc.2" }
+miden-client              = { branch = "tomasarrachea-protocol-rc2", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-client-core         = { branch = "tomasarrachea-protocol-rc2", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-client-proto        = { branch = "tomasarrachea-protocol-rc2", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-client-sqlite-store = { branch = "tomasarrachea-protocol-rc2", default-features = false, git = "https://github.com/0xMiden/rust-sdk" }
+miden-objects             = { default-features = false, version = "=1.0.0-rc.2" }
+miden-protocol            = { default-features = false, version = "=1.0.0-rc.2" }
+miden-standards           = { default-features = false, version = "=1.0.0-rc.2" }
 
 
 # Declared here only so crates/web-client can depend on it and turn `std` on.
