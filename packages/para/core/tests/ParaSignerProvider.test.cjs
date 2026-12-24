@@ -639,6 +639,7 @@ const renderSigner = async (props, options = {}) => {
   }
 
   return {
+    state,
     signatures,
     mockPara: mocks.mockPara,
     sentinelSignature,
@@ -903,5 +904,174 @@ test("same-commit descendant effect sees updated confirmation props", async () =
     } finally {
       restore();
     }
+  }
+});
+
+const sessionEnds = {
+  logout: async (state, rerender) => {
+    state.isLoggedIn = false;
+    await rerender({});
+  },
+  "wallet switch": async (state, rerender) => {
+    state.wallets = [{ id: "wallet-2", type: "EVM" }];
+    await rerender({});
+  },
+  "logout and login with the same wallet": async (state, rerender) => {
+    state.isLoggedIn = false;
+    await rerender({});
+    state.isLoggedIn = true;
+    await rerender({});
+  },
+};
+
+for (const [name, endSession] of Object.entries(sessionEnds)) {
+  test(`signing is cancelled after ${name}`, async () => {
+    const { state, signatures, getSigner, rerender, cleanup } =
+      await renderSigner({});
+    try {
+      const { signCb } = getSigner();
+      await endSession(state, rerender);
+
+      await assert.rejects(
+        signCb(new Uint8Array(), new Uint8Array()),
+        /Signing cancelled/
+      );
+      assert.strictEqual(signatures.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test(`a signature awaiting confirmation is cancelled by ${name}`, async () => {
+    let confirm;
+    const { state, getSigner, rerender, cleanup } = await renderSigner({
+      customSignConfirmStep: () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    });
+    try {
+      const signature = getSigner().signCb(new Uint8Array(), new Uint8Array());
+      const rejection = assert.rejects(signature, /Signing cancelled/);
+      await endSession(state, rerender);
+      confirm();
+
+      await rejection;
+    } finally {
+      cleanup();
+    }
+  });
+}
+
+test("a logout while the built-in modal is open skips customSignConfirmStep", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const paraSigned = test.mock.fn();
+  let confirmModal;
+  mocks["@miden-sdk/para"].signCb =
+    (_para, _wallet, _showSigningModal, customSignConfirmStep) => async () => {
+      await new Promise((resolve) => {
+        confirmModal = resolve;
+      });
+      await customSignConfirmStep?.({ inputNotes: [], outputNotes: [] });
+      paraSigned();
+      return new Uint8Array(67);
+    };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  const step = test.mock.fn(async () => {});
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    for (const customSignConfirmStep of [step, undefined]) {
+      state.isLoggedIn = true;
+      const { rerender, unmount } = await renderProvider(
+        ParaSignerProvider,
+        mocks,
+        { customSignConfirmStep, children: React.createElement(Harness) }
+      );
+      const rejection = assert.rejects(
+        signer.signCb(new Uint8Array(), new Uint8Array()),
+        /Signing cancelled/
+      );
+      await sessionEnds.logout(state, rerender);
+      confirmModal();
+      await rejection;
+      act(() => unmount());
+    }
+    assert.strictEqual(step.mock.callCount(), 0);
+    assert.strictEqual(paraSigned.mock.callCount(), 0);
+  } finally {
+    restore();
+  }
+});
+
+test("a new wallet object with the same id does not cancel a signature", async () => {
+  let confirm;
+  const { state, sentinelSignature, getSigner, rerender, cleanup } =
+    await renderSigner({
+      customSignConfirmStep: () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    });
+  try {
+    const signature = getSigner().signCb(new Uint8Array(), new Uint8Array());
+    state.wallets = [{ id: "wallet-1", type: "EVM" }];
+    await rerender({});
+    confirm();
+
+    assert.strictEqual(await signature, sentinelSignature);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a logout while the signer context is loading keeps it disconnected", async () => {
+  const state = {
+    isLoggedIn: true,
+    wallets: [{ id: "wallet-1", type: "EVM" }],
+  };
+  const mocks = createMocks(state);
+  const sdk = { ...mocks["@miden-sdk/miden-sdk"], __esModule: true };
+  let finishImport;
+  // `import()` resolves with this module's `then`, so it stays pending.
+  mocks["@miden-sdk/miden-sdk"] = {
+    __esModule: true,
+    then: (resolve) => {
+      finishImport = () => resolve(sdk);
+    },
+  };
+  const { ParaSignerProvider, restore } = loadParaSignerProvider(mocks);
+  let signer;
+  const Harness = () => {
+    signer = React.useContext(mocks.SignerContext);
+    return null;
+  };
+
+  try {
+    const { rerender, unmount } = await renderProvider(
+      ParaSignerProvider,
+      mocks,
+      { children: React.createElement(Harness) }
+    );
+    assert.ok(finishImport, "the context should be waiting for the import");
+    state.isLoggedIn = false;
+    await rerender({});
+    await act(async () => {
+      finishImport();
+      await flushPromises();
+    });
+
+    assert.strictEqual(signer.isConnected, false);
+    act(() => unmount());
+  } finally {
+    restore();
   }
 });

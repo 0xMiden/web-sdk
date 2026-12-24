@@ -64,7 +64,8 @@ Other props: `showSigningModal` (default `true`) and `customSignConfirmStep`
 (both read at each signature, so a change applies without reconnecting),
 `customComponents` and `importAccountId` (both forwarded into the signer's
 `accountConfig`). `environment` accepts `"BETA"`, `"PROD"`, `"SANDBOX"`,
-`"DEV"`, `"DEVELOPMENT"` or `"PRODUCTION"`.
+`"DEV"`, `"DEVELOPMENT"` or `"PRODUCTION"`. After a logout or a wallet change,
+signatures of the previous session reject with `Signing cancelled`.
 
 Inside it, `useSigner()` from `@miden-sdk/react` drives connect and disconnect;
 `useParaSigner()` adds the Para-specific `{ para, wallet, isConnected }` and

@@ -230,6 +230,19 @@ function ParaSignerProviderInner({
   const wallet =
     evmWallets.length > 0 ? (evmWallets[0] as unknown as Wallet) : null;
   const isConnected = paraIsConnected && wallet !== null;
+  const walletId = wallet?.id;
+
+  // Bumped when the wallet disconnects, changes or unmounts, so a signature of
+  // that session is cancelled. Keyed on the wallet id, because Para can return a
+  // new object for the same wallet, and in a layout cleanup, so it takes effect
+  // as soon as the change is on screen.
+  const sessionRef = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      sessionRef.current += 1;
+    },
+    [isConnected, walletId]
+  );
 
   // Close the modal when login is detected
   useEffect(() => {
@@ -276,6 +289,12 @@ function ParaSignerProviderInner({
 
   useEffect(() => {
     let cancelled = false;
+    const session = sessionRef.current;
+    const assertSessionActive = () => {
+      if (sessionRef.current !== session) {
+        throw new Error("Signing cancelled");
+      }
+    };
 
     async function buildContext() {
       if (!isConnected || !wallet) {
@@ -299,20 +318,29 @@ function ParaSignerProviderInner({
 
         // Built per signature: this context outlives prop changes, so the
         // confirmation props are read when signing, not when connecting.
-        const signCallback: SignerContextValue["signCb"] = (
+        const signCallback: SignerContextValue["signCb"] = async (
           pubKey,
           signingInputs
-        ) =>
-          createSignCb(
+        ) => {
+          assertSessionActive();
+          const confirmStep = customSignConfirmStepRef.current;
+          return createSignCb(
             p,
             signingWallet,
             showSigningModalRef.current,
-            customSignConfirmStepRef.current
+            // Runs last before Para signs, so the session is checked again after
+            // the built-in modal and after the app's own step.
+            async (txSummaryJson) => {
+              assertSessionActive();
+              await confirmStep?.(txSummaryJson);
+              assertSessionActive();
+            }
           )(pubKey, signingInputs);
+        };
+
+        const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
 
         if (!cancelled) {
-          const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
-
           setSignerContext({
             signCb: signCallback,
             accountConfig: {
