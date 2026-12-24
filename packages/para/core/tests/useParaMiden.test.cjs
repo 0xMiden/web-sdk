@@ -965,3 +965,15 @@ test("useParaMiden rejects confirmStep after customSignConfirmStep is cleared or
     restore();
   }
 });
+
+test("make test runs the useParaMiden regression suite", () => {
+  const makefile = fs.readFileSync(
+    path.resolve(__dirname, "../../../../Makefile"),
+    "utf8"
+  );
+  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
+  assert.match(
+    target?.[1] ?? "",
+    /^\tnode --test .*\bpackages\/para\/core\/tests\/useParaMiden\.test\.cjs(?:\s|$)/m
+  );
+});
