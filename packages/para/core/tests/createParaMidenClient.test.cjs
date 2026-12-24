@@ -129,18 +129,6 @@ const buildSignMocks = (fromHexSigCalls) => {
   return mocks;
 };
 
-test("make test runs the Para signing regression suite", () => {
-  const makefile = fs.readFileSync(
-    path.resolve(__dirname, "../../../../Makefile"),
-    "utf8"
-  );
-  const target = /^test:[^\n]*\n((?:\t[^\n]*\n)*)/m.exec(makefile);
-  assert.match(
-    target?.[1] ?? "",
-    /^\tnode --test .*\bpackages\/para\/core\/tests\/createParaMidenClient\.test\.cjs(?:\s|$)/m
-  );
-});
-
 test("signCb rejects with Para's TransactionReviewRequired when signing awaits review", async () => {
   const fromHexSigCalls = [];
   const { signCb, restore } = loadMidenClient(buildSignMocks(fromHexSigCalls));

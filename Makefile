@@ -142,7 +142,10 @@ test-web-client-unit: ## Run web-client unit tests with coverage
 .PHONY: test
 test: ## Run the TypeScript unit suites (no Rust toolchain required)
 	pnpm test
-	node --test packages/para/core/tests/utils.test.cjs packages/para/core/tests/createParaMidenClient.test.cjs packages/para/core/tests/ParaSignerProvider.test.cjs packages/para/core/tests/useParaMiden.test.cjs packages/turnkey/core/tests/utils.test.cjs packages/turnkey/core/tests/useTurnkeyMiden.test.cjs
+	# Unquoted, so the shell expands the globs: `node --test` only expands them
+	# itself from Node 21, and CI pins Node 20. `exampleApp.e2e.cjs` needs a
+	# browser and does not match.
+	node --test packages/para/core/tests/*.test.cjs packages/turnkey/core/tests/*.test.cjs
 
 .PHONY: hydrate-web-client
 hydrate-web-client: ## Populate crates/web-client/dist from the published npm tarball (no Rust build)
