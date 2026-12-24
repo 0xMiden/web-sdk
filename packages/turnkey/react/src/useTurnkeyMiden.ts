@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MidenClient } from "@miden-sdk/miden-sdk";
 import type { Wallet } from "@turnkey/core";
 import type { ClientContextType } from "@turnkey/react-wallet-kit";
@@ -40,13 +40,35 @@ export function useTurnkeyMiden(
     [wallets]
   );
 
+  // A Miden account commits to a secp256k1 key. A wallet can hold accounts
+  // on other curves, such as Solana's Ed25519, so take the first that fits.
+  const account = embeddedWallets
+    .flatMap((wallet) => wallet.accounts ?? [])
+    .find((entry) => entry?.curve === "CURVE_SECP256K1");
+  // The client depends on the account's values, not on its object: Turnkey
+  // fetches every wallet again on each wallet refresh, for example when a
+  // connected external wallet switches chains, and a refresh must not rebuild
+  // the client.
+  const accountKey = account
+    ? JSON.stringify([account.address, account.publicKey])
+    : null;
+  const accountRef = useRef(account);
+  // The previous setup, so the next one starts only after it has settled and
+  // terminated any client it built after being superseded.
+  const setupRef = useRef<Promise<void>>(Promise.resolve());
+  const hasEmbeddedWallets = embeddedWallets.length > 0;
+
   // The client depends on the organization id, not on the session object:
   // Turnkey replaces that object on every session refresh, and a refresh
   // must not rebuild the client.
   const organizationId = opts.organizationId || session?.organizationId;
 
   useEffect(() => {
-    if (embeddedWallets.length === 0) {
+    accountRef.current = account;
+  }, [account]);
+
+  useEffect(() => {
+    if (!hasEmbeddedWallets) {
       setClient(null);
       setAccountId(null);
       return;
@@ -62,12 +84,8 @@ export function useTurnkeyMiden(
       return;
     }
 
-    // A Miden account commits to a secp256k1 key. A wallet can hold accounts
-    // on other curves, such as Solana's Ed25519, so take the first that fits.
-    const account = embeddedWallets
-      .flatMap((wallet) => wallet.accounts ?? [])
-      .find((entry) => entry?.curve === "CURVE_SECP256K1");
-    if (!account) {
+    const currentAccount = accountRef.current;
+    if (accountKey === null || !currentAccount) {
       console.warn("No embedded wallet account with a secp256k1 key found");
       return;
     }
@@ -80,7 +98,9 @@ export function useTurnkeyMiden(
     // client was never terminated and leaked on every unmount or dep change.
     let createdClient: { terminate?: () => void } | null = null;
     const loadClient = async () => {
+      if (!mounted) return;
       const { AccountStorageMode } = await import("@miden-sdk/miden-sdk");
+      if (!mounted) return;
 
       const accountStorageMode =
         storageMode === "public"
@@ -91,7 +111,7 @@ export function useTurnkeyMiden(
         await createMidenTurnkeyClient(
           {
             client: httpClient as any,
-            account,
+            account: currentAccount,
             organizationId,
           },
           {
@@ -113,7 +133,7 @@ export function useTurnkeyMiden(
       }
     };
 
-    loadClient().catch((err) => {
+    setupRef.current = setupRef.current.then(loadClient).catch((err) => {
       console.error("Failed to load Miden client:", err);
     });
 
@@ -125,7 +145,8 @@ export function useTurnkeyMiden(
       setAccountId(null);
     };
   }, [
-    embeddedWallets,
+    hasEmbeddedWallets,
+    accountKey,
     httpClient,
     organizationId,
     nodeUrl,
