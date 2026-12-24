@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { WasmWebClient as WebClient } from "@miden-sdk/miden-sdk";
+import { WasmWebClient as WebClient, MidenClient } from "@miden-sdk/miden-sdk";
 import { useMidenStore } from "../store/MidenStore";
 import { captureClientReadGuard } from "../store/clientReadGuard";
 import type { MidenConfig } from "../types";
@@ -21,6 +21,7 @@ import { initializeSignerAccount } from "../utils/signerAccount";
 import { LocalStoreContext } from "./LocalStoreContext";
 
 interface MidenContextValue {
+  midenClient: MidenClient | null;
   client: WebClient | null;
   isReady: boolean;
   isInitializing: boolean;
@@ -301,6 +302,7 @@ export function MidenProvider({
         let unowned: WebClient | null = null;
         try {
           let webClient: WebClient;
+          let midenClient: MidenClient;
           let didSignerInit = false;
           let accountId: string | null = null;
 
@@ -360,6 +362,36 @@ export function MidenProvider({
             unowned = webClient;
             if (cancelled) return;
           }
+
+          // Create MidenClient wrapper
+          const MidenClient = (await import("@miden-sdk/miden-sdk")).MidenClient;
+          const getWasm = MidenClient._getWasmOrThrow;
+          const WebClientClass = MidenClient._WasmWebClient;
+          
+          if (!WebClientClass || !getWasm) {
+            throw new Error(
+              "MidenClient not initialized. Import from the SDK package entry point."
+            );
+          }
+
+          validateCallbackTimeoutMs(resolvedConfig.callbackTimeoutMs);
+
+          const seed = resolvedConfig.seed ? await hashSeed(resolvedConfig.seed) : undefined;
+          const rpcUrl = resolveRpcUrl(resolvedConfig.rpcUrl);
+          const noteTransportUrl = resolveNoteTransportUrl(resolvedConfig.noteTransportUrl);
+          const useWorker = resolvedConfig.useWorker;
+          
+          midenClient = await MidenClient.create({
+            rpcUrl: resolvedConfig.rpcUrl,
+            noteTransportUrl,
+            seed: resolvedConfig.seed,
+            storeName: resolvedConfig.storeName,
+            useWorker: resolvedConfig.useWorker,
+            feeFaucetId: resolvedConfig.feeFaucetId,
+            noteTransportMaxRetries: resolvedConfig.noteTransportMaxRetries,
+            noteTransportRetryIntervalMs: resolvedConfig.noteTransportRetryIntervalMs,
+            callbackTimeoutMs: resolvedConfig.callbackTimeoutMs,
+          });
 
           // Initial sync BEFORE setClient — setClient atomically sets isReady=true
           // which triggers auto-sync and consumer hooks. Doing sync first avoids
@@ -436,6 +468,7 @@ export function MidenProvider({
       // The cancelled flag prevents mount-1 from setting state after cleanup,
       // and runExclusive queuing ensures mount-2 waits for any in-progress init.
       isInitializedRef.current = false;
+      midenClient?.terminate();
     };
   }, [
     runExclusive,
@@ -525,6 +558,7 @@ export function MidenProvider({
 
   const contextValue: MidenContextValue = {
     client,
+    midenClient: midenClient,
     isReady,
     isInitializing,
     error: initError,
