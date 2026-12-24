@@ -259,8 +259,13 @@ impl RpcClient {
     ///   fetches the latest state (chain tip).
     /// @param `known_vault_commitment` - Optional known vault commitment. When provided,
     ///   vault data is returned only if the account's current vault root differs from this
-    ///   value. Use `Word.new([0, 0, 0, 0])` to always fetch. When `undefined`, vault data
-    ///   is not requested.
+    ///   value. Pass the zero word, `new Word(new BigUint64Array([0n, 0n, 0n, 0n]))`, to always
+    ///   fetch. When `undefined`, vault data is not requested.
+    ///
+    /// In the browser `storage_requirements` and `known_vault_commitment` are consumed: the
+    /// objects you pass are freed, and passing one again reaches this method as `undefined`, so
+    /// the storage maps or the vault data are silently not requested. Build new ones for each
+    /// call.
     #[js_export(js_name = "getAccountProof")]
     pub async fn get_account_proof(
         &self,
