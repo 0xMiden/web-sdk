@@ -3,6 +3,7 @@ import {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
   createContext,
   useContext,
   type ReactNode,
@@ -103,6 +104,30 @@ export function TurnkeySignerProvider({
   const [account, setAccount] = useState<WalletAccount | null>(null);
   const [isConnected, setIsConnected] = useState(false);
 
+  // setAccount() hands over an account without a client. Signing then builds
+  // the same IndexedDB client connect() uses: its stamper reuses the session
+  // key that the app's own login stored in IndexedDB.
+  const fallbackClientRef = useRef<{
+    turnkey: Turnkey;
+    client: Promise<TurnkeyBrowserClient>;
+  } | null>(null);
+  const getFallbackClient = useCallback(() => {
+    const cached = fallbackClientRef.current;
+    if (cached && cached.turnkey === turnkey) return cached.client;
+    const pending = (async (): Promise<TurnkeyBrowserClient> => {
+      const indexedDbClient = await turnkey.indexedDbClient();
+      await indexedDbClient.init();
+      return indexedDbClient;
+    })();
+    fallbackClientRef.current = { turnkey, client: pending };
+    pending.catch(() => {
+      if (fallbackClientRef.current?.client === pending) {
+        fallbackClientRef.current = null;
+      }
+    });
+    return pending;
+  }, [turnkey]);
+
   // Connect/disconnect methods (stable references)
   const connect = useCallback(async () => {
     // 1. Create IndexedDB client and initialize its keypair
@@ -187,12 +212,12 @@ export function TurnkeySignerProvider({
         const commitmentBytes = commitment.serialize();
 
         const signCb = async (_: Uint8Array, signingInputs: Uint8Array) => {
-          if (!client) throw new Error("Turnkey client not available");
+          const signingClient = client ?? (await getFallbackClient());
           const { SigningInputs } = await import("@miden-sdk/miden-sdk");
           const inputs = SigningInputs.deserialize(signingInputs);
           const messageHex = inputs.toCommitment().toHex();
 
-          const sig = await signWithTurnkey(messageHex, client, account);
+          const sig = await signWithTurnkey(messageHex, signingClient, account);
           return fromTurnkeySig(sig);
         };
 
@@ -236,7 +261,15 @@ export function TurnkeySignerProvider({
     return () => {
       cancelled = true;
     };
-  }, [isConnected, account, client, connect, disconnect, importAccountId]);
+  }, [
+    isConnected,
+    account,
+    client,
+    connect,
+    disconnect,
+    importAccountId,
+    getFallbackClient,
+  ]);
 
   // Extended extras context with setAccount
   const extrasValue = useMemo(

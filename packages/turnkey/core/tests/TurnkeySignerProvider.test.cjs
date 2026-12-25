@@ -86,6 +86,23 @@ const createMocks = (state = {}) => {
       state.lastSignParams = params;
       return { r: "0x123", s: "0x456", v: "0x1b" };
     },
+    init: async () => {
+      state.initCalls = (state.initCalls || 0) + 1;
+    },
+    getPublicKey: async () => "0xsessionkey",
+    loginWithPasskey: async () => {
+      state.loginCalls = (state.loginCalls || 0) + 1;
+    },
+    getWallets: async () => ({ wallets: [{ walletId: "wallet-1" }] }),
+    getWalletAccounts: async () => ({
+      accounts: [
+        {
+          address: "0x1234567890abcdef",
+          addressFormat: "ADDRESS_FORMAT_ETHEREUM",
+          publicKey: "0x04" + "ab".repeat(64),
+        },
+      ],
+    }),
   };
 
   const SignerContextReact = React.createContext(null);
@@ -97,7 +114,10 @@ const createMocks = (state = {}) => {
       },
       Turnkey: function () {
         return {
-          indexedDbClient: async () => mockTurnkeyClient,
+          indexedDbClient: async () => {
+            state.indexedDbClientCalls = (state.indexedDbClientCalls || 0) + 1;
+            return mockTurnkeyClient;
+          },
           passkeyClient: () => mockTurnkeyClient,
           getSession: async () => null,
         };
@@ -479,43 +499,135 @@ test("SignerContext includes correct name ('Turnkey')", async () => {
   }
 });
 
-test("SignerContext.signCb routes to Turnkey signing", async () => {
-  const state = { signCalls: 0 };
+/**
+ * Renders the provider with a harness that exposes both useTurnkeySigner()
+ * and the SignerContext value it publishes.
+ */
+const renderWithSigner = async (
+  mocks,
+  TurnkeySignerProvider,
+  useTurnkeySigner
+) => {
+  const SignerContextReact = mocks["@miden-sdk/react"].SignerContext;
+  const latest = {};
+  const Harness = () => {
+    latest.hook = useTurnkeySigner();
+    latest.signer = React.useContext(SignerContextReact);
+    return null;
+  };
+  await act(async () => {
+    renderer.create(
+      React.createElement(TurnkeySignerProvider, {
+        config: defaultConfig,
+        children: React.createElement(Harness),
+      })
+    );
+    await flushPromises();
+  });
+  return latest;
+};
+
+const externalAccount = {
+  address: "0x1234567890abcdef",
+  publicKey: "0x04" + "ab".repeat(64),
+};
+
+test("SignerContext.signCb signs with Turnkey after setAccount()", async () => {
+  const state = {};
   const mocks = createMocks(state);
   const { TurnkeySignerProvider, useTurnkeySigner, restore } =
     loadTurnkeySignerProvider(mocks);
 
   try {
-    let hookResult;
-    const Harness = () => {
-      hookResult = useTurnkeySigner();
-      return null;
-    };
-
-    const defaultProps = {
-      config: defaultConfig,
-      children: React.createElement(Harness),
-    };
+    const latest = await renderWithSigner(
+      mocks,
+      TurnkeySignerProvider,
+      useTurnkeySigner
+    );
 
     await act(async () => {
-      renderer.create(React.createElement(TurnkeySignerProvider, defaultProps));
-      await flushPromises();
-    });
-
-    // Set account to enable signing
-    const mockAccount = {
-      address: "0x1234567890abcdef",
-      publicKey: "0x04" + "ab".repeat(64),
-    };
-
-    await act(async () => {
-      hookResult.setAccount(mockAccount);
+      latest.hook.setAccount(externalAccount);
       await flushPromises();
       await flushPromises();
     });
 
-    // The signCb is created and should route to Turnkey
-    assert.ok(true, "SignerContext should include signCb from Turnkey");
+    assert.equal(latest.signer.isConnected, true);
+    const signature = await latest.signer.signCb(
+      new Uint8Array(32),
+      new Uint8Array([1, 2, 3])
+    );
+
+    assert.equal(state.signCalls, 1);
+    assert.deepEqual(state.lastSignParams, {
+      signWith: externalAccount.address,
+      payload: "0xmessagehex",
+      encoding: "PAYLOAD_ENCODING_HEXADECIMAL",
+      hashFunction: "HASH_FUNCTION_KECCAK256",
+    });
+    assert.equal(state.initCalls, 1, "IndexedDB client should be initialized");
+    assert.ok(signature instanceof Uint8Array);
+  } finally {
+    restore();
+  }
+});
+
+test("signCb builds the IndexedDB client once across signatures after setAccount()", async () => {
+  const state = {};
+  const mocks = createMocks(state);
+  const { TurnkeySignerProvider, useTurnkeySigner, restore } =
+    loadTurnkeySignerProvider(mocks);
+
+  try {
+    const latest = await renderWithSigner(
+      mocks,
+      TurnkeySignerProvider,
+      useTurnkeySigner
+    );
+
+    await act(async () => {
+      latest.hook.setAccount(externalAccount);
+      await flushPromises();
+      await flushPromises();
+    });
+
+    await Promise.all([
+      latest.signer.signCb(new Uint8Array(32), new Uint8Array([1])),
+      latest.signer.signCb(new Uint8Array(32), new Uint8Array([2])),
+    ]);
+    await latest.signer.signCb(new Uint8Array(32), new Uint8Array([3]));
+
+    assert.equal(state.signCalls, 3);
+    assert.equal(state.indexedDbClientCalls, 1);
+    assert.equal(state.initCalls, 1);
+  } finally {
+    restore();
+  }
+});
+
+test("signCb signs with the client from connect() without building another", async () => {
+  const state = {};
+  const mocks = createMocks(state);
+  const { TurnkeySignerProvider, useTurnkeySigner, restore } =
+    loadTurnkeySignerProvider(mocks);
+
+  try {
+    const latest = await renderWithSigner(
+      mocks,
+      TurnkeySignerProvider,
+      useTurnkeySigner
+    );
+
+    await act(async () => {
+      await latest.signer.connect();
+      await flushPromises();
+      await flushPromises();
+    });
+
+    assert.equal(latest.signer.isConnected, true);
+    await latest.signer.signCb(new Uint8Array(32), new Uint8Array([1]));
+
+    assert.equal(state.signCalls, 1);
+    assert.equal(state.indexedDbClientCalls, 1);
   } finally {
     restore();
   }
