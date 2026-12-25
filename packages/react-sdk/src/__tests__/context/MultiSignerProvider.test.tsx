@@ -856,4 +856,117 @@ describe("MultiSignerProvider", () => {
       expect(typeof capturedDisconnect).toBe("function");
     });
   });
+
+  describe("forwarded keystore callbacks", () => {
+    function renderWithSigner(value: SignerContextValue) {
+      let multiRef: ReturnType<typeof useMultiSigner>;
+      let signerRef: ReturnType<typeof useSigner>;
+      function Capture() {
+        multiRef = useMultiSigner();
+        signerRef = useSigner();
+        return null;
+      }
+      const tree = (signer: SignerContextValue | null) => (
+        <MultiSignerProvider>
+          {signer && <MockSignerProvider value={signer} />}
+          <Capture />
+        </MultiSignerProvider>
+      );
+      const { rerender } = render(tree(value));
+      return {
+        multi: () => multiRef!,
+        signer: () => signerRef!,
+        rerender: (signer: SignerContextValue | null) => rerender(tree(signer)),
+      };
+    }
+
+    it("forwards the active signer's getKeyCb and insertKeyCb", async () => {
+      const secretKey = new Uint8Array([7, 7, 7]);
+      const getKeyCb = vi.fn().mockResolvedValue(secretKey);
+      const insertKeyCb = vi.fn();
+      const vault = createMockSignerContext({
+        name: "Vault",
+        storeName: "vault_1",
+        getKeyCb,
+        insertKeyCb,
+      });
+      const view = renderWithSigner(vault);
+
+      await act(async () => {
+        await view.multi().connectSigner("Vault");
+      });
+
+      const pubKey = new Uint8Array([1, 2, 3]);
+      await expect(view.signer()!.getKeyCb!(pubKey)).resolves.toBe(secretKey);
+      expect(getKeyCb).toHaveBeenCalledWith(pubKey);
+
+      view.signer()!.insertKeyCb!(pubKey, secretKey);
+      expect(insertKeyCb).toHaveBeenCalledWith(pubKey, secretKey);
+    });
+
+    it("leaves them undefined when the active signer has none", async () => {
+      const para = createMockSignerContext({
+        name: "Para",
+        storeName: "para_1",
+      });
+      const view = renderWithSigner(para);
+
+      await act(async () => {
+        await view.multi().connectSigner("Para");
+      });
+
+      expect(view.signer()!.name).toBe("Para");
+      expect(view.signer()!.getKeyCb).toBeUndefined();
+      expect(view.signer()!.insertKeyCb).toBeUndefined();
+    });
+
+    it("forwards callbacks the signer adds after it registered", async () => {
+      const without = createMockSignerContext({
+        name: "Vault",
+        storeName: "vault_1",
+      });
+      const view = renderWithSigner(without);
+
+      await act(async () => {
+        await view.multi().connectSigner("Vault");
+      });
+      expect(view.signer()!.getKeyCb).toBeUndefined();
+
+      const getKeyCb = vi.fn().mockResolvedValue(new Uint8Array([9]));
+      const insertKeyCb = vi.fn();
+      act(() => {
+        view.rerender({ ...without, getKeyCb, insertKeyCb });
+      });
+
+      expect(view.signer()!.getKeyCb).toBeTypeOf("function");
+      expect(view.signer()!.insertKeyCb).toBeTypeOf("function");
+    });
+
+    it("captured callbacks throw once the signer is gone", async () => {
+      const vault = createMockSignerContext({
+        name: "Vault",
+        storeName: "vault_1",
+        getKeyCb: vi.fn().mockResolvedValue(new Uint8Array([9])),
+        insertKeyCb: vi.fn(),
+      });
+      const view = renderWithSigner(vault);
+
+      await act(async () => {
+        await view.multi().connectSigner("Vault");
+      });
+      const { getKeyCb, insertKeyCb } = view.signer()!;
+
+      act(() => {
+        view.rerender(null);
+      });
+
+      const pubKey = new Uint8Array([1]);
+      await expect(getKeyCb!(pubKey)).rejects.toThrow(
+        'Signer "Vault" has no getKeyCb'
+      );
+      expect(() => insertKeyCb!(pubKey, new Uint8Array([2]))).toThrow(
+        'Signer "Vault" has no insertKeyCb'
+      );
+    });
+  });
 });
