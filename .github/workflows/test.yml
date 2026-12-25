@@ -803,6 +803,27 @@ jobs:
       - name: Run linked dependency regressions
         run: node --test scripts/linked-client-pr.test.cjs scripts/test-node.test.cjs
 
+  vite-plugin-lint:
+    name: vite-plugin lint
+    runs-on: ubuntu-24.04
+    needs: [changes]
+    if: needs.changes.outputs.non_docs == 'true'
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Run lint
+        run: make vite-plugin-lint
+
   test-bench-scripts:
     name: benchmark script unit tests
     if: ${{ !inputs.release }}
